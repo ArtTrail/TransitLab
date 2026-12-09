@@ -105,6 +105,17 @@
                     </Grid>
                 </StackPanel>
 
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Debayer color-camera frames with" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpDebayerWith_Click"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="2" MinWidth="120"
+                              ItemsSource="{Binding DebayerWithChoices}"
+                              SelectedIndex="{Binding DebayerWithIndex}"
+                              ToolTip.Tip="Color (one-shot-color) cameras only. TransitLab = EXOTIC gets TransitLab's debayered frames. EXOTIC = EXOTIC gets the raw frames, applies darks, flats and biases to them, then debayers (green channel). Works with Stable and Pre-release. Default: TransitLab."/>
+                </Grid>
+
                 <!-- ══ Fitting ═══════════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
                 <TextBlock Text="Fitting" Classes="h2" FontSize="17"/>

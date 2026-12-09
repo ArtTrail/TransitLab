@@ -183,6 +183,10 @@ public class AppConfig
     // use_nextastro_candidate_estimator: "Ask" (key not sent — EXOTIC asks; auto-answered "y"
     // when Auto prompts is on), "On" (true) or "Off" (false).
     public string NextAstroCandidateEstimator        { get; set; } = "Ask";
+    // Who debayers color-camera frames for the EXOTIC run: "TransitLab" (default; inits
+    // unchanged from earlier versions) or "EXOTIC" (raw frames + Demosaic Format/Output=green).
+    // Works on Stable 4.3.1 and the pre-release alike — see ExoticDebayerService.
+    public string DebayerWith                        { get; set; } = "TransitLab";
 
     // One-time "What's New" style alert shown the first time v2.9.1 detects the active
     // EXOTIC environment is the 4.3.2 pre-release dev build, introducing the six

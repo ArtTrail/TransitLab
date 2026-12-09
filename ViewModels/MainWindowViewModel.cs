@@ -463,6 +463,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private AppConfig _cfg;
     private string?   _detectedExoticVersion;
+    private ExoticDebayerService.Plan? _exoticDebayerPlan;   // set only for the duration of one run
 
     public MainWindowViewModel()
     {
@@ -1096,6 +1097,18 @@ public partial class MainWindowViewModel : ViewModelBase
             ["Directory of Biases"]        = N(ob.BiasDir),
         };
 
+        // "Debayer color-camera frames with: EXOTIC" — only when the run staged the raw lights
+        // (see ExoticDebayerService). Same keys and behavior on Stable 4.3.1 and the pre-release.
+        if (_exoticDebayerPlan is { } dp)
+        {
+            ui["Directory with FITS files"] = JsonValue.Create(dp.StagedLightsDir);
+            ui["Demosaic Format"]           = JsonValue.Create(dp.Pattern);
+            ui["Demosaic Output"]           = JsonValue.Create("green");
+            ui["Directory of Darks"]        = dp.RawDarksDir is null ? null : JsonValue.Create(dp.RawDarksDir);
+            ui["Directory of Flats"]        = dp.RawFlatsDir is null ? null : JsonValue.Create(dp.RawFlatsDir);
+            ui["Directory of Biases"]       = dp.RawBiasDir  is null ? null : JsonValue.Create(dp.RawBiasDir);
+        }
+
         var optional = new JsonObject
         {
             ["Filter Minimum Wavelength (nm)"] = NF(et.FilterMin),
@@ -1217,7 +1230,9 @@ public partial class MainWindowViewModel : ViewModelBase
             try { return n.GetValue<bool>(); } catch { return false; }
         }
 
-        Observation.FitsDir       = S(ui["Directory with FITS files"]);
+        // A run made with "Debayer with EXOTIC" recorded its temporary staged-lights folder,
+        // which is deleted after the run — map it back to the folder the user works with.
+        Observation.FitsDir       = ExoticDebayerService.MapStagedPathBack(S(ui["Directory with FITS files"]));
         Observation.SaveDir       = S(ui["Directory to Save Plots"]);
         Observation.DarksDir      = S(ui["Directory of Darks"]);
         Observation.FlatsDir      = S(ui["Directory of Flats"]);
@@ -1484,26 +1499,42 @@ public partial class MainWindowViewModel : ViewModelBase
 
         var path = Path.Combine(runSaveDir ?? InitsDefaultPath(), $"inits_{ts}.json");
 
-        WriteInits(path);
-        RecordSession(path);
-        SessionLogService.Write($"[Run] Starting EXOTIC — planet: \"{et.PlanetName}\", FITS: {ob.FitsDir}, inits: {path}");
-
         // ── Confirm excluded frames with the user ─────────────────────────────
+        // (Asked before inits.json is written, so the EXOTIC-debayer staging below never
+        // happens for a run the user then cancels here.)
         var excludedInfo = FrameAnalysis.GetExcludedFrameInfo();
         if (excludedInfo.Count > 0 && ShowConfirmFunc is not null && !_isAutomationRunning)
         {
             var list = string.Join("\n", excludedInfo.Select(x => $"  Frame {x.Number}:  {x.Filename}"));
             var proceed = await ShowConfirmFunc("Excluded Frames",
                 $"{excludedInfo.Count} frame{(excludedInfo.Count == 1 ? "" : "s")} will be temporarily moved out of the FITS directory before EXOTIC runs:\n\n{list}");
-            if (!proceed) return;
+            if (!proceed) { ob.SaveDir = originalSaveDir; return; }
         }
         else if (excludedInfo.Count > 0 && _isAutomationRunning)
         {
             SessionLogService.Write($"[Automation] Auto-accepting excluded frames confirmation ({excludedInfo.Count} frames will be moved)");
         }
 
-        // ── Move excluded files out before EXOTIC sees them ───────────────────
         var excludedPaths = FrameAnalysis.GetExcludedPaths();
+
+        // ── Debayer with EXOTIC (Settings → Advanced) ─────────────────────────
+        _exoticDebayerPlan = null;
+        if (_cfg.DebayerWith == "EXOTIC" && ExoticDebayerService.RawSourceFor(ob.FitsDir, out _) is not null)
+        {
+            FrameAnalysis.ScanStatus = "⟳  Preparing raw color frames for EXOTIC to debayer…";
+            var (plan, reason) = await ExoticDebayerService.PrepareAsync(
+                ob.FitsDir, ob.DarksDir, ob.FlatsDir, ob.BiasDir, excludedPaths);
+            _exoticDebayerPlan = plan;
+            SessionLogService.Write(plan is not null
+                ? $"[Debayer/EXOTIC] EXOTIC will calibrate the raw frames and debayer them (pattern {plan.Pattern}, green). Staged lights: {plan.StagedLightsDir}"
+                : $"[Debayer/EXOTIC] Using TransitLab's debayered frames for this run instead — {reason}.");
+        }
+
+        WriteInits(path);
+        RecordSession(path);
+        SessionLogService.Write($"[Run] Starting EXOTIC — planet: \"{et.PlanetName}\", FITS: {_exoticDebayerPlan?.StagedLightsDir ?? ob.FitsDir}, inits: {path}");
+
+        // ── Move excluded files out before EXOTIC sees them ───────────────────
         var fitsDir       = Observation.FitsDir;
         _activeExclSession = null;
         if (excludedPaths.Count > 0 && Directory.Exists(fitsDir))
@@ -1521,6 +1552,10 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         finally
         {
+            // ── Remove the staged raw lights (Debayer with EXOTIC) ────────────
+            ExoticDebayerService.Cleanup(_exoticDebayerPlan);
+            _exoticDebayerPlan = null;
+
             // ── Restore excluded files after EXOTIC finishes ──────────────────
             if (_activeExclSession is not null)
             {

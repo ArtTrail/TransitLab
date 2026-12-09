@@ -1098,6 +1098,25 @@ else:
         File.WriteAllBytes(fitsPath, modified);
     }
 
+    /// <summary>
+    /// Writes a copy of <paramref name="dataFits"/> to <paramref name="destFits"/> carrying the
+    /// WCS cards from <paramref name="wcsSourceFits"/> (pixel data untouched; neither input is
+    /// modified). Used to give EXOTIC raw color frames that keep the plate solution TransitLab
+    /// wrote into the debayered copies, which share the same pixel grid. With no WCS in the
+    /// source, or a compressed (.fz) file, it is a plain copy.
+    /// </summary>
+    internal static void CopyWithWcsFrom(string wcsSourceFits, string dataFits, string destFits)
+    {
+        List<FitsCard> wcsCards = [];
+        if (!dataFits.EndsWith(".fz", StringComparison.OrdinalIgnoreCase))
+            wcsCards = ParseFitsHeaderCards(File.ReadAllBytes(wcsSourceFits))
+                .Where(c => WcsPrefixes.Any(p => c.Keyword.StartsWith(p, StringComparison.Ordinal)))
+                .ToList();
+
+        if (wcsCards.Count == 0) { File.Copy(dataFits, destFits, overwrite: true); return; }
+        File.WriteAllBytes(destFits, InsertHeaderCards(File.ReadAllBytes(dataFits), wcsCards));
+    }
+
     private record FitsCard(string Keyword, string Raw80);
 
     private static List<FitsCard> ParseFitsHeaderCards(byte[] fitsBytes)

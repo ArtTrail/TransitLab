@@ -19,6 +19,7 @@ public partial class AdvancedSettingsViewModel : ViewModelBase
     [ObservableProperty] private bool    _detectBadPixelsFromDarks;
     [ObservableProperty] private bool    _detectLowPixelsBeforePhotometry;
     [ObservableProperty] private string  _badPixelMapPath = "";
+    [ObservableProperty] private int     _debayerWithIndex;          // 0 TransitLab, 1 EXOTIC
 
     // Fitting
     [ObservableProperty] private bool    _restrictBaselineToAnHour;
@@ -37,6 +38,7 @@ public partial class AdvancedSettingsViewModel : ViewModelBase
     [ObservableProperty] private int     _candidateEstimatorIndex;   // 0 Ask, 1 On, 2 Off
 
     public string[] CandidateEstimatorChoices { get; } = ["Ask", "On", "Off"];
+    public string[] DebayerWithChoices        { get; } = ["TransitLab", "EXOTIC"];
 
     public string PrereleaseOnlyNote { get; } =
         "These options are unique to the EXOTIC 4.3.2 pre-release dev build. " +
@@ -58,6 +60,7 @@ public partial class AdvancedSettingsViewModel : ViewModelBase
         DetectBadPixelsFromDarks        = c.DetectBadPixelsFromDarks;
         DetectLowPixelsBeforePhotometry = c.DetectLowPixelsBeforePhotometry;
         BadPixelMapPath                 = c.BadPixelMapPath ?? "";
+        DebayerWithIndex                = Math.Max(0, Array.IndexOf(DebayerWithChoices, c.DebayerWith));
         RestrictBaselineToAnHour        = c.RestrictBaselineToAnHour;
         DoHeavyFinalUltranestFit        = c.DoHeavyFinalUltranestFit;
         InflateUncertaintiesToUnitChi2  = c.InflateUncertaintiesToUnitChi2;
@@ -79,6 +82,7 @@ public partial class AdvancedSettingsViewModel : ViewModelBase
         c.DetectBadPixelsFromDarks        = DetectBadPixelsFromDarks;
         c.DetectLowPixelsBeforePhotometry = DetectLowPixelsBeforePhotometry;
         c.BadPixelMapPath                 = (BadPixelMapPath ?? "").Trim();
+        c.DebayerWith                     = DebayerWithChoices[Math.Clamp(DebayerWithIndex, 0, 1)];
         c.RestrictBaselineToAnHour        = RestrictBaselineToAnHour;
         c.DoHeavyFinalUltranestFit        = DoHeavyFinalUltranestFit;
         c.InflateUncertaintiesToUnitChi2  = InflateUncertaintiesToUnitChi2;

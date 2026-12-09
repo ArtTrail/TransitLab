@@ -112,6 +112,16 @@ public partial class AdvancedSettingsView : UserControl
             "Only applies to candidates with missing parameters; known planets are unaffected.\n\n" +
             "Default: Ask. " + NeedsUpdatedPrerelease);
 
+    private void OnHelpDebayerWith_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Debayer Color-Camera Frames With",
+            "Only matters for color (one-shot-color) cameras, whose raw frames carry a Bayer color pattern.\n\n" +
+            "Either way, TransitLab still makes its own debayered copies (the Debayered folders), because it needs them to check frames, plate solve, pick comparison stars and show images.\n\n" +
+            "TransitLab: EXOTIC is given those debayered copies of the lights, darks, flats and biases. This is how every earlier version worked.\n\n" +
+            "EXOTIC: EXOTIC is given the original raw frames instead. It applies the darks, flats and biases to the raw frames first, then debayers them itself, keeping the green channel at full resolution. Your target and comparison-star positions stay the same. For each run, TransitLab puts a temporary copy of the raw lights, with the plate solution added, in a folder called " + Services.ExoticDebayerService.StagingFolderName + " beside them, and deletes it when the run ends. Your original files are never changed.\n\n" +
+            "If a run can't use EXOTIC debayering (for example, a calibration folder isn't from the same color camera), TransitLab uses its own debayered frames for that run and says so in the session log.\n\n" +
+            "Works with both Stable (4.3.1) and Pre-release EXOTIC.\n\n" +
+            "Default: TransitLab.");
+
     private void OnHelpPartialEnsemble_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("Continue With Available Ensemble Members",
             "Sometimes a comparison star can't be measured — for example, it's saturated, or it falls off the edge of some frames.\n\n" +

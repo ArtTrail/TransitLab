@@ -146,3 +146,92 @@ config.AllowPartialComparisonEnsemble = false;
 var strictInit = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!;
 Check(!strictInit["optional_info"]!["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Preserve strict ensemble opt-out");
 Console.WriteLine("Stable/pre-release compatibility checks passed.");
+
+// "Debayer color-camera frames with: EXOTIC" — staging, fallback and inits (temp dirs only).
+static void WriteFits(string path, params (string Key, string Value)[] extra)
+{
+    var cards = new List<string> { "SIMPLE  =                    T", "BITPIX  =                   16",
+                                   "NAXIS   =                    2", "NAXIS1  =                    4", "NAXIS2  =                    4" };
+    cards.AddRange(extra.Select(c => $"{c.Key,-8}= {c.Value,20}"));
+    cards.Add("END");
+    var header = string.Concat(cards.Select(c => c.PadRight(80)));
+    header = header.PadRight((header.Length + 2879) / 2880 * 2880);
+    var data = new byte[2880];
+    for (int i = 0; i < 32; i++) data[i] = (byte)(i + 1);   // recognisable raw pixels
+    File.WriteAllBytes(path, System.Text.Encoding.ASCII.GetBytes(header).Concat(data).ToArray());
+}
+var dbRoot = Path.Combine(Path.GetTempPath(), "tl-debayer-test-" + Guid.NewGuid().ToString("N"));
+try
+{
+    string MakeSet(string name, string pattern, bool wcs, params string[] files)
+    {
+        var raw = Path.Combine(dbRoot, name); var deb = Path.Combine(raw, "Debayered");
+        Directory.CreateDirectory(deb);
+        foreach (var f in files)
+        {
+            WriteFits(Path.Combine(raw, f), ("BAYERPAT", $"'{pattern}'"));
+            if (wcs) WriteFits(Path.Combine(deb, f), ("CTYPE1", "'RA---TAN'"), ("CTYPE2", "'DEC--TAN'"), ("CRVAL1", "10.5"), ("CRVAL2", "20.5"));
+            else     WriteFits(Path.Combine(deb, f));
+        }
+        return deb;
+    }
+    var lightsDeb = MakeSet("Lights", "RGGB", true, "a.fits", "b.fits", "c.fits");
+    WriteFits(Path.Combine(lightsDeb, "MasterDark.fits"));   // EXOTIC pre-release leaves masters here
+    var darksDeb  = MakeSet("Darks", "RGGB", false, "d1.fits");
+    var flatsDeb  = MakeSet("Flats", "GBRG", false, "f1.fits");
+
+    var (plan, why) = await ExoticDebayerService.PrepareAsync(lightsDeb, darksDeb, "", "", new[] { Path.Combine(lightsDeb, "b.fits") });
+    Check(plan is not null, "Plan EXOTIC debayer for matching raw lights/darks: " + why);
+    Check(plan!.Pattern == "RGGB" && plan.RawDarksDir == Path.Combine(dbRoot, "Darks") && plan.RawFlatsDir is null, "Plan maps calibration folders to raw");
+    var staged = Directory.GetFiles(plan.StagedLightsDir).Select(Path.GetFileName).OrderBy(n => n).ToArray();
+    Check(staged.SequenceEqual(new[] { "a.fits", "c.fits" }), "Stage only non-excluded lights");
+    var stagedHdr = FitsHeaderService.Read(Path.Combine(plan.StagedLightsDir, "a.fits"));
+    Check(stagedHdr.Get("CTYPE1").Contains("RA---TAN") && stagedHdr.Get("BAYERPAT").Contains("RGGB"), "Staged light = raw header + WCS");
+    var stagedBytes = File.ReadAllBytes(Path.Combine(plan.StagedLightsDir, "a.fits"));
+    var rawBytes    = File.ReadAllBytes(Path.Combine(dbRoot, "Lights", "a.fits"));
+    Check(stagedBytes.AsSpan(stagedBytes.Length - 2880).SequenceEqual(rawBytes.AsSpan(rawBytes.Length - 2880)), "Staged pixels are the raw pixels");
+    Check(!FitsHeaderService.Read(Path.Combine(dbRoot, "Lights", "a.fits")).Get("CTYPE1").Contains("RA"), "Raw original untouched");
+
+    // inits: plan present → raw dirs + demosaic, same on Stable and pre-release.
+    var planField = vmType.GetField("_exoticDebayerPlan", fields)!;
+    mainVm.Observation.FitsDir = lightsDeb; mainVm.Observation.DarksDir = darksDeb;
+    foreach (var version in new[] { "4.3.1", "4.3.2.dev199+g4ec846c61.d20261104" })
+    {
+        versionField.SetValue(mainVm, version);
+        planField.SetValue(mainVm, null);
+        var ui0 = ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!)["user_info"]!.AsObject();
+        Check(ui0["Demosaic Format"] is null && ui0["Demosaic Output"] is null
+              && ui0["Directory with FITS files"]!.GetValue<string>() == lightsDeb
+              && ui0["Directory of Darks"]!.GetValue<string>() == darksDeb, $"{version}: default (TransitLab) inits unchanged");
+        planField.SetValue(mainVm, plan);
+        var ui1 = ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!)["user_info"]!.AsObject();
+        Check(ui1["Demosaic Format"]!.GetValue<string>() == "RGGB" && ui1["Demosaic Output"]!.GetValue<string>() == "green"
+              && ui1["Directory with FITS files"]!.GetValue<string>() == plan.StagedLightsDir
+              && ui1["Directory of Darks"]!.GetValue<string>() == plan.RawDarksDir
+              && ui1["Directory of Flats"] is null, $"{version}: EXOTIC debayer inits");
+    }
+    planField.SetValue(mainVm, null);
+    mainVm.Observation.FitsDir = ""; mainVm.Observation.DarksDir = "";
+    versionField.SetValue(mainVm, "4.3.2.dev199+g4ec846c61.d20261104");
+
+    Check(ExoticDebayerService.MapStagedPathBack(plan.StagedLightsDir) == Path.Combine(dbRoot, "Lights", "Debayered"), "Map staged path back to Debayered");
+    ExoticDebayerService.Cleanup(plan);
+    Check(!Directory.Exists(plan.StagedLightsDir) && File.Exists(Path.Combine(dbRoot, "Lights", "a.fits")), "Cleanup removes staging only");
+
+    var (bad, badWhy) = await ExoticDebayerService.PrepareAsync(lightsDeb, darksDeb, flatsDeb, "", Array.Empty<string>());
+    Check(bad is null && badWhy.Contains("Flats") && !Directory.Exists(Path.Combine(dbRoot, "Lights", ExoticDebayerService.StagingFolderName)), "Pattern mismatch falls back without staging");
+    var (mono, monoWhy) = await ExoticDebayerService.PrepareAsync(Path.Combine(dbRoot, "Lights"), "", "", "", Array.Empty<string>());
+    Check(mono is null, "Non-Debayered lights folder falls back");
+
+    var adv = new AdvancedSettingsViewModel();
+    adv.LoadFrom(new AppConfig { DebayerWith = "EXOTIC" });
+    var cfgRound = new AppConfig();
+    Check(adv.DebayerWithIndex == 1, "LoadFrom maps DebayerWith");
+    adv.ApplyTo(cfgRound);
+    Check(cfgRound.DebayerWith == "EXOTIC" && new AppConfig().DebayerWith == "TransitLab", "ApplyTo maps DebayerWith; default TransitLab");
+    Console.WriteLine("Debayer-with-EXOTIC checks passed.");
+}
+finally
+{
+    try { Directory.Delete(dbRoot, true); } catch { }
+}
