@@ -18,6 +18,10 @@ Check(PsfService.EstimateSaturation(Header(("TELESCOP", "Cecilia"), ("EXOBIN", "
 Check(PsfService.EstimateSaturation(Header(("BITPIX", "16"))) == 32767, "Keep storage estimate for an unknown detector");
 Check(PsfService.GetGain(Header(("TELESCOP", "Cecilia"))) == 53.6, "Use EXOTIC's Cecilia gain default");
 Check(PsfService.GetGain(Header(("TELESCOP", "Cecilia"), ("EGAIN", "60"))) == 60, "Preserve a valid header gain above the old arbitrary ceiling");
+Check(PsfService.GetGain(Header(("GAIN", "100"))) == 1.0, "Ignore a bare GAIN that is a camera gain setting, not e-/ADU");
+Check(PsfService.GetGain(Header(("GAIN", "1.5"))) == 1.5, "Accept a plausible bare GAIN in e-/ADU");
+Check(PsfService.GetGain(Header(("GAIN", "139"), ("EGAIN", "0.25"))) == 0.25, "Prefer EGAIN over a gain setting");
+Check(PsfService.GetGain(Header(("TELESCOP", "Cecilia"), ("GAIN", "100"))) == 53.6, "Cecilia default beats an implausible bare GAIN");
 var image = new float[80, 80];
 for (int y = 0; y < 80; y++)
     for (int x = 0; x < 80; x++)

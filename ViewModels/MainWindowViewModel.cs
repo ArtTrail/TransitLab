@@ -1110,7 +1110,19 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             optional["use_ensemble_photometry_rather_than_single_comp"] = JsonValue.Create(_cfg.UseEnsemblePhotometry);
 
-            optional["use_exactly_the_comps_provided"] = JsonValue.Create(_cfg.UseExactlyTheCompsProvided);
+            // Issue #64 fallback (kept alongside allow_partial_comparison_ensemble, issue #87):
+            // when the last comp selection came back with NO star clearing the SNR bar (a
+            // marginal field), don't force EXOTIC to use exactly those comps — let it re-rank
+            // and cull. Still needed for pre-release installs older than EXOTIC 471c170
+            // (2026-11-04), which ignore allow_partial_comparison_ensemble, and for users who
+            // turn "Continue with available ensemble members" off.
+            var exactComps = _cfg.UseExactlyTheCompsProvided;
+            if (exactComps && et.LastCompSelectionAllLowSnr)
+            {
+                exactComps = false;
+                SessionLogService.Write("[Inits] All selected comps are low-SNR (marginal field) — overriding use_exactly_the_comps_provided=false so EXOTIC can cull uncovered comps (issue #64).");
+            }
+            optional["use_exactly_the_comps_provided"] = JsonValue.Create(exactComps);
             optional["allow_partial_comparison_ensemble"] = JsonValue.Create(_cfg.AllowPartialComparisonEnsemble);
         }
 

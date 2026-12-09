@@ -85,10 +85,20 @@ public static class PsfService
     /// </summary>
     public static double GetGain(FitsHeaderService.FitsHeader hdr)
     {
-        foreach (var key in new[] { "EGAIN", "EPERADU", "E_PER_ADU", "GAIN_EAD", "CCDGAIN", "GAIN" })
+        // Unambiguous e-/ADU keywords: trust any positive value.
+        foreach (var key in new[] { "EGAIN", "EPERADU", "E_PER_ADU", "GAIN_EAD" })
         {
             var gain = hdr.GetDouble(key);
             if (gain.HasValue && double.IsFinite(gain.Value) && gain.Value > 0) return gain.Value;
+        }
+        // Ambiguous keywords: many capture programs (SharpCap, ASIAIR, NINA for ZWO/QHY)
+        // write the camera's gain SETTING here (e.g. GAIN = 100 or 139), not e-/ADU.
+        // Stone SNR scales ~sqrt(gain), so a setting misread as e-/ADU inflates SNR and
+        // lets faint comps pass the SNR bar. Only accept a plausible e-/ADU value.
+        foreach (var key in new[] { "CCDGAIN", "GAIN" })
+        {
+            var gain = hdr.GetDouble(key);
+            if (gain.HasValue && double.IsFinite(gain.Value) && gain.Value is >= 0.1 and <= 10.0) return gain.Value;
         }
         if (hdr.Get("TELESCOP").Trim().Equals("Cecilia", StringComparison.OrdinalIgnoreCase))
             return 53.6;
