@@ -68,14 +68,20 @@
                           ToolTip.Tip="Use the supplied reference set without automatic additions, ranking or a size cap. If continuation with available members is off, every supplied member is required. Default: Off."/>
         </Grid>
 
-        <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-            <TextBlock Grid.Column="0" Text="Continue with available ensemble members"
-                       VerticalAlignment="Center"/>
+        <!-- Continue with available ensemble members — grouped under exact comps (it matters
+             most there) but left enabled: EXOTIC also uses it for per-frame ensemble validity
+             and the stellar-variability ensemble when exact comps is off. -->
+        <Grid ColumnDefinitions="*,8,Auto,8,Auto" Margin="24,-8,0,0">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="↳ Continue with available ensemble members" VerticalAlignment="Center"/>
+                <Button Content="[?]" FontSize="12" Padding="3,0"
+                        VerticalAlignment="Center" Click="OnHelpPartialEnsemble_Click"/>
+            </StackPanel>
             <ToggleSwitch Grid.Column="2"
                           IsChecked="{Binding AllowPartialComparisonEnsemble}"
                           OnContent="On" OffContent="Off"
                           VerticalAlignment="Center"
-                          ToolTip.Tip="Continue with measurable members, even when exact supplied comparisons are selected. Omitted comparisons are listed in the results and report. Turn off to require the complete supplied ensemble. Requires the updated EXOTIC pre-release. Default: On."/>
+                          ToolTip.Tip="If some comparison stars can't be measured (e.g. saturated), EXOTIC continues with the ones it can measure instead of stopping. Omitted stars are listed on the Results tab and in the report. Default: On."/>
         </Grid>
 
         <!-- Multiprocessing -->

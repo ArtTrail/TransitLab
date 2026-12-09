@@ -40,6 +40,7 @@ public static class ConfigService
                 if (cfg is not null)
                 {
                     MigrateToExoticEnvironments(cfg);
+                    ResetExactCompsOnceV2104(cfg);
                     SessionLogService.Write($"[Config] Loaded: {ConfigPath}");
                     return cfg;
                 }
@@ -54,9 +55,27 @@ public static class ConfigService
         {
             SessionLogService.Write($"[Config] No config file found; creating defaults at {ConfigPath}");
         }
-        var defaults = new AppConfig();
+        var defaults = new AppConfig { ExactCompsResetV2104Applied = true };
         Save(defaults);
         return defaults;
+    }
+
+    /// <summary>
+    /// One-time v2.10.4 reset of "Use exactly the comps provided" to Off. It defaulted On
+    /// until a post-v2.10.3 change, so existing users still carry On, which skips EXOTIC's
+    /// own comp vetting (VSX variable rejection, stability checks, ranking). Runs once;
+    /// the user can turn it back on in Settings → Advanced afterwards.
+    /// </summary>
+    private static void ResetExactCompsOnceV2104(AppConfig cfg)
+    {
+        if (cfg.ExactCompsResetV2104Applied) return;
+        if (cfg.UseExactlyTheCompsProvided)
+        {
+            cfg.UseExactlyTheCompsProvided = false;
+            SessionLogService.Write("[Config] v2.10.4 one-time reset: \"Use exactly the comps provided\" turned Off (re-enable in Settings → Advanced if wanted).");
+        }
+        cfg.ExactCompsResetV2104Applied = true;
+        Save(cfg);
     }
 
     /// <summary>
@@ -140,12 +159,14 @@ public class AppConfig
     public bool UseNextAstroVariabilityServer { get; set; } = false;
     public int? MultiprocessTransformations   { get; set; } = null;
     public int? MultiprocessLightcurveFits    { get; set; } = null;
-    // These two default to true (unlike the switches above) — with both on, EXOTIC uses
-    // exactly the Stone-vetted comp stars TransitLab supplies as a combined ensemble,
-    // rather than re-ranking them itself and picking (or capping to) a subset.
+    // Ensemble options (pre-release only). Ensemble defaults On; exact comps defaults Off
+    // (EXOTIC then vets, ranks and caps the supplied comps itself); partial ensembles
+    // default On (EXOTIC continues with the measurable comps instead of failing, #86).
     public bool UseEnsemblePhotometry         { get; set; } = true;
     public bool UseExactlyTheCompsProvided    { get; set; } = false;
     public bool AllowPartialComparisonEnsemble { get; set; } = true;
+    // Set once the v2.10.4 one-time exact-comps reset has run (see ResetExactCompsOnceV2104).
+    public bool ExactCompsResetV2104Applied   { get; set; } = false;
 
     // One-time "What's New" style alert shown the first time v2.9.1 detects the active
     // EXOTIC environment is the 4.3.2 pre-release dev build, introducing the six

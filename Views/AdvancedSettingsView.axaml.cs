@@ -33,16 +33,22 @@ public partial class AdvancedSettingsView : UserControl
         ShowHelpPopup("Use Ensemble Photometry",
             "By default, EXOTIC picks a single comparison star for the transit fit: it tests every comp star TransitLab supplies independently, ranks them by fit quality/stability, and uses only the single best-ranked one — the rest are a candidate pool, not contributors to the final light curve.\n\n" +
             "Turning this on changes that: EXOTIC combines multiple non-rejected comparison stars into one median-normalized reference and fits against that combined ensemble instead of a single star. A star can still be excluded if its own flux data is too unstable to include.\n\n" +
-            "By default (with \"Use exactly the comps provided\" off), EXOTIC still re-ranks the supplied comp stars itself and caps the ensemble to its own top 5. Turn that setting on too if you want every comp star TransitLab's Stone selection vetted to be used, not just EXOTIC's own top 5.\n\n" +
+            "By default (with \"Use exactly the comps provided\" off), EXOTIC still re-ranks the supplied comp stars itself and caps the ensemble to its own top 5. That is the recommended setup. Turn \"Use exactly the comps provided\" on only if you need a fixed set of comparison stars (see its [?] for what EXOTIC stops checking).\n\n" +
             "Default: On. Requires the EXOTIC 4.3.2 pre-release dev build — ignored otherwise.");
 
     private void OnHelpExactComps_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("Use Exactly The Comps Provided",
-            "Only takes effect when \"Use ensemble photometry\" is also on.\n\n" +
-            "Off: even in ensemble mode, EXOTIC re-ranks every supplied comparison star by its own fit-quality scoring and caps the ensemble to its own top 5 candidates — some of Stone's vetted comp stars may be left out.\n\n" +
-            "On: EXOTIC uses the supplied reference set without automatic additions, re-ranking or a cap. With Continue with available ensemble members on, unmeasurable members may be omitted and every omission is reported. Turn continuation off to require the complete set.\n\n" +
-            "Default: Off. Continue with available ensemble members defaults to On and requires the updated EXOTIC pre-release.\n\n" +
-            "Requires the EXOTIC 4.3.2 pre-release dev build — ignored otherwise.");
+            "Off (recommended): EXOTIC vets the comparison stars TransitLab supplies. It rejects known variable stars, checks each star's stability, ranks them by fit quality, caps an ensemble to its own top 5, and may add up to 2 AAVSO comparison stars of its own.\n\n" +
+            "On: EXOTIC uses exactly the supplied stars as a fixed set, with none of those checks — no variable-star rejection, stability vetting, ranking, cap or additions. Useful when you want the same fixed set of comparison stars across several nights. If \"Continue with available ensemble members\" is on, stars that can't be measured are left out and listed in the results; if it's off, the run stops instead.\n\n" +
+            "Default: Off. Requires the EXOTIC 4.3.2 pre-release dev build — ignored otherwise.");
+
+    private void OnHelpPartialEnsemble_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Continue With Available Ensemble Members",
+            "Sometimes a comparison star can't be measured — for example, it's saturated, or it falls off the edge of some frames.\n\n" +
+            "On: EXOTIC carries on with the comparison stars it can measure. In each frame it uses whichever stars were measured there. Every star it leaves out, and why, is shown in a notice on the Results tab and recorded in EXOTIC's report.\n\n" +
+            "Off: EXOTIC requires every supplied comparison star. With \"Use exactly the comps provided\" on, one unmeasurable star stops the whole run with \"The complete supplied comparison ensemble could not be measured.\"\n\n" +
+            "It matters most with \"Use exactly the comps provided\" on, but EXOTIC also uses it for ordinary ensembles and the stellar-variability ensemble.\n\n" +
+            "Default: On. Requires an EXOTIC pre-release installed or updated on or after 2026-11-04 — older pre-release builds ignore it.");
 
     private void OnHelpFrameAlignmentCount_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("Frame Alignment — Process Count",
