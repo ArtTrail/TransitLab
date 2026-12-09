@@ -60,7 +60,12 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     // ── Advanced EXOTIC options (Settings → Advanced) ───────────────────────────
-    // All four are CLI switches that only exist in the EXOTIC 4.3.2 pre-release dev build.
+    // The Advanced window loads/applies the whole option set via AdvancedSettingsViewModel
+    // LoadFrom/ApplyTo against this config, then saves once (v2.10.4, issue #88).
+    public AppConfig AdvancedConfig => _cfg;
+    public void SaveAdvancedConfig() => ConfigService.Save(_cfg);
+
+    // The four CLI switches below only exist in the EXOTIC 4.3.2 pre-release dev build.
     // LaunchExoticAsync only appends them when the active runtime resolves to that build,
     // so these can be freely toggled on even while Stable is active — they're just ignored.
     public bool NonInteractiveRun
@@ -1124,6 +1129,31 @@ public partial class MainWindowViewModel : ViewModelBase
             }
             optional["use_exactly_the_comps_provided"] = JsonValue.Create(exactComps);
             optional["allow_partial_comparison_ensemble"] = JsonValue.Create(_cfg.AllowPartialComparisonEnsemble);
+
+            // Issue #88 — options added to the pre-release Sep–Dec 2026. Always sent
+            // explicitly (defaults mirror EXOTIC's) so a run's inits.json records exactly what
+            // was used. Older pre-release builds simply don't read keys they don't know.
+            optional["ultranest_cpu_gate"]                         = JsonValue.Create(_cfg.UltranestCpuGate);
+            optional["ultranest_cpu_threshold"]                    = JsonValue.Create(_cfg.UltranestCpuThreshold);
+            optional["restrict_baseline_to_an_hour"]               = JsonValue.Create(_cfg.RestrictBaselineToAnHour);
+            optional["detect_bad_pixels_from_darks"]               = JsonValue.Create(_cfg.DetectBadPixelsFromDarks);
+            optional["detect_low_pixels_before_photometry"]        = JsonValue.Create(_cfg.DetectLowPixelsBeforePhotometry);
+            optional["do_heavy_final_ultranest_fit"]               = JsonValue.Create(_cfg.DoHeavyFinalUltranestFit);
+            optional["inflate_uncertainties_to_unit_reduced_chi2"] = JsonValue.Create(_cfg.InflateUncertaintiesToUnitChi2);
+            optional["force_fit_inclination"]                      = JsonValue.Create(_cfg.ForceFitInclination);
+            if (!string.IsNullOrWhiteSpace(_cfg.BadPixelMapPath))
+            {
+                if (File.Exists(_cfg.BadPixelMapPath))
+                    optional["bad_pixel_map"] = JsonValue.Create(_cfg.BadPixelMapPath);
+                else
+                    SessionLogService.Write($"[Inits] Bad pixel map not found, not sent: {_cfg.BadPixelMapPath}");
+            }
+            // "Ask" = leave the key out, so EXOTIC asks (TransitLab auto-answers "y" when
+            // Auto prompts is on, or forwards the question to the user otherwise).
+            if (_cfg.NextAstroCandidateEstimator == "On")
+                optional["use_nextastro_candidate_estimator"] = JsonValue.Create(true);
+            else if (_cfg.NextAstroCandidateEstimator == "Off")
+                optional["use_nextastro_candidate_estimator"] = JsonValue.Create(false);
         }
 
         if (preReduced is not null)
@@ -2096,6 +2126,13 @@ public partial class MainWindowViewModel : ViewModelBase
                             // targets. Answering "n" keeps our corrected value; "y" would revert to
                             // EXOTIC's uncorrected one. (Turn off Auto prompts to review it by hand.)
                             response = "n";
+                        }
+                        else if (Results.AutoAnswerPrompts && stripped.Contains("Auto-fill missing candidate parameters"))
+                        {
+                            // Settings → Advanced → "NextAstro candidate auto-fill" = Ask (issue #88).
+                            // Auto mode answers yes, matching EXOTIC's own unattended behavior:
+                            // it fills only parameters that are missing, never overwrites inputs.
+                            response = "y";
                         }
                         else if (stripped.Contains("alternate image extension"))
                         {

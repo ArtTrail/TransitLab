@@ -338,32 +338,41 @@ public partial class MainWindow : Window
         Window? win = null;
         var advVm = new AdvancedSettingsViewModel
         {
-            NonInteractiveRun                = vm.NonInteractiveRun,
-            UseNextAstroVariabilityServer     = vm.UseNextAstroVariabilityServer,
-            MultiprocessTransformationsText   = vm.MultiprocessTransformations?.ToString() ?? "",
-            MultiprocessLightcurveFitsText    = vm.MultiprocessLightcurveFits?.ToString() ?? "",
-            UseEnsemblePhotometry             = vm.UseEnsemblePhotometry,
-            UseExactlyTheCompsProvided        = vm.UseExactlyTheCompsProvided,
-            AllowPartialComparisonEnsemble   = vm.AllowPartialComparisonEnsemble,
-            SaveCallback = (nonInteractive, variability, transformations, lightcurveFits, useEnsemble, useExactComps, allowPartial) =>
+            SaveCallback = a =>
             {
-                vm.NonInteractiveRun              = nonInteractive;
-                vm.UseNextAstroVariabilityServer  = variability;
-                vm.MultiprocessTransformations    = transformations;
-                vm.MultiprocessLightcurveFits     = lightcurveFits;
-                vm.UseEnsemblePhotometry          = useEnsemble;
-                vm.UseExactlyTheCompsProvided     = useExactComps;
-                vm.AllowPartialComparisonEnsemble = allowPartial;
+                a.ApplyTo(vm.AdvancedConfig);
+                vm.SaveAdvancedConfig();
+                SessionLogService.Write("[Settings] Advanced EXOTIC options saved.");
             },
         };
+        advVm.LoadFrom(vm.AdvancedConfig);
         advVm.CloseCallback = () => win?.Close();
+        advVm.BrowseBadPixelMapFunc = async () =>
+        {
+            if (win is null) return null;
+            var results = await win.StorageProvider.OpenFilePickerAsync(
+                new Avalonia.Platform.Storage.FilePickerOpenOptions
+                {
+                    Title          = "Select Bad Pixel Map FITS",
+                    AllowMultiple  = false,
+                    FileTypeFilter = new System.Collections.Generic.List<Avalonia.Platform.Storage.FilePickerFileType>
+                    {
+                        new("FITS files") { Patterns = new[] { "*.fits", "*.fit", "*.fts" } },
+                        new("All files")  { Patterns = new[] { "*" } },
+                    },
+                });
+            return results.Count > 0 ? results[0].Path.LocalPath : null;
+        };
 
+        // Content scrolls (see AdvancedSettingsView), so cap the height to fit small
+        // screens such as 1366×768 (issue #81) instead of sizing to the full option list.
+        var screenH = Screens.ScreenFromWindow(this)?.WorkingArea.Height / (Screens.ScreenFromWindow(this)?.Scaling ?? 1.0);
         win = new Window
         {
             Title                 = "Advanced",
-            Width                 = 520,
-            SizeToContent         = Avalonia.Controls.SizeToContent.Height,
-            CanResize             = false,
+            Width                 = 600,
+            Height                = Math.Min(760, Math.Max(420, (screenH ?? 800) - 60)),
+            CanResize             = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content               = new AdvancedSettingsView { DataContext = advVm },
         };

@@ -168,6 +168,22 @@ public class AppConfig
     // Set once the v2.10.4 one-time exact-comps reset has run (see ResetExactCompsOnceV2104).
     public bool ExactCompsResetV2104Applied   { get; set; } = false;
 
+    // v2.10.4 (issue #88): EXOTIC pre-release optional_info keys added Sep–Dec 2026.
+    // Defaults mirror EXOTIC's own defaults at branch 202e5a3 (2026-12-08). Sent explicitly
+    // to the pre-release only (BuildInits); older pre-release builds ignore unknown keys.
+    public bool   UltranestCpuGate                   { get; set; } = true;   // ultranest_cpu_gate
+    public double UltranestCpuThreshold              { get; set; } = 50.0;   // ultranest_cpu_threshold (0–100 %)
+    public bool   RestrictBaselineToAnHour           { get; set; } = true;   // restrict_baseline_to_an_hour
+    public bool   DetectBadPixelsFromDarks           { get; set; } = true;   // detect_bad_pixels_from_darks
+    public bool   DetectLowPixelsBeforePhotometry    { get; set; } = true;   // detect_low_pixels_before_photometry
+    public string BadPixelMapPath                    { get; set; } = "";     // bad_pixel_map (blank = none)
+    public bool   DoHeavyFinalUltranestFit           { get; set; } = false;  // do_heavy_final_ultranest_fit
+    public bool   InflateUncertaintiesToUnitChi2     { get; set; } = true;   // inflate_uncertainties_to_unit_reduced_chi2
+    public bool   ForceFitInclination                { get; set; } = false;  // force_fit_inclination
+    // use_nextastro_candidate_estimator: "Ask" (key not sent — EXOTIC asks; auto-answered "y"
+    // when Auto prompts is on), "On" (true) or "Off" (false).
+    public string NextAstroCandidateEstimator        { get; set; } = "Ask";
+
     // One-time "What's New" style alert shown the first time v2.9.1 detects the active
     // EXOTIC environment is the 4.3.2 pre-release dev build, introducing the six
     // pre-release-only features above (Quick Look + the five Advanced settings).

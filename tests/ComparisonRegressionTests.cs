@@ -110,6 +110,38 @@ foreach (var version in new string?[] { "4.3.1", null, "4.3.2.dev199+g4ec846c61.
     if (prerelease) Check(optional["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Send partial ensemble opt-in to updated prerelease");
     Console.WriteLine($"Main checkout initialization verified for EXOTIC {version ?? "unknown version"}: prerelease ensemble options {(prerelease ? "included" : "omitted")}.");
 }
+// Issue #88: new pre-release options are sent with EXOTIC's defaults, gated to the pre-release.
+versionField.SetValue(mainVm, "4.3.2.dev199+g4ec846c61.d20261104");
+var opt88 = ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!)["optional_info"]!.AsObject();
+Check(opt88["ultranest_cpu_gate"]!.GetValue<bool>() && opt88["ultranest_cpu_threshold"]!.GetValue<double>() == 50, "Send CPU gate defaults");
+Check(opt88["restrict_baseline_to_an_hour"]!.GetValue<bool>() && opt88["detect_bad_pixels_from_darks"]!.GetValue<bool>()
+      && opt88["detect_low_pixels_before_photometry"]!.GetValue<bool>() && opt88["inflate_uncertainties_to_unit_reduced_chi2"]!.GetValue<bool>(), "Send on-by-default options");
+Check(!opt88["do_heavy_final_ultranest_fit"]!.GetValue<bool>() && !opt88["force_fit_inclination"]!.GetValue<bool>(), "Send off-by-default options");
+Check(!opt88.ContainsKey("use_nextastro_candidate_estimator") && !opt88.ContainsKey("bad_pixel_map"), "Ask and blank map leave keys out");
+config.NextAstroCandidateEstimator = "Off";
+config.BadPixelMapPath = Path.Combine(Path.GetTempPath(), "does-not-exist-" + Guid.NewGuid() + ".fits");
+opt88 = ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!)["optional_info"]!.AsObject();
+Check(opt88["use_nextastro_candidate_estimator"]!.GetValue<bool>() == false, "Off sends false");
+Check(!opt88.ContainsKey("bad_pixel_map"), "Missing bad pixel map is not sent");
+versionField.SetValue(mainVm, "4.3.1");
+opt88 = ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!)["optional_info"]!.AsObject();
+Check(!opt88.ContainsKey("ultranest_cpu_gate") && !opt88.ContainsKey("use_nextastro_candidate_estimator"), "Stable gets none of the #88 options");
+config.NextAstroCandidateEstimator = "Ask";
+config.BadPixelMapPath = "";
+versionField.SetValue(mainVm, "4.3.2.dev199+g4ec846c61.d20261104");
+Console.WriteLine("Issue #88 pre-release option checks passed.");
+
+// Advanced settings round-trip through the view model.
+var advVm = new AdvancedSettingsViewModel();
+advVm.LoadFrom(new AppConfig { UltranestCpuThreshold = 70, NextAstroCandidateEstimator = "On", ForceFitInclination = true });
+Check(advVm.UltranestCpuThresholdText == "70" && advVm.CandidateEstimatorIndex == 1 && advVm.ForceFitInclination, "LoadFrom maps config");
+advVm.UltranestCpuThresholdText = "150";   // out of range: keep previous
+advVm.MultiprocessLightcurveFitsText = "4";
+var round = new AppConfig { UltranestCpuThreshold = 70 };
+advVm.ApplyTo(round);
+Check(round.UltranestCpuThreshold == 70 && round.MultiprocessLightcurveFits == 4 && round.NextAstroCandidateEstimator == "On" && round.ForceFitInclination, "ApplyTo maps and validates");
+Console.WriteLine("Advanced settings round-trip checks passed.");
+
 config.AllowPartialComparisonEnsemble = false;
 var strictInit = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!;
 Check(!strictInit["optional_info"]!["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Preserve strict ensemble opt-out");

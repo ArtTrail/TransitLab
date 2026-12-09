@@ -42,6 +42,76 @@ public partial class AdvancedSettingsView : UserControl
             "On: EXOTIC uses exactly the supplied stars as a fixed set, with none of those checks — no variable-star rejection, stability vetting, ranking, cap or additions. Useful when you want the same fixed set of comparison stars across several nights. If \"Continue with available ensemble members\" is on, stars that can't be measured are left out and listed in the results; if it's off, the run stops instead.\n\n" +
             "Default: Off. Requires the EXOTIC 4.3.2 pre-release dev build — ignored otherwise.");
 
+    // ── v2.10.4 options (issue #88) ───────────────────────────────────────────
+    private const string NeedsUpdatedPrerelease =
+        "Requires an EXOTIC pre-release installed or updated recently (late 2026) — older pre-release builds and Stable ignore it.";
+
+    private void OnHelpBadPixelsDarks_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Find Hot Pixels From Darks",
+            "Hot pixels and other defective pixels can land inside a star's aperture and add false signal to a measurement.\n\n" +
+            "On: EXOTIC examines your dark frames to find the camera's hot and bad pixels, then repairs those pixels in every science frame before measuring the stars.\n\n" +
+            "Off: no dark-based detection.\n\n" +
+            "Only has an effect when dark frames are supplied.\n\n" +
+            "Default: On. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpLowPixels_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Find Dead (Low) Pixels",
+            "Some pixels read abnormally low — dead or \"cold\" pixels. Inside an aperture they remove signal from a star.\n\n" +
+            "On: EXOTIC also flags these low pixels and repairs them before photometry, along with any hot pixels found.\n\n" +
+            "Default: On. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpBadPixelMap_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Bad Pixel Map",
+            "Optional. A FITS image that marks your camera's known bad pixels — for example one exported from your capture or calibration software.\n\n" +
+            "When set, EXOTIC repairs the pixels it marks in every science frame, in addition to any automatic detection above. Leave blank if you don't have one.\n\n" +
+            "If the file can't be found when a run starts, TransitLab leaves it out and notes this in the diagnostics log.\n\n" +
+            NeedsUpdatedPrerelease);
+
+    private void OnHelpBaselineHour_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Fit Only 1 Hour Around The Transit",
+            "On: EXOTIC still measures every good frame, but the transit fit uses only the frames from 1 hour before ingress to 1 hour after egress. Frames outside that window are shown in blue in the Diagnostics full-data light curve plot.\n\n" +
+            "This keeps long stretches of baseline — which can carry slow trends from airmass or changing conditions — from pulling the fit.\n\n" +
+            "Off: every good frame is used in the fit.\n\n" +
+            "Default: On. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpHeavyFit_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Thorough Final Fit (Slower)",
+            "EXOTIC's final transit fit uses UltraNest, a nested sampler. Occasionally the sampler ends with too few points describing the result (a \"sparse posterior\").\n\n" +
+            "On: EXOTIC may continue the final fit with more sampling in that case, giving a better-described result at the cost of extra run time — sometimes a lot of extra time.\n\n" +
+            "Off: EXOTIC never starts that heavier continuation.\n\n" +
+            "Default: Off. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpInflateUnc_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Scale Error Bars To The Data's Scatter",
+            "Expert setting.\n\n" +
+            "On: before the final fit, EXOTIC scales up each data point's uncertainty so it matches the scatter actually seen around the model (reduced chi-squared = 1). If the error bars were too small, the fitted parameters' uncertainties would be too optimistic; this makes them more honest.\n\n" +
+            "Off: the measured uncertainties are used as-is.\n\n" +
+            "Default: On. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpForceInc_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Always Fit Inclination",
+            "Expert setting.\n\n" +
+            "EXOTIC normally decides for itself whether your data can constrain the orbit's inclination (or impact parameter) — for example it may hold it fixed for a partial transit or noisy data, using the published value.\n\n" +
+            "On: inclination is always fitted, overriding those rules. This also applies to Quick Look.\n\n" +
+            "Default: Off. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpCpuGate_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("Wait For A Quiet CPU Before Each Fit",
+            "On: before each UltraNest fit, EXOTIC checks total CPU use on the computer and waits until it is at or below the threshold (default 50%), checking again every 5 seconds. There is no time limit.\n\n" +
+            "This stops EXOTIC competing with other heavy work. But if something else keeps the computer busy — capture software while imaging, another reduction, or Multiprocessing below — a run can sit waiting and look stuck. EXOTIC's log reports that it is waiting.\n\n" +
+            "Off: fits start immediately. Or raise the threshold; 100 means never wait.\n\n" +
+            "Photometry and the quick least-squares fits are not affected.\n\n" +
+            "Default: On, 50%. " + NeedsUpdatedPrerelease);
+
+    private void OnHelpCandidateEstimator_Click(object? sender, RoutedEventArgs e) =>
+        ShowHelpPopup("NextAstro Candidate Auto-Fill",
+            "For planet candidates (such as TOIs) that are missing some parameters, EXOTIC can fill the missing values from NextAstro, using catalogue and Gaia values and labelled starting approximations. Values you supplied are never overwritten.\n\n" +
+            "Ask: EXOTIC asks during the run. With Auto prompts on (Results tab), TransitLab answers Yes for you; otherwise the question is shown to you.\n\n" +
+            "On: always fill missing parameters, without asking.\n\n" +
+            "Off: never fill them.\n\n" +
+            "Only applies to candidates with missing parameters; known planets are unaffected.\n\n" +
+            "Default: Ask. " + NeedsUpdatedPrerelease);
+
     private void OnHelpPartialEnsemble_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("Continue With Available Ensemble Members",
             "Sometimes a comparison star can't be measured — for example, it's saturated, or it falls off the edge of some frames.\n\n" +

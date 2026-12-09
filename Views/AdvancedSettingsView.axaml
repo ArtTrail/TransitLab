@@ -4,130 +4,219 @@
              x:DataType="vm:AdvancedSettingsViewModel"
              x:Class="TransitLab.Views.AdvancedSettingsView">
 
-    <StackPanel Margin="28,24,28,20" Spacing="16" MinWidth="440">
+    <!-- Buttons stay pinned at the bottom; the option list scrolls so the window fits
+         small screens (v2.10.4, issue #88). -->
+    <DockPanel Margin="0">
 
-        <TextBlock Text="{Binding PrereleaseOnlyNote}"
-                    Classes="hint"
-                    TextWrapping="Wrap"/>
-
-        <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-
-        <!-- Non-interactive run -->
-        <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="Non-interactive run" VerticalAlignment="Center"/>
-                <Button Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpNonInteractive_Click"/>
+        <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BrushSep}" BorderThickness="0,1,0,0"
+                Padding="28,12,28,14">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                <Button Content="Cancel" Command="{Binding CancelCommand}" MinWidth="80"/>
+                <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" MinWidth="80"/>
             </StackPanel>
-            <ToggleSwitch Grid.Column="2"
-                          IsChecked="{Binding NonInteractiveRun}"
-                          OnContent="On" OffContent="Off"
-                          VerticalAlignment="Center"
-                          ToolTip.Tip="Avoids interactive prompts for invalid RA/Dec and unrecognized limb-darkening filters during a run. Pixel-coordinate mismatches are already handled separately by TransitLab."/>
-        </Grid>
+        </Border>
 
-        <!-- NextAstro variability server -->
-        <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="NextAstro variability server" VerticalAlignment="Center"/>
-                <Button Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpVariabilityServer_Click"/>
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="28,20,28,20" Spacing="14">
+
+                <TextBlock Text="{Binding PrereleaseOnlyNote}" Classes="hint" TextWrapping="Wrap"/>
+
+                <!-- ══ Comparison stars ══════════════════════════════════════════ -->
+                <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
+                <TextBlock Text="Comparison stars" Classes="h2" FontSize="17"/>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Use ensemble photometry" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpEnsemble_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding UseEnsemblePhotometry}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Combines several comparison stars into one reference instead of EXOTIC picking a single best comparison star. Default: On."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Use exactly the comps provided" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpExactComps_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding UseExactlyTheCompsProvided}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Uses the supplied comparison stars as a fixed set and skips EXOTIC's own checks (variable-star rejection, stability vetting, ranking). Default: Off."/>
+                </Grid>
+
+                <!-- Grouped under exact comps (it matters most there) but left enabled: EXOTIC
+                     also uses it for per-frame ensemble validity and the stellar-variability
+                     ensemble when exact comps is off. -->
+                <Grid ColumnDefinitions="*,8,Auto" Margin="24,-6,0,0">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="↳ Continue with available ensemble members" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpPartialEnsemble_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding AllowPartialComparisonEnsemble}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="If some comparison stars can't be measured (e.g. saturated), EXOTIC continues with the ones it can measure instead of stopping. Omitted stars are listed on the Results tab and in the report. Default: On."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="NextAstro variability server" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpVariabilityServer_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding UseNextAstroVariabilityServer}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Checks all comparison stars for variability in one batch request to NextAstro instead of querying VSX one star at a time. Falls back to VSX automatically if the server errors. Default: Off."/>
+                </Grid>
+
+                <!-- ══ Calibration ═══════════════════════════════════════════════ -->
+                <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
+                <TextBlock Text="Calibration" Classes="h2" FontSize="17"/>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Find hot pixels from darks" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpBadPixelsDarks_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding DetectBadPixelsFromDarks}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Finds hot and bad pixels in the dark frames and repairs them in every science frame before photometry. Default: On."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Find dead (low) pixels" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpLowPixels_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding DetectLowPixelsBeforePhotometry}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Also flags pixels that read abnormally low (dead or cold pixels) and repairs them before photometry. Default: On."/>
+                </Grid>
+
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Bad pixel map (optional)" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpBadPixelMap_Click"/>
+                    </StackPanel>
+                    <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                        <TextBox Grid.Column="0" Text="{Binding BadPixelMapPath}" Watermark="none"
+                                 ToolTip.Tip="A FITS file marking your camera's known bad pixels. Leave blank to use only the automatic detection above."/>
+                        <Button Grid.Column="2" Content="Browse" Command="{Binding BrowseBadPixelMapCommand}"/>
+                        <Button Grid.Column="4" Content="Clear" Command="{Binding ClearBadPixelMapCommand}"/>
+                    </Grid>
+                </StackPanel>
+
+                <!-- ══ Fitting ═══════════════════════════════════════════════════ -->
+                <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
+                <TextBlock Text="Fitting" Classes="h2" FontSize="17"/>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Fit only 1 hour around the transit" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpBaselineHour_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding RestrictBaselineToAnHour}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Fits only frames from 1 hour before ingress to 1 hour after egress. All frames are still measured and plotted. Default: On."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Thorough final fit (slower)" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpHeavyFit_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding DoHeavyFinalUltranestFit}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Lets EXOTIC run a longer, more thorough final UltraNest fit when the posterior is sparse. Can add a lot of time. Default: Off."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Scale error bars to the data's scatter" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpInflateUnc_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding InflateUncertaintiesToUnitChi2}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Before the final fit, inflates the per-point uncertainties so the fit's reduced chi-squared is 1, giving more honest parameter errors. Expert setting. Default: On."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Always fit inclination" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpForceInc_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding ForceFitInclination}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Always fits inclination (or impact parameter), overriding EXOTIC's own rules about when the data can constrain it. Expert setting. Default: Off."/>
+                </Grid>
+
+                <!-- ══ Performance ═══════════════════════════════════════════════ -->
+                <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
+                <TextBlock Text="Performance" Classes="h2" FontSize="17"/>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Wait for a quiet CPU before each fit" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpCpuGate_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding UltranestCpuGate}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Before each UltraNest fit, EXOTIC waits until total CPU use is at or below the threshold. There is no time limit, so on a busy computer a run can sit waiting. Default: On."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto,12,120" Margin="24,-6,0,0" IsEnabled="{Binding UltranestCpuGate}">
+                    <TextBlock Grid.Column="0" Text="↳ CPU threshold (%)" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="4" Text="{Binding UltranestCpuThresholdText}" Watermark="50"
+                             ToolTip.Tip="0–100. EXOTIC starts each fit once total CPU use is at or below this percentage. 100 means never wait. Default: 50."/>
+                </Grid>
+
+                <StackPanel Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Multiprocessing" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpMultiprocessing_Click"/>
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="*,8,Auto,12,120">
+                        <TextBlock Grid.Column="0" Text="Frame alignment — process count" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpFrameAlignmentCount_Click"/>
+                        <TextBox Grid.Column="4" Text="{Binding MultiprocessTransformationsText}" Watermark="blank = off"
+                                 ToolTip.Tip="Number of processes to use for frame alignment / fallback image transformations. Leave blank to use TransitLab's normal single-process behavior."/>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,8,Auto,12,120">
+                        <TextBlock Grid.Column="0" Text="Light-curve fits — process count" VerticalAlignment="Center"/>
+                        <Button Grid.Column="2" Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpLightcurveFitsCount_Click"/>
+                        <TextBox Grid.Column="4" Text="{Binding MultiprocessLightcurveFitsText}" Watermark="blank = off"
+                                 ToolTip.Tip="Number of processes to use while evaluating candidate light-curve fits. Leave blank to use TransitLab's normal single-process behavior."/>
+                    </Grid>
+                </StackPanel>
+
+                <!-- ══ Other ═════════════════════════════════════════════════════ -->
+                <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
+                <TextBlock Text="Other" Classes="h2" FontSize="17"/>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Non-interactive run" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpNonInteractive_Click"/>
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="2" IsChecked="{Binding NonInteractiveRun}"
+                                  OnContent="On" OffContent="Off" VerticalAlignment="Center"
+                                  ToolTip.Tip="Avoids interactive prompts for invalid RA/Dec and unrecognized limb-darkening filters during a run. Pixel-coordinate mismatches are already handled separately by TransitLab. Default: Off."/>
+                </Grid>
+
+                <Grid ColumnDefinitions="*,8,Auto">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="NextAstro candidate auto-fill" VerticalAlignment="Center"/>
+                        <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpCandidateEstimator_Click"/>
+                    </StackPanel>
+                    <ComboBox Grid.Column="2" MinWidth="100"
+                              ItemsSource="{Binding CandidateEstimatorChoices}"
+                              SelectedIndex="{Binding CandidateEstimatorIndex}"
+                              ToolTip.Tip="For planet candidates (e.g. TOIs) with missing parameters: Ask = EXOTIC asks during the run (answered Yes automatically when Auto prompts is on); On = always fill missing parameters from NextAstro; Off = never. Default: Ask."/>
+                </Grid>
+
             </StackPanel>
-            <ToggleSwitch Grid.Column="2"
-                          IsChecked="{Binding UseNextAstroVariabilityServer}"
-                          OnContent="On" OffContent="Off"
-                          VerticalAlignment="Center"
-                          ToolTip.Tip="Checks all comparison stars for variability in one batch request to NextAstro instead of querying VSX one star at a time. Falls back to VSX automatically if the server errors."/>
-        </Grid>
-
-        <!-- Use ensemble photometry -->
-        <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="Use ensemble photometry" VerticalAlignment="Center"/>
-                <Button Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpEnsemble_Click"/>
-            </StackPanel>
-            <ToggleSwitch Grid.Column="2"
-                          IsChecked="{Binding UseEnsemblePhotometry}"
-                          OnContent="On" OffContent="Off"
-                          VerticalAlignment="Center"
-                          ToolTip.Tip="Combines multiple comparison stars into one median-normalized reference instead of EXOTIC picking a single best-fitting comp star. Default: On."/>
-        </Grid>
-
-        <!-- Use exactly the comps provided -->
-        <Grid ColumnDefinitions="*,8,Auto,8,Auto">
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="Use exactly the comps provided" VerticalAlignment="Center"/>
-                <Button Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpExactComps_Click"/>
-            </StackPanel>
-            <ToggleSwitch Grid.Column="2"
-                          IsChecked="{Binding UseExactlyTheCompsProvided}"
-                          OnContent="On" OffContent="Off"
-                          VerticalAlignment="Center"
-                          ToolTip.Tip="Use the supplied reference set without automatic additions, ranking or a size cap. If continuation with available members is off, every supplied member is required. Default: Off."/>
-        </Grid>
-
-        <!-- Continue with available ensemble members — grouped under exact comps (it matters
-             most there) but left enabled: EXOTIC also uses it for per-frame ensemble validity
-             and the stellar-variability ensemble when exact comps is off. -->
-        <Grid ColumnDefinitions="*,8,Auto,8,Auto" Margin="24,-8,0,0">
-            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="↳ Continue with available ensemble members" VerticalAlignment="Center"/>
-                <Button Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpPartialEnsemble_Click"/>
-            </StackPanel>
-            <ToggleSwitch Grid.Column="2"
-                          IsChecked="{Binding AllowPartialComparisonEnsemble}"
-                          OnContent="On" OffContent="Off"
-                          VerticalAlignment="Center"
-                          ToolTip.Tip="If some comparison stars can't be measured (e.g. saturated), EXOTIC continues with the ones it can measure instead of stopping. Omitted stars are listed on the Results tab and in the report. Default: On."/>
-        </Grid>
-
-        <!-- Multiprocessing -->
-        <StackPanel Spacing="10">
-            <StackPanel Orientation="Horizontal" Spacing="8">
-                <TextBlock Text="Multiprocessing (advanced)" VerticalAlignment="Center"/>
-                <Button Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpMultiprocessing_Click"/>
-            </StackPanel>
-
-            <Grid ColumnDefinitions="*,8,Auto,12,120">
-                <TextBlock Grid.Column="0" Text="Frame alignment — process count" VerticalAlignment="Center"/>
-                <Button Grid.Column="2" Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpFrameAlignmentCount_Click"/>
-                <TextBox Grid.Column="4"
-                         Text="{Binding MultiprocessTransformationsText}"
-                         Watermark="blank = off"
-                         ToolTip.Tip="Number of processes to use for frame alignment / fallback image transformations. Leave blank to use TransitLab's normal single-process behavior."/>
-            </Grid>
-
-            <Grid ColumnDefinitions="*,8,Auto,12,120">
-                <TextBlock Grid.Column="0" Text="Light-curve fits — process count" VerticalAlignment="Center"/>
-                <Button Grid.Column="2" Content="[?]" FontSize="12" Padding="3,0"
-                        VerticalAlignment="Center" Click="OnHelpLightcurveFitsCount_Click"/>
-                <TextBox Grid.Column="4"
-                         Text="{Binding MultiprocessLightcurveFitsText}"
-                         Watermark="blank = off"
-                         ToolTip.Tip="Number of processes to use while evaluating candidate light-curve fits. Leave blank to use TransitLab's normal single-process behavior."/>
-            </Grid>
-        </StackPanel>
-
-        <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,4,0,0"/>
-
-        <!-- Buttons -->
-        <StackPanel Orientation="Horizontal"
-                    HorizontalAlignment="Right"
-                    Spacing="10">
-            <Button Content="Cancel"
-                    Command="{Binding CancelCommand}"
-                    MinWidth="80"/>
-            <Button Content="Save"
-                    Classes="primary"
-                    Command="{Binding SaveCommand}"
-                    MinWidth="80"/>
-        </StackPanel>
-
-    </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 
 </UserControl>
