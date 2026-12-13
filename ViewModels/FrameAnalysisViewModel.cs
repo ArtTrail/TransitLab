@@ -28,6 +28,8 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     [ObservableProperty] private string  _exclusionStatus      = "0 images excluded";
     [ObservableProperty] private string  _flaggedStatus        = "0 images flagged";
     [ObservableProperty] private bool    _isDarkSubtract       = false;
+    // Issue #91: the dark-subtract box is only usable when the Darks folder exists and holds FITS files.
+    [ObservableProperty] private bool    _hasDarksFolder       = false;
 
     // ── VSP controls ──────────────────────────────────────────────────────────
     [ObservableProperty] private decimal _vspFov        = 60m;
@@ -436,6 +438,8 @@ public partial class FrameAnalysisViewModel : ViewModelBase
         HasImage        = false;
         FrameBitmap     = null;
         HistogramBitmap = null;
+
+        RefreshDarksAvailability();   // darks may have been added to / removed from the folder since
 
         // Load master dark before scan if dark subtract is enabled
         if (IsDarkSubtract && _masterDark is null)
@@ -1050,6 +1054,27 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     }
 
     // ── Dark subtract ─────────────────────────────────────────────────────────
+
+    /// <summary>Re-checks the Darks folder (issue #91): enables the dark-subtract box only when it
+    /// exists and contains FITS files, and unticks the box when the folder goes away so the frame
+    /// list doesn't keep claiming a dark subtraction that can't happen.</summary>
+    public void RefreshDarksAvailability()
+    {
+        var dir = DarksDirFunc?.Invoke() ?? "";
+        bool ok = false;
+        try
+        {
+            ok = !string.IsNullOrWhiteSpace(dir) && Directory.Exists(dir) &&
+                 Directory.EnumerateFiles(dir).Any(f =>
+                     f.EndsWith(".fits", StringComparison.OrdinalIgnoreCase) ||
+                     f.EndsWith(".fit",  StringComparison.OrdinalIgnoreCase) ||
+                     f.EndsWith(".fts",  StringComparison.OrdinalIgnoreCase) ||
+                     f.EndsWith(".fz",   StringComparison.OrdinalIgnoreCase));
+        }
+        catch { ok = false; }
+        HasDarksFolder = ok;
+        if (!ok && IsDarkSubtract) IsDarkSubtract = false;
+    }
 
     partial void OnIsDarkSubtractChanged(bool value)
     {

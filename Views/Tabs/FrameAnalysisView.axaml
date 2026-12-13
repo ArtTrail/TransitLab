@@ -114,6 +114,9 @@
                            VerticalAlignment="Center"/>
                 <CheckBox Content="Dark-subtract before background estimate"
                           IsChecked="{Binding IsDarkSubtract}"
+                          IsEnabled="{Binding HasDarksFolder}"
+                          ToolTip.ShowOnDisabled="True"
+                          ToolTip.Tip="Needs a Darks folder with dark frames: set it on the Parameters tab."
                           VerticalAlignment="Center"/>
             </StackPanel>
         </Border>

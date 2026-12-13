@@ -513,6 +513,12 @@ public partial class MainWindowViewModel : ViewModelBase
         Observation.DebayerCompleteAction     = msg => DebayerCompleteFunc?.Invoke(msg);
         FrameAnalysis.EquipmentTarget = EquipmentTarget;
         FrameAnalysis.DarksDirFunc = () => Observation.DarksDir;
+        FrameAnalysis.RefreshDarksAvailability();
+        Observation.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ObservationViewModel.DarksDir))
+                FrameAnalysis.RefreshDarksAvailability();
+        };
         EquipmentTarget.FitsDirFunc   = () => Observation.FitsDir;
         EquipmentTarget.GetFirstNonExcludedFitsFunc = FrameAnalysis.ScanExcludeAndGetFirstAsync;
         EquipmentTarget.GetExcludedPathsFunc        = FrameAnalysis.GetExcludedPaths;
