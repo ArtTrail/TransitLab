@@ -17,7 +17,7 @@
         <!-- Tip text -->
         <TextBlock Text="{Binding TipText}"
                    TextWrapping="Wrap"
-                   FontSize="16"
+                   FontSize="13"
                    MinHeight="90"
                    Margin="0,4"/>
 

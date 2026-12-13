@@ -52,7 +52,7 @@ public partial class SetupView : UserControl
             TextWrapping = TextWrapping.Wrap,
             Margin       = new Avalonia.Thickness(16, 14, 16, 10),
             MaxWidth     = 440,
-            FontSize     = 15,
+            FontSize     = 13,
         };
         var btn = new Button
         {
@@ -98,7 +98,7 @@ public partial class SetupView : UserControl
                     {
                         Text            = message,
                         TextWrapping    = TextWrapping.Wrap,
-                        FontSize        = 13,
+                        FontSize        = 12,
                     },
                     new Button
                     {

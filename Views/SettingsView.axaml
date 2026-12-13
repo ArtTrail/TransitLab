@@ -28,7 +28,7 @@
                      Watermark="Path to sound file (WAV, MP3)…"
                      IsReadOnly="True"/>
             <Button Grid.Column="2"
-                    Content="Browse…"
+                    Content="Browse"
                     Command="{Binding BrowseSoundCommand}"
                     MinWidth="80"/>
         </Grid>

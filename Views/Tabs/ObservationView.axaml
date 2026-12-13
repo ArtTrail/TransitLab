@@ -8,11 +8,11 @@
                   VerticalScrollBarVisibility="Auto">
 
         <StackPanel Grid.IsSharedSizeScope="True"
-                    Margin="8,4,8,16"
+                    Margin="8,4,8,11"
                     Spacing="2">
 
             <!--  Directories  -->
-            <TextBlock Classes="h2" Text="Directories" Margin="4,10,0,2"/>
+            <TextBlock Classes="h2" Text="Directories" Margin="4,7,0,2"/>
             <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="4,0,4,6"/>
 
             <!-- Lights Directory -->
@@ -22,7 +22,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Lights Directory:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Lights Directory:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding FitsDir}" Margin="0,0,4,0"
                          ToolTip.Tip="{Binding FitsDir}"/>
                 <Button Grid.Column="2" Classes="toolbar" Content="Browse"
@@ -30,7 +30,7 @@
             </Grid>
 
             <!-- Read FITS Header -->
-            <StackPanel Orientation="Horizontal" Margin="4,2,4,2" Spacing="10">
+            <StackPanel Orientation="Horizontal" Margin="4,2,4,2" Spacing="6">
                 <Button Classes="toolbar" Content="Read FITS Header"
                         Command="{Binding ReadFitsHeaderCommand}"/>
                 <TextBlock Classes="hint" Text="{Binding FitsHeaderStatus}"
@@ -39,7 +39,7 @@
             </StackPanel>
 
             <!-- Debayer (shown only while an OSC debayer pass is running, or just finished) -->
-            <StackPanel Orientation="Horizontal" Margin="4,2,4,2" Spacing="10"
+            <StackPanel Orientation="Horizontal" Margin="4,2,4,2" Spacing="6"
                         IsVisible="{Binding DebayerStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                 <ProgressBar Value="{Binding DebayerProgress}"
                              Maximum="{Binding DebayerProgressMax}"
@@ -52,14 +52,14 @@
             </StackPanel>
 
             <!-- Plate Solve -->
-            <TextBlock Classes="h2" Text="Plate Solve" Margin="4,10,0,2"/>
+            <TextBlock Classes="h2" Text="Plate Solve" Margin="4,7,0,2"/>
             <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="4,0,4,6"/>
-            <StackPanel Orientation="Horizontal" Margin="4,2,4,2" Spacing="10">
+            <StackPanel Orientation="Horizontal" Margin="4,2,4,2" Spacing="6">
                 <Button Classes="toolbar" Content="Plate Solve"
                         Command="{Binding StartPlateSolveCommand}"/>
                 <StackPanel x:CompileBindings="False"
                             DataContext="{Binding EquipmentTarget}"
-                            Orientation="Horizontal" Spacing="10">
+                            Orientation="Horizontal" Spacing="6">
                     <TextBlock Classes="hint" Text="{Binding PlateSolveStatus}"
                                Foreground="{Binding PlateSolveStatus, Converter={StaticResource StatusBrushConverter}}"
                                VerticalAlignment="Center"/>
@@ -80,7 +80,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Darks Directory:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Darks Directory:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding DarksDir}" Margin="0,0,4,0"
                          ToolTip.Tip="{Binding DarksDir}"/>
                 <Button Grid.Column="2" Classes="toolbar" Content="Browse"
@@ -97,7 +97,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Flats Directory:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Flats Directory:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding FlatsDir}" Margin="0,0,4,0"
                          ToolTip.Tip="{Binding FlatsDir}"/>
                 <Button Grid.Column="2" Classes="toolbar" Content="Browse"
@@ -114,7 +114,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Biases Directory:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Biases Directory:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding BiasDir}" Margin="0,0,4,0"
                          ToolTip.Tip="{Binding BiasDir}"/>
                 <Button Grid.Column="2" Classes="toolbar" Content="Browse"
@@ -130,7 +130,7 @@
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Save Plots Directory:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Save Plots Directory:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding SaveDir}" Margin="0,0,4,0"
                          ToolTip.Tip="{Binding SaveDir}"/>
                 <Button Grid.Column="2" Classes="toolbar" Content="Browse"
@@ -138,7 +138,7 @@
             </Grid>
 
             <!--  Observer Information  -->
-            <TextBlock Classes="h2" Text="Observer Information" Margin="4,14,0,2"/>
+            <TextBlock Classes="h2" Text="Observer Information" Margin="4,10,0,2"/>
             <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="4,0,4,6"/>
 
             <!-- AAVSO Observer Code -->
@@ -149,7 +149,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="AAVSO Observer Code:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="AAVSO Observer Code:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <ComboBox Grid.Column="1" ItemsSource="{Binding AavsoCodes}"
                           Text="{Binding AavsoCode}"
                           IsEditable="True"
@@ -169,7 +169,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Secondary Observer Codes:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Secondary Observer Codes:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <ComboBox Grid.Column="1" ItemsSource="{Binding SecondaryCodes}"
                           Text="{Binding SecondaryCode}"
                           IsEditable="True"
@@ -187,7 +187,7 @@
                     <ColumnDefinition SharedSizeGroup="LBL" Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Observation Date (DD-MON-YYYY):" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Observation Date (DD-MON-YYYY):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding ObsDate}" Width="180" HorizontalAlignment="Left"/>
             </Grid>
 
@@ -195,7 +195,7 @@
             <TextBlock Classes="hint" Text="  e.g.  27-FEB-2026" Margin="4,0,0,4"/>
 
             <!--  Observatory / Location  -->
-            <TextBlock Classes="h2" Text="Observatory / Location" Margin="4,14,0,2"/>
+            <TextBlock Classes="h2" Text="Observatory / Location" Margin="4,10,0,2"/>
             <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="4,0,4,6"/>
 
             <!-- Select Observatory -->
@@ -206,7 +206,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Select Observatory:" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Select Observatory:" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <ComboBox Grid.Column="1" ItemsSource="{Binding ObservatoryNames}"
                           SelectedItem="{Binding SelectedObservatory}"
                           HorizontalAlignment="Stretch"
@@ -228,7 +228,7 @@
                     <ColumnDefinition SharedSizeGroup="LBL" Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Obs. Latitude  (+N / S):" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Obs. Latitude  (+N / S):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding Latitude}" Width="180" HorizontalAlignment="Left"/>
             </Grid>
 
@@ -238,7 +238,7 @@
                     <ColumnDefinition SharedSizeGroup="LBL" Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Obs. Longitude  (+E / W):" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Obs. Longitude  (+E / W):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding Longitude}" Width="180" HorizontalAlignment="Left"/>
             </Grid>
 
@@ -248,7 +248,7 @@
                     <ColumnDefinition SharedSizeGroup="LBL" Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Obs. Elevation (meters):" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <TextBlock Text="Obs. Elevation (meters):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding Elevation}" Width="140" HorizontalAlignment="Left"/>
             </Grid>
 

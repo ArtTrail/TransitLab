@@ -48,7 +48,7 @@ public partial class HistoryView : UserControl
             TextWrapping = TextWrapping.Wrap,
             Margin       = new Thickness(16, 14, 16, 10),
             MaxWidth     = 440,
-            FontSize     = 15,
+            FontSize     = 13,
         };
         var scroll = new ScrollViewer
         {

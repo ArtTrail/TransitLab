@@ -24,7 +24,7 @@
                      Watermark="Folder containing calibrated FITS files…"
                      IsReadOnly="True"/>
             <Button Grid.Column="4"
-                    Content="Browse…"
+                    Content="Browse"
                     Command="{Binding BrowseFolderCommand}"
                     MinWidth="80"/>
         </Grid>

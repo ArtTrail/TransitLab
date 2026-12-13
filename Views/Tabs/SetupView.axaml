@@ -4,15 +4,15 @@
              x:DataType="vm:ExoticSetupViewModel"
              x:Class="TransitLab.Views.Tabs.SetupView">
 
-    <DockPanel Margin="16,10,16,10">
+    <DockPanel Margin="11,7,11,7">
 
         <!-- ── Headline ─────────────────────────────────────────────────────── -->
         <TextBlock DockPanel.Dock="Top"
                    Text="{Binding HeadlineText}"
                    Classes="hint"
-                   FontSize="13"
+                   FontSize="12"
                    TextWrapping="Wrap"
-                   Margin="0,0,0,10"/>
+                   Margin="0,0,0,7"/>
 
         <!-- ── Shared Cancel (each card now has its own Check System / Reinstall
              Python; only one operation runs at a time, so a single Cancel serves both.
@@ -50,15 +50,15 @@
                     BorderThickness="1"
                     BorderBrush="{StaticResource BrushSep}"
                     CornerRadius="4"
-                    Padding="10,8">
+                    Padding="7,8">
                 <StackPanel Spacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
                         <RadioButton IsChecked="{Binding StableIsActive}"
                                      VerticalAlignment="Center"
                                      ToolTip.Tip="Use Stable for the next run"/>
                         <TextBlock Text="Stable" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <Grid ColumnDefinitions="16,*" ColumnSpacing="8">
+                    <Grid ColumnDefinitions="16,*" ColumnSpacing="5">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding StableStatusIcon}"
                                    Foreground="{Binding StableStatusIcon, Converter={StaticResource StatusBrushConverter}}"
@@ -79,7 +79,7 @@
                             CornerRadius="4"
                             Padding="8,6">
                         <StackPanel Spacing="6">
-                            <Grid ColumnDefinitions="16,Auto,*" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="16,Auto,*" ColumnSpacing="5">
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding PythonStatusIcon}"
                                            Foreground="{Binding PythonStatusIcon, Converter={StaticResource StatusBrushConverter}}"
@@ -139,15 +139,15 @@
                     BorderThickness="1"
                     BorderBrush="{StaticResource BrushWarn}"
                     CornerRadius="4"
-                    Padding="10,8">
+                    Padding="7,8">
                 <StackPanel Spacing="6">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
                         <RadioButton IsChecked="{Binding PrereleaseIsActive}"
                                      VerticalAlignment="Center"
                                      ToolTip.Tip="Use Pre-release for the next run"/>
                         <TextBlock Text="Pre-release / Development Build" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <Grid ColumnDefinitions="16,*" ColumnSpacing="8">
+                    <Grid ColumnDefinitions="16,*" ColumnSpacing="5">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding PrereleaseStatusIcon}"
                                    Foreground="{Binding PrereleaseStatusIcon, Converter={StaticResource StatusBrushConverter}}"
@@ -170,7 +170,7 @@
                             CornerRadius="4"
                             Padding="8,6">
                         <StackPanel Spacing="6">
-                            <Grid ColumnDefinitions="16,Auto,*" ColumnSpacing="8">
+                            <Grid ColumnDefinitions="16,Auto,*" ColumnSpacing="5">
                                 <TextBlock Grid.Column="0"
                                            Text="{Binding PrereleasePythonStatusIcon}"
                                            Foreground="{Binding PrereleasePythonStatusIcon, Converter={StaticResource StatusBrushConverter}}"
@@ -270,8 +270,8 @@
                  IsReadOnly="True"
                  AcceptsReturn="True"
                  TextWrapping="NoWrap"
-                 FontFamily="Cascadia Code,Consolas,Courier New,monospace"
-                 FontSize="22"
+                 FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
+                 FontSize="12.5"
                  Background="{StaticResource BrushField}"
                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                  ScrollViewer.HorizontalScrollBarVisibility="Auto"

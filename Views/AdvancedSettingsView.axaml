@@ -23,7 +23,7 @@
 
                 <!-- ══ Comparison stars ══════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Comparison stars" Classes="h2" FontSize="17"/>
+                <TextBlock Text="Comparison stars" Classes="h2" FontSize="13"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -70,7 +70,7 @@
 
                 <!-- ══ Calibration ═══════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Calibration" Classes="h2" FontSize="17"/>
+                <TextBlock Text="Calibration" Classes="h2" FontSize="13"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -118,7 +118,7 @@
 
                 <!-- ══ Fitting ═══════════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Fitting" Classes="h2" FontSize="17"/>
+                <TextBlock Text="Fitting" Classes="h2" FontSize="13"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -162,7 +162,7 @@
 
                 <!-- ══ Performance ═══════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Performance" Classes="h2" FontSize="17"/>
+                <TextBlock Text="Performance" Classes="h2" FontSize="13"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -203,7 +203,7 @@
 
                 <!-- ══ Other ═════════════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Other" Classes="h2" FontSize="17"/>
+                <TextBlock Text="Other" Classes="h2" FontSize="13"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">

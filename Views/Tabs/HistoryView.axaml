@@ -4,7 +4,7 @@
              x:Class="TransitLab.Views.Tabs.HistoryView"
              x:DataType="vm:HistoryViewModel">
 
-    <DockPanel Margin="10,8,10,8">
+    <DockPanel Margin="7,8,7,8">
 
         <!-- ── Button bar ────────────────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,6" Background="Transparent">
@@ -25,13 +25,13 @@
                         Command="{Binding DeleteSelectedCommand}"
                         Margin="0,0,6,0"/>
                 <Button Classes="toolbar"
-                        Content="Import FinalParams JSON…"
+                        Content="Import FinalParams JSON"
                         Command="{Binding ImportJsonCommand}"
                         Margin="0,0,6,0"/>
                 <Button Classes="toolbar"
-                        Content="Import CSV / XLSX…"
+                        Content="Import CSV / XLSX"
                         Command="{Binding ImportFileCommand}"
-                        Margin="0,0,12,0"/>
+                        Margin="0,0,8,0"/>
                 <TextBlock Classes="hint"
                            Text="Records accepted by AAVSO Exoplanet submissions."
                            VerticalAlignment="Center"/>

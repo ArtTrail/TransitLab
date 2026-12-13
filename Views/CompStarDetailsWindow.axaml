@@ -102,13 +102,13 @@
                                            Text="{Binding Name}"
                                            Margin="8,0,8,0"
                                            TextTrimming="CharacterEllipsis"
-                                           FontFamily="Courier New, Consolas, monospace"/>
+                                           FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"/>
 
                                 <!-- Magnitude  (e.g. "14.23 ± 0.012") -->
                                 <TextBlock Grid.Column="2"
                                            Text="{Binding MagDisplay}"
                                            Margin="0,0,8,0"
-                                           FontFamily="Courier New, Consolas, monospace"/>
+                                           FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"/>
 
                                 <!-- Mag source (GSPC / APASS / G→V / VSP) -->
                                 <TextBlock Grid.Column="3"

@@ -5,7 +5,7 @@
              x:Class="TransitLab.Views.Tabs.FrameAnalysisView"
              x:DataType="vm:FrameAnalysisViewModel">
 
-    <DockPanel Margin="10,8,10,8">
+    <DockPanel Margin="7,8,7,8">
 
         <!-- ── Row 1: Scan controls ─────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,4">
@@ -22,7 +22,7 @@
 
                 <StackPanel Grid.Column="1"
                             Orientation="Horizontal" Spacing="6"
-                            VerticalAlignment="Center" Margin="12,0,0,0">
+                            VerticalAlignment="Center" Margin="8,0,0,0">
                     <TextBlock Text="Flag" VerticalAlignment="Center"/>
                     <NumericUpDown Value="{Binding FlagSigma}"
                                   Minimum="1" Maximum="10" Increment="0.5"
@@ -35,7 +35,7 @@
                            Text="{Binding ScanStatus}"
                            Classes="hint"
                            Foreground="{Binding ScanStatus, Converter={StaticResource StatusBrushConverter}}"
-                           VerticalAlignment="Center" Margin="16,0,0,0"
+                           VerticalAlignment="Center" Margin="11,0,0,0"
                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
 
                 <Button Grid.Column="3"
@@ -53,7 +53,7 @@
 
         <!-- ── Row 2: VSP controls ───────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,6">
-            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
 
                 <TextBlock Text="FOV'" VerticalAlignment="Center"/>
                 <NumericUpDown Value="{Binding VspFov}"
@@ -61,13 +61,13 @@
                                FormatString="0" Width="130"
                                VerticalAlignment="Center"/>
 
-                <TextBlock Text="Mag" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <TextBlock Text="Mag" VerticalAlignment="Center" Margin="8,0,0,0"/>
                 <NumericUpDown Value="{Binding VspMag}"
                                Minimum="8" Maximum="20" Increment="0.5"
                                FormatString="0.0" Width="145"
                                VerticalAlignment="Center"/>
 
-                <TextBlock Text="N" VerticalAlignment="Center" Margin="12,0,0,0"
+                <TextBlock Text="N" VerticalAlignment="Center" Margin="8,0,0,0"
                            ToolTip.Tip="North direction: 'up' = North at top of chart, 'down' = North at bottom"/>
                 <ComboBox ItemsSource="{Binding VspNorthOptions}"
                           SelectedItem="{Binding VspNorth}"
@@ -83,7 +83,7 @@
                           VerticalAlignment="Center"
                           ToolTip.Tip="East direction: 'left' = East at left of chart, 'right' = East at right"/>
 
-                <TextBlock Text="Star:" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                <TextBlock Text="Star:" VerticalAlignment="Center" Margin="8,0,0,0"/>
                 <TextBox Text="{Binding VspStar}"
                          Watermark="e.g. HAT-P-36"
                          Width="220"
@@ -106,7 +106,7 @@
 
         <!-- ── Exclusion row ────────────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,6">
-            <StackPanel Orientation="Horizontal" Spacing="16">
+            <StackPanel Orientation="Horizontal" Spacing="10">
                 <TextBlock Text="{Binding ExclusionStatus}"
                            VerticalAlignment="Center"/>
                 <TextBlock Text="{Binding FlaggedStatus}"
@@ -139,7 +139,7 @@
                             Classes="toolbar"
                             Content="{Binding PlayButtonText}"
                             MinWidth="80"
-                            Margin="0,0,10,4"
+                            Margin="0,0,7,4"
                             Click="OnPlayClick"
                             ToolTip.Tip="Step through the frames automatically; Pause stops on the current frame"/>
                     <TextBlock Text="Speed" VerticalAlignment="Center" Margin="0,0,6,4"/>
@@ -148,10 +148,10 @@
                             Value="{Binding PlaySpeed}"
                             VerticalAlignment="Center" Margin="0,0,6,4"
                             ToolTip.Tip="Frames per second. Each frame finishes loading before the next is timed, so large frames or a slow disk play slower."/>
-                    <TextBlock Text="{Binding PlaySpeedText}" VerticalAlignment="Center" MinWidth="90" Margin="0,0,10,4"/>
+                    <TextBlock Text="{Binding PlaySpeedText}" VerticalAlignment="Center" MinWidth="90" Margin="0,0,7,4"/>
                     <CheckBox Content="Skip excluded frames"
                               IsChecked="{Binding PlaySkipsExcluded}"
-                              VerticalAlignment="Center" Margin="0,0,14,4"/>
+                              VerticalAlignment="Center" Margin="0,0,10,4"/>
                     <TextBlock Text="{Binding FramePositionText}"
                                Foreground="{StaticResource BrushHint}"
                                VerticalAlignment="Center" Margin="0,0,0,4"/>
@@ -209,7 +209,7 @@
                         Background="{StaticResource BrushBg2}"
                         CornerRadius="4"
                         IsVisible="False">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6">
                         <TextBlock Classes="hint"
                                    Text="Image popped out into a separate window."
                                    HorizontalAlignment="Center"/>

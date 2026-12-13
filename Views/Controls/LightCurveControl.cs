@@ -262,7 +262,7 @@ public class LightCurveControl : Control
             text,
             System.Globalization.CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight,
-            new Typeface("Arial"),
+            new Typeface("Segoe UI,Helvetica Neue,Arial"),
             size,
             brush);
 }

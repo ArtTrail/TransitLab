@@ -11,9 +11,7 @@ namespace TransitLab.Services;
 /// </summary>
 public static class SessionLogService
 {
-    private static readonly string LogDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "TransitLab", "logs");
+    private static readonly string LogDir = Path.Combine(ConfigService.AppDataDir, "logs");
 
     private static string _logPath = "";
 

@@ -58,6 +58,7 @@ public partial class MainWindow : Window
 
         Opened += async (_, _) =>
         {
+            FitToScreen();
             if (DataContext is MainWindowViewModel vm)
             {
                 await vm.RunStartupUpdateCheckAsync();
@@ -73,6 +74,25 @@ public partial class MainWindow : Window
         };
     }
 
+    /// <summary>Issue #81: on a small screen (e.g. 1366×768) the default size is larger than the
+    /// usable area, so shrink the window to the screen's working area (taskbar excluded) and
+    /// move it fully on screen. Larger screens keep the default size.</summary>
+    private void FitToScreen()
+    {
+        var screen = Screens?.ScreenFromWindow(this) ?? Screens?.Primary;
+        if (screen is null) return;
+        var scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
+        var wa = screen.WorkingArea;
+        // Outer frame (title bar + borders) is outside Width/Height; leave room for it.
+        double frameW = 16, frameH = 40;
+        double availW = wa.Width / scale - frameW, availH = wa.Height / scale - frameH;
+        bool changed = false;
+        if (Width  > availW) { Width  = Math.Max(MinWidth,  availW); changed = true; }
+        if (Height > availH) { Height = Math.Max(MinHeight, availH); changed = true; }
+        if (changed)
+            Position = new Avalonia.PixelPoint(wa.X, wa.Y);
+    }
+
     // ── Recent Sessions flyout ────────────────────────────────────────────────
 
     private void OnExoticSetupClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -81,10 +101,10 @@ public partial class MainWindow : Window
         var win = new Window
         {
             Title     = "Python & EXOTIC Setup",
-            Width     = 1000,
-            Height    = 900,
-            MinWidth  = 700,
-            MinHeight = 820,
+            Width     = 900,
+            Height    = 700,
+            MinWidth  = 640,
+            MinHeight = 520,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new Tabs.SetupView { DataContext = vm.ExoticSetup },
         };
@@ -154,8 +174,8 @@ public partial class MainWindow : Window
         var win = new Window
         {
             Title                 = "Quick Start",
-            Width                 = 780,
-            Height                = 760,
+            Width                 = 700,
+            Height                = 640,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content               = new QuickStartView(),
         };
@@ -167,8 +187,8 @@ public partial class MainWindow : Window
         var win = new Window
         {
             Title        = "User Guide",
-            Width        = 900,
-            Height       = 700,
+            Width        = 820,
+            Height       = 620,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content      = new Tabs.InstructionsView(),
         };
@@ -202,7 +222,8 @@ public partial class MainWindow : Window
         // inside AboutView handle whatever doesn't fit. Resizable now that scrolling exists,
         // so a small-screen user can shrink further or a large-screen user can expand.
         var screen = this.Screens?.ScreenFromWindow(this) ?? this.Screens?.Primary;
-        var workingHeight = screen?.WorkingArea.Height ?? 900;
+        // WorkingArea is in physical pixels; Height is in scaled units, so divide by Scaling.
+        var workingHeight = screen is null ? 900 : screen.WorkingArea.Height / (screen.Scaling > 0 ? screen.Scaling : 1.0);
         var targetHeight  = workingHeight * 2.0 / 3.0;
 
         var win = new Window
@@ -239,7 +260,7 @@ public partial class MainWindow : Window
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             Margin       = new Avalonia.Thickness(16, 14, 16, 10),
             MaxWidth     = 440,
-            FontSize     = 15,
+            FontSize     = 13,
         };
         var scroll = new Avalonia.Controls.ScrollViewer
         {
@@ -591,8 +612,8 @@ public partial class MainWindow : Window
         var win = new Window
         {
             Title        = "Revision History",
-            Width        = 800,
-            Height       = 640,
+            Width        = 720,
+            Height       = 560,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content      = new RevisionHistoryView(),
         };
@@ -629,7 +650,7 @@ public partial class MainWindow : Window
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             Margin       = new Avalonia.Thickness(16, 14, 16, 10),
             MaxWidth     = 440,
-            FontSize     = 15,
+            FontSize     = 13,
         };
         var scroll = new Avalonia.Controls.ScrollViewer
         {
@@ -939,8 +960,8 @@ public partial class MainWindow : Window
         Window win = new Window
         {
             Title                 = "TransitLab — Debayering",
-            Width                 = 760,
-            Height                = 460,
+            Width                 = 680,
+            Height                = 420,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Topmost               = true,
             Content               = new DebayerProgressView { DataContext = vm },
@@ -969,8 +990,8 @@ public partial class MainWindow : Window
         win = new Window
         {
             Title                 = "Diagnostics — Session Log",
-            Width                 = 900,
-            Height                = 600,
+            Width                 = 820,
+            Height                = 540,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content               = new DiagnosticsView { DataContext = diagVm },
         };
@@ -999,9 +1020,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> OpenPreviousLogAsync()
     {
-        var logsDir = System.IO.Path.Combine(
-            System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData),
-            "TransitLab", "logs");
+        var logsDir = System.IO.Path.Combine(Services.ConfigService.AppDataDir, "logs");
 
         var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {

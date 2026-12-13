@@ -7,7 +7,7 @@
              x:CompileBindings="False"
              x:Class="TransitLab.Views.Tabs.TransitView">
 
-    <DockPanel Margin="10,8,10,8">
+    <DockPanel Margin="7,8,7,8">
 
         <!-- ── Control bar ───────────────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,8">
@@ -32,7 +32,7 @@
                 <!-- Speed label + slider -->
                 <TextBlock Grid.Column="2"
                            Text="Speed:" VerticalAlignment="Center"
-                           Margin="16,0,6,0"/>
+                           Margin="11,0,6,0"/>
                 <Slider Grid.Column="3"
                         Value="{Binding Transit.AnimSpeed}"
                         Minimum="0.2" Maximum="5.0" TickFrequency="0.2"
@@ -44,7 +44,7 @@
 
                 <!-- Mini separator -->
                 <Rectangle Grid.Column="5" Width="1" Height="24"
-                           Fill="{StaticResource BrushSep}" Margin="12,0"/>
+                           Fill="{StaticResource BrushSep}" Margin="8,0"/>
 
                 <!-- Orbit label + slider -->
                 <TextBlock Grid.Column="6"
@@ -62,7 +62,7 @@
 
                 <!-- Separator -->
                 <Rectangle Grid.Column="9" Width="1" Height="24"
-                           Fill="{StaticResource BrushSep}" Margin="12,0"/>
+                           Fill="{StaticResource BrushSep}" Margin="8,0"/>
 
                 <!-- Status text -->
                 <TextBlock Grid.Column="10"
@@ -73,7 +73,7 @@
                            TextTrimming="CharacterEllipsis"/>
 
                 <!-- Spacer -->
-                <Rectangle Grid.Column="11" Width="1" Margin="16,0"/>
+                <Rectangle Grid.Column="11" Width="1" Margin="11,0"/>
 
                 <!-- Parameters popup button -->
                 <Button Grid.Column="12"
@@ -90,15 +90,15 @@
 
                 <!-- Load Photometry button -->
                 <Button DockPanel.Dock="Right"
-                        Classes="toolbar" Content="Load Photometry…"
+                        Classes="toolbar" Content="Load Photometry"
                         Click="OnLoadPhotometryClick"
                         VerticalAlignment="Center" Margin="0,0,0,4"/>
 
-                <StackPanel Orientation="Horizontal" Spacing="28">
+                <StackPanel Orientation="Horizontal" Spacing="18">
 
                     <StackPanel Spacing="2">
                         <TextBlock Classes="hint" Text="Impact Param  b"/>
-                        <TextBlock Text="{Binding Transit.ImpactParamText}" FontSize="18"
+                        <TextBlock Text="{Binding Transit.ImpactParamText}" FontSize="13"
                                    Foreground="{StaticResource BrushAccent}"/>
                     </StackPanel>
 
@@ -106,7 +106,7 @@
 
                     <StackPanel Spacing="2">
                         <TextBlock Classes="hint" Text="Transit Depth"/>
-                        <TextBlock Text="{Binding Transit.DepthText}" FontSize="18"
+                        <TextBlock Text="{Binding Transit.DepthText}" FontSize="13"
                                    Foreground="{StaticResource BrushAccent}"/>
                     </StackPanel>
 
@@ -114,7 +114,7 @@
 
                     <StackPanel Spacing="2">
                         <TextBlock Classes="hint" Text="T₁₄  (full duration)"/>
-                        <TextBlock Text="{Binding Transit.T14Text}" FontSize="18"
+                        <TextBlock Text="{Binding Transit.T14Text}" FontSize="13"
                                    Foreground="{StaticResource BrushAccent}"/>
                     </StackPanel>
 
@@ -122,7 +122,7 @@
 
                     <StackPanel Spacing="2">
                         <TextBlock Classes="hint" Text="T₂₃  (flat bottom)"/>
-                        <TextBlock Text="{Binding Transit.T23Text}" FontSize="18"
+                        <TextBlock Text="{Binding Transit.T23Text}" FontSize="13"
                                    Foreground="{StaticResource BrushAccent}"/>
                     </StackPanel>
 
@@ -130,7 +130,7 @@
 
                     <StackPanel Spacing="2">
                         <TextBlock Classes="hint" Text="Stellar Density"/>
-                        <TextBlock Text="{Binding Transit.StellarDensityText}" FontSize="18"
+                        <TextBlock Text="{Binding Transit.StellarDensityText}" FontSize="13"
                                    Foreground="{StaticResource BrushAccent}"/>
                     </StackPanel>
 
@@ -138,7 +138,7 @@
 
                     <StackPanel Spacing="2">
                         <TextBlock Classes="hint" Text="Spectral Type"/>
-                        <TextBlock Text="{Binding Transit.SpectralTypeText}" FontSize="18"
+                        <TextBlock Text="{Binding Transit.SpectralTypeText}" FontSize="13"
                                    Foreground="{StaticResource BrushAccent}"/>
                     </StackPanel>
 

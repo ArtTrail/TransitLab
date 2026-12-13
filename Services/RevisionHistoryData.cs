@@ -9,6 +9,11 @@ public static class RevisionHistoryData
 {
     public static readonly RevisionEntry[] All =
     [
+        new("3.0.0", "2026-12-13",
+        [
+            "• New look: a more compact, professional layout. Same dark colours and the same layout, with smaller, crisper text, fields and buttons, tighter spacing, quieter toolbar buttons and single-spaced logs, so more fits on screen.",
+            "• Fix (issue #81): the main window now fits a 1366×768 screen. It opens at a smaller default size, can be made smaller than before, and on a small screen is fitted to the area above the taskbar. The Python & EXOTIC Setup window, the User Guide and the other larger windows open smaller too.",
+        ]),
         new("2.10.4", "2026-12-13",
         [
             "• Fix (issue #86): with an up-to-date EXOTIC pre-release, a run could finish with no light curve and the message \"The complete supplied comparison ensemble could not be measured\". Newer pre-release builds stop the whole reduction if even one supplied comparison star can't be measured (for example, because it is saturated) while \"Use exactly the comps provided\" is on. A new Advanced setting, \"Continue with available ensemble members\" (Tools → Settings → Advanced, default On), lets EXOTIC carry on with the comparison stars it can measure. Any star it leaves out, and the reason, is shown in a notice on the Results tab and recorded in EXOTIC's report. Turn it off to require every supplied comparison star.",

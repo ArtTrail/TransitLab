@@ -10,8 +10,13 @@ namespace TransitLab.Services;
 /// <summary>Loads and saves config.json in %AppData%\TransitLab\ on Windows, ~/.config/TransitLab/ on Mac/Linux.</summary>
 public static class ConfigService
 {
+    // TRANSITLAB_DATA_DIR (if set) replaces the whole folder: test harnesses and screenshot
+    // renders use it so they never read or write the real %AppData%\TransitLab. Setting the
+    // APPDATA variable does not work for this: .NET's GetFolderPath ignores it on Windows.
     internal static readonly string AppDataDir =
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TransitLab");
+        Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR") is { Length: > 0 } overrideDir
+            ? overrideDir
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TransitLab");
 
     private static readonly string ConfigPath =
         Path.Combine(AppDataDir, "config.json");

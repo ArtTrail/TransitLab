@@ -8,7 +8,7 @@
 
         <TextBlock DockPanel.Dock="Top"
                    Text="{Binding HeadlineText}"
-                   FontSize="16" FontWeight="SemiBold"
+                   FontSize="13" FontWeight="SemiBold"
                    Margin="0,0,0,10"/>
 
         <!-- Confirm panel — shown after the mirror crawl reports the size -->
@@ -57,7 +57,7 @@
                 BorderBrush="#3A3F4B">
             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                 <TextBlock Text="{Binding LogText}"
-                           FontFamily="Courier New"
+                           FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
                            FontSize="12"
                            Foreground="#ECEFF4"
                            TextWrapping="NoWrap"/>

@@ -51,7 +51,7 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <TextBlock Text="{Binding}"
-                                   FontFamily="Courier New"
+                                   FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
                                    FontSize="12"
                                    Foreground="#ECEFF4"
                                    TextWrapping="NoWrap"/>

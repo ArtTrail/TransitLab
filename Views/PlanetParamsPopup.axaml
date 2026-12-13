@@ -23,7 +23,7 @@
                 <StackPanel Spacing="2">
                     <TextBlock Text="▶  Visualizer Parameters"
                                Foreground="{StaticResource BrushAccent}"
-                               FontWeight="SemiBold" FontSize="16" Margin="0,0,0,6"/>
+                               FontWeight="SemiBold" FontSize="13" Margin="0,0,0,6"/>
                     <TextBlock Classes="hint" TextWrapping="Wrap"
                                Text="Edit these values to see the transit animation update in real time."
                                Margin="0,0,0,8"/>
@@ -91,7 +91,7 @@
             <Border Margin="0,12,0,0" Opacity="0.55">
                 <StackPanel Spacing="2">
                     <TextBlock Text="Reference Parameters  (not used by Visualizer)"
-                               Classes="hint" FontWeight="SemiBold" FontSize="15" Margin="0,0,0,6"/>
+                               Classes="hint" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,6"/>
                     <TextBlock Classes="hint" TextWrapping="Wrap" FontStyle="Italic"
                                Text="These fields are used by EXOTIC but do not affect the transit animation. Edit them on the Parameters tab."
                                Margin="0,0,0,8"/>

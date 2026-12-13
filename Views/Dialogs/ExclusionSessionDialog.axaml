@@ -103,8 +103,8 @@
                 <ScrollViewer HorizontalScrollBarVisibility="Auto"
                               VerticalScrollBarVisibility="Auto">
                     <TextBlock Text="{Binding DetailText}"
-                               FontFamily="Courier New"
-                               FontSize="13"
+                               FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
+                               FontSize="12"
                                Classes="hint"
                                TextWrapping="NoWrap"/>
                 </ScrollViewer>

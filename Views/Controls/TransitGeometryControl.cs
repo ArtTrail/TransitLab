@@ -81,12 +81,14 @@ public class TransitGeometryControl : Control
     private void DrawNoParams(DrawingContext ctx, double w, double h)
     {
         double cx = w / 2, cy = h / 2;
-        double r  = Math.Min(w, h) * 0.32;
+        double r  = Math.Min(w, h) * 0.30;
         ctx.DrawEllipse(_noParamBrush, null, new Point(cx, cy), r * 1.6, r * 1.6);
         ctx.DrawEllipse(new SolidColorBrush(Color.Parse("#1c1c2a")), null, new Point(cx, cy), r, r);
 
-        var ft = MakeText("No planet parameters available.\nEnter Rp/Rs, a/Rs, and Inclination\non the Parameters tab.", 23, _greetBrush);
-        ctx.DrawText(ft, new Point(cx - ft.Width / 2, cy + r + 14));
+        // Centred inside the dark disc, so it never overlaps the ring or runs off a short panel.
+        var ft = MakeText("No planet parameters available.\nEnter Rp/Rs, a/Rs, and Inclination\non the Parameters tab.", 13, _greetBrush);
+        ft.TextAlignment = TextAlignment.Center;
+        ctx.DrawText(ft, new Point(cx - ft.Width / 2, cy - ft.Height / 2));
     }
 
     private void DrawTransit(DrawingContext ctx, TransitViewModel vm, double w, double h)
@@ -120,7 +122,7 @@ public class TransitGeometryControl : Control
         // ── Target name ───────────────────────────────────────────────────────
         if (!string.IsNullOrEmpty(vm.TargetName))
         {
-            var nameLbl = MakeText(vm.TargetName, 22, _titleBrush);
+            var nameLbl = MakeText(vm.TargetName, 15, _titleBrush);
             ctx.DrawText(nameLbl, new Point(cx - nameLbl.Width / 2, 10));
         }
 
@@ -137,7 +139,7 @@ public class TransitGeometryControl : Control
         if (Math.Abs(b) > 0.02)
         {
             ctx.DrawLine(_bParamPen, new Point(cx, cy), new Point(cx, chordY));
-            var bLabel = MakeText($"b = {b:F3}", 20, _bParamBrush);
+            var bLabel = MakeText($"b = {b:F3}", 14, _bParamBrush);
             ctx.DrawText(bLabel, new Point(cx + 6, (cy + chordY) / 2 - 12));
         }
 
@@ -220,7 +222,7 @@ public class TransitGeometryControl : Control
             double ldTipY = cy - R * 0.884;
             var ldBrush  = new SolidColorBrush(Color.FromArgb(180, 255, 210, 80));
             var ldPen    = new Pen(new SolidColorBrush(Color.FromArgb(120, 255, 210, 80)), 1.0);
-            var ldLbl    = MakeText("Limb darkening", 18, ldBrush);
+            var ldLbl    = MakeText("Limb darkening", 13, ldBrush);
             double ldLblX = Math.Max(4, ldTipX - ldLbl.Width / 2);
             double ldLblY = ldTipY - ldLbl.Height - 8;
             ctx.DrawLine(ldPen,
@@ -231,15 +233,15 @@ public class TransitGeometryControl : Control
 
         // ── Labels ────────────────────────────────────────────────────────────
         double labelY = cy - R - 44;
-        var starLabel   = MakeText("R★", 20, _labelBrush);
-        var planetLabel = MakeText($"Rp/R★ = {k:F3}", 20, _labelBrush);
+        var starLabel   = MakeText("R★", 14, _labelBrush);
+        var planetLabel = MakeText($"Rp/R★ = {k:F3}", 14, _labelBrush);
         ctx.DrawText(starLabel,   new Point(cx - starLabel.Width / 2, labelY));
         ctx.DrawText(planetLabel, new Point(cx - planetLabel.Width / 2, labelY + 24));
 
         // ── Time offset from mid-transit ──────────────────────────────────────
         if (!string.IsNullOrEmpty(vm.TimeOffsetText))
         {
-            var timeLbl = MakeText(vm.TimeOffsetText, 18, _labelBrush);
+            var timeLbl = MakeText(vm.TimeOffsetText, 13, _labelBrush);
             ctx.DrawText(timeLbl, new Point(w - timeLbl.Width - 10, h - timeLbl.Height - 8));
         }
     }
@@ -388,7 +390,7 @@ public class TransitGeometryControl : Control
         ctx.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromArgb(115, 255, 130, 40)), 1.2),
             BlobGeometry(x - r * 0.10, y + r * 0.06, r, _spotUmbra, rot, aspect));
         // Label
-        var lbl = MakeText("spot", 16, new SolidColorBrush(Color.FromArgb(210, 255, 160, 60)));
+        var lbl = MakeText("spot", 12, new SolidColorBrush(Color.FromArgb(210, 255, 160, 60)));
         ctx.DrawText(lbl, new Point(x - lbl.Width / 2, y + r * 1.55 + 3));
     }
 
@@ -463,7 +465,7 @@ public class TransitGeometryControl : Control
 
     private static void DrawSmallLabel(DrawingContext ctx, string text, double x, double y, IBrush brush)
     {
-        var ft = MakeText(text, 18, brush);
+        var ft = MakeText(text, 13, brush);
         ctx.DrawText(ft, new Point(x - ft.Width / 2, y));
     }
 
@@ -472,7 +474,7 @@ public class TransitGeometryControl : Control
             text,
             System.Globalization.CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight,
-            new Typeface("Arial"),
+            new Typeface("Segoe UI,Helvetica Neue,Arial"),
             size,
             brush);
 }
