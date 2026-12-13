@@ -34,15 +34,9 @@ public static class GaiaCompService
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
 
-    // Gaia DR3 TAP sync endpoints — tried in order on failure. Heidelberg first: ESA's archive
-    // (gea.esac.esa.int) is a high-traffic public service prone to intermittent slowness/timeouts
-    // under load, observed to fail first far more often than Heidelberg — trying it first cost
-    // every query a full timeout before falling back (issue #58).
-    private static readonly string[] TapEndpoints =
-    [
-        "https://gaia.ari.uni-heidelberg.de/tap/sync",
-        "https://gea.esac.esa.int/tap-server/tap/sync",
-    ];
+    // Gaia DR3 TAP access (servers, busy back-off, saved copies) lives in GaiaTapService (#83):
+    // ESA first, NASA/IPAC IRSA as backup for gaia_source. Heidelberg was dropped — since the
+    // Gaia DR4 release it serves gaiadr4.* only.
 
     // VizieR TAP sync endpoints for APASS DR9
     private static readonly string[] VizierEndpoints =
@@ -1134,47 +1128,8 @@ public static class GaiaCompService
             ORDER BY phot_g_mean_mag ASC
             """);
 
-        string? csv = null;
-        Exception? lastEx = null;
-
-        for (int i = 0; i < TapEndpoints.Length; i++)
-        {
-            var endpoint = TapEndpoints[i];
-            if (i > 0)
-                progress?.Report($"⟳  Gaia mirror {i} timed out — trying mirror {i + 1}…");
-
-            try
-            {
-                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["REQUEST"] = "doQuery",
-                    ["LANG"]    = "ADQL",
-                    ["FORMAT"]  = "csv",
-                    ["MAXREC"]  = "2000",
-                    ["QUERY"]   = adql,
-                });
-                using var resp = await Http.PostAsync(endpoint, form, ct);
-                resp.EnsureSuccessStatusCode();
-                var body = await resp.Content.ReadAsStringAsync(ct);
-
-                if (!string.IsNullOrWhiteSpace(body) &&
-                    body.TrimStart().StartsWith("source_id", StringComparison.OrdinalIgnoreCase))
-                {
-                    csv = body;
-                    break;
-                }
-                SessionLogService.Write($"[GaiaComp] TAP {endpoint}: unexpected response, trying next mirror");
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                lastEx = ex;
-                SessionLogService.Write($"[GaiaComp] TAP {endpoint} failed: {ex.Message}");
-            }
-        }
-
-        if (csv is null)
-            throw lastEx ?? new InvalidOperationException("All Gaia TAP mirrors failed");
+        string csv = await GaiaTapService.QueryConeAsync(
+            ra, dec, radiusDeg, magFloor, 2000, adql, "Stone field", ct, progress);
 
         return ParseGaiaCsv(csv);
     }
@@ -1208,37 +1163,16 @@ public static class GaiaCompService
             """;
 
         string? csv = null;
-        foreach (var endpoint in TapEndpoints)
+        try
         {
-            try
-            {
-                using var form = new FormUrlEncodedContent(new Dictionary<string, string>
-                {
-                    ["REQUEST"] = "doQuery",
-                    ["LANG"]    = "ADQL",
-                    ["FORMAT"]  = "csv",
-                    ["MAXREC"]  = (sourceIds.Count + 10).ToString(),
-                    ["QUERY"]   = adql,
-                });
-                using var resp = await Http.PostAsync(endpoint, form, ct);
-                if (!resp.IsSuccessStatusCode)
-                {
-                    SessionLogService.Write($"[GaiaComp] GSPC {endpoint}: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}");
-                    continue;
-                }
-                var body = await resp.Content.ReadAsStringAsync(ct);
-                if (!string.IsNullOrWhiteSpace(body) &&
-                    body.TrimStart().StartsWith("source_id", StringComparison.OrdinalIgnoreCase))
-                {
-                    csv = body;
-                    break;
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                SessionLogService.Write($"[GaiaComp] GSPC {endpoint} failed: {ex.Message}");
-            }
+            // GSPC is ESA-only (IRSA has no synthetic_photometry_gspc table); on failure the
+            // magnitudes fall back down the preference chain (APASS → G→V → VSP) as before.
+            csv = await GaiaTapService.QueryAsync(adql, sourceIds.Count + 10, "GSPC", ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            SessionLogService.Write($"[GaiaComp] GSPC query failed: {ex.Message}");
         }
 
         if (csv is null) return result;
@@ -1766,7 +1700,10 @@ public static class GaiaCompService
     private static int ParseI(List<string> cols, int idx)
     {
         var s = GetS(cols, idx);
-        return int.TryParse(s, out var i) ? i : 0;
+        if (int.TryParse(s, out var i)) return i;
+        // A server may return booleans (e.g. duplicated_source) as text (#83).
+        if (s.Equals("true",  StringComparison.OrdinalIgnoreCase)) return 1;
+        return 0;
     }
 
     private static List<GaiaCandidate> ReplaceRejectedComparisons(
