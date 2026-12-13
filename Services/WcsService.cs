@@ -90,4 +90,25 @@ public static class WcsService
         int py = (int)Math.Round(dy + wcs.Crpix2);
         return (px, py);
     }
+
+    /// <summary>
+    /// Convert FITS pixel (1-based) → sky (RA/Dec in decimal degrees); the inverse of
+    /// <see cref="SkyToPixel"/> (gnomonic TAN projection, CD matrix).
+    /// </summary>
+    public static (double Ra, double Dec) PixelToSky(WcsInfo wcs, double x, double y)
+    {
+        double dx = x - wcs.Crpix1, dy = y - wcs.Crpix2;
+        double xi  = (wcs.Cd11 * dx + wcs.Cd12 * dy) * Math.PI / 180.0;
+        double eta = (wcs.Cd21 * dx + wcs.Cd22 * dy) * Math.PI / 180.0;
+        double alpha0 = wcs.Crval1 * Math.PI / 180.0;
+        double delta0 = wcs.Crval2 * Math.PI / 180.0;
+
+        double denom = Math.Cos(delta0) - eta * Math.Sin(delta0);
+        double alpha = alpha0 + Math.Atan2(xi, denom);
+        double delta = Math.Atan2(Math.Sin(delta0) + eta * Math.Cos(delta0), Math.Sqrt(xi * xi + denom * denom));
+
+        double ra = alpha * 180.0 / Math.PI;
+        ra = ((ra % 360.0) + 360.0) % 360.0;
+        return (ra, delta * 180.0 / Math.PI);
+    }
 }

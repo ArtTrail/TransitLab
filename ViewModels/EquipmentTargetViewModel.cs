@@ -458,6 +458,52 @@ public partial class EquipmentTargetViewModel : ViewModelBase
 
     // ── Gaia + VSP — full scored pipeline ────────────────────────────────────
 
+    /// <summary>Re-expresses comp pixel positions measured on <paramref name="fromPath"/> in
+    /// <paramref name="toPath"/>'s pixels via each frame's WCS (frames drift during a night).
+    /// Returns the result unchanged if either WCS can't be read.</summary>
+    private static GaiaCompService.CompResult MapCompsToFrame(GaiaCompService.CompResult r, string fromPath, string toPath)
+    {
+        try
+        {
+            var from = WcsService.ReadWcs(FitsHeaderService.Read(fromPath));
+            var toHdr = FitsHeaderService.Read(toPath);
+            var to   = WcsService.ReadWcs(toHdr);
+            if (from is null || to is null) return r;
+            double w = toHdr.GetDouble("ZNAXIS1") ?? toHdr.GetDouble("NAXIS1") ?? double.MaxValue;
+            double h = toHdr.GetDouble("ZNAXIS2") ?? toHdr.GetDouble("NAXIS2") ?? double.MaxValue;
+            const int margin = 10;
+            (int X, int Y)? Map(int x, int y)
+            {
+                var (sra, sdec) = WcsService.PixelToSky(from, x, y);
+                var m = WcsService.SkyToPixel(to, sra, sdec);
+                if (m is null || m.Value.X < margin || m.Value.Y < margin || m.Value.X > w - margin || m.Value.Y > h - margin)
+                    return null;   // falls outside the original frame — EXOTIC couldn't measure it there
+                return m;
+            }
+            string name = Path.GetFileName(toPath);
+            var pairs = new List<(int X, int Y)>();
+            foreach (var p in r.Pairs)
+            {
+                var m = Map(p.X, p.Y);
+                if (m is null) Services.SessionLogService.Write($"[CompFrame]   ({p.X},{p.Y}) dropped — outside {name}");
+                else { pairs.Add(m.Value); Services.SessionLogService.Write($"[CompFrame]   ({p.X},{p.Y}) → ({m.Value.X},{m.Value.Y}) in {name}"); }
+            }
+            List<GaiaCompService.CompStarInfo>? stars = null;
+            if (r.Stars is not null)
+            {
+                stars = [];
+                foreach (var s in r.Stars)
+                    if (Map(s.X, s.Y) is { } m) stars.Add(s with { X = m.X, Y = m.Y });
+            }
+            return r with { Pairs = pairs, Stars = stars };
+        }
+        catch (Exception ex)
+        {
+            Services.SessionLogService.Write($"[CompFrame] Could not map comps to {Path.GetFileName(toPath)}: {ex.Message}");
+            return r;
+        }
+    }
+
     private async Task RunGaiaCompFetchAsync(string fitsPath, double ra, double dec, bool useVsp, CancellationToken ct)
     {
         ResetCompSelection();
@@ -489,8 +535,35 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             double? pmRaVal  = NumericParseService.TryParse(PmRa,  out var _pmr) ? _pmr : null;
             double? pmDecVal = NumericParseService.TryParse(PmDec, out var _pmd) ? _pmd : null;
 
+            // Measure on the clearest, sharpest non-excluded frame rather than simply the first
+            // plate-solved one; a soft or hazy first frame used to fail every comp on SNR.
+            // The chosen comps are mapped back to the original frame's pixels afterwards, so they
+            // match the Target X,Y (which is measured on that frame).
+            var measurePath = fitsPath;
+            AavsoCompStatus = "⟳  Stone method: choosing the clearest frame to measure on…";
+            try
+            {
+                var excluded = GetExcludedPathsFunc?.Invoke();
+                var pick = await Task.Run(() => CompFramePicker.PickBest(fitsPath, excluded, ra, dec, ct), ct);
+                if (pick is not null)
+                {
+                    measurePath = pick.Path;
+                    var msg = string.Equals(pick.Path, pick.FirstPath, StringComparison.OrdinalIgnoreCase)
+                        ? $"[CompFrame] Measuring comps on {Path.GetFileName(pick.Path)} ({pick.Stars} stars ≥10σ; best of {pick.Scored} frames scored)"
+                        : $"[CompFrame] Measuring comps on {Path.GetFileName(pick.Path)} ({pick.Stars} stars ≥10σ) instead of {Path.GetFileName(pick.FirstPath)} ({pick.FirstStars} stars); {pick.Scored} frames scored";
+                    Services.SessionLogService.Write(msg);
+                    CompLogAction?.Invoke(msg + "\n");
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Services.SessionLogService.Write($"[CompFrame] Frame choice failed, using {Path.GetFileName(fitsPath)}: {ex.Message}");
+            }
+            AavsoCompStatus = "⟳  Stone method: querying Gaia DR3…";
+
             var result = await GaiaCompService.FetchAsync(
-                fitsPath, ra, dec, filter,
+                measurePath, ra, dec, filter,
                 aavsoCode: null,
                 useVsp: useVsp,
                 progress: progress,
@@ -500,6 +573,9 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 targetPmDec: pmDecVal,
                 ct: ct);
             if (ct.IsCancellationRequested) return;
+
+            if (!string.Equals(measurePath, fitsPath, StringComparison.OrdinalIgnoreCase))
+                result = MapCompsToFrame(result, measurePath, fitsPath);
 
             AavsoCompStatus = result.StatusMessage;
             Services.SessionLogService.Write($"[GaiaComp] {result.StatusMessage}");

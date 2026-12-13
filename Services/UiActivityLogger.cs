@@ -184,7 +184,29 @@ public static class UiActivityLogger
             return Clean(tb.Text);
         if (c is TextBox t && !string.IsNullOrWhiteSpace(t.Watermark?.ToString()))
             return NearbyLabel(c) ?? Clean(t.Watermark!.ToString());
-        return NearbyLabel(c) ?? c.Name ?? c.GetType().Name;
+        return RowLabel(c) ?? NearbyLabel(c) ?? c.Name ?? c.GetType().Name;
+    }
+
+    /// <summary>For a control inside a table row (e.g. the Excl tick box in the frame list):
+    /// "column header: row item", e.g. "Excl: HATP-68261213103016.FITS".</summary>
+    private static string? RowLabel(Control c)
+    {
+        var cell = c.GetVisualAncestors().FirstOrDefault(a => a.GetType().Name == "DataGridCell");
+        if (cell is null) return null;
+        var item = c.DataContext;
+        if (item is null) return null;
+        string? rowText = null;
+        foreach (var prop in new[] { "Filename", "FileName", "Name", "Title", "Label" })
+        {
+            var v = item.GetType().GetProperty(prop)?.GetValue(item) as string;
+            if (!string.IsNullOrWhiteSpace(v)) { rowText = v.Trim(); break; }   // as-is: file names keep their underscores
+        }
+        if (rowText is null) return null;
+        var col = cell.GetType().GetProperty("OwningColumn",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            ?.GetValue(cell);
+        var header = Clean((col?.GetType().GetProperty("Header")?.GetValue(col))?.ToString());
+        return string.IsNullOrEmpty(header) ? rowText : $"{header}: {rowText}";
     }
 
     /// <summary>The caption of the row a control sits in: a TextBlock or CheckBox in the same Grid row
