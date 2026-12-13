@@ -130,6 +130,30 @@
             <!-- ── LEFT: frame list ─────────────────────────────────────────── -->
             <DockPanel Grid.Column="0">
 
+                <!-- ── Playback (#82): step through the frames automatically ──── -->
+                <WrapPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
+                    <Button x:Name="PlayButton"
+                            Classes="toolbar"
+                            Content="{Binding PlayButtonText}"
+                            MinWidth="80"
+                            Margin="0,0,10,4"
+                            Click="OnPlayClick"
+                            ToolTip.Tip="Step through the frames automatically; Pause stops on the current frame"/>
+                    <TextBlock Text="Speed" VerticalAlignment="Center" Margin="0,0,6,4"/>
+                    <Slider Minimum="0.5" Maximum="5" Width="140"
+                            TickFrequency="0.5" IsSnapToTickEnabled="True"
+                            Value="{Binding PlaySpeed}"
+                            VerticalAlignment="Center" Margin="0,0,6,4"
+                            ToolTip.Tip="Frames per second. Each frame finishes loading before the next is timed, so large frames or a slow disk play slower."/>
+                    <TextBlock Text="{Binding PlaySpeedText}" VerticalAlignment="Center" MinWidth="90" Margin="0,0,10,4"/>
+                    <CheckBox Content="Skip excluded frames"
+                              IsChecked="{Binding PlaySkipsExcluded}"
+                              VerticalAlignment="Center" Margin="0,0,14,4"/>
+                    <TextBlock Text="{Binding FramePositionText}"
+                               Foreground="{StaticResource BrushHint}"
+                               VerticalAlignment="Center" Margin="0,0,0,4"/>
+                </WrapPanel>
+
                 <DataGrid x:Name="FrameGrid"
                           x:CompileBindings="False"
                           ItemsSource="{Binding Frames}"

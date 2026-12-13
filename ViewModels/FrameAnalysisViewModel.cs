@@ -87,6 +87,16 @@ public partial class FrameAnalysisViewModel : ViewModelBase
         };
     }
 
+    // ── Playback (#82, from VariLab 1.6.0) ────────────────────────────────────
+    // The play loop itself lives in FrameAnalysisView (it steps the frame list's selection).
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PlayButtonText))] private bool _isPlaying;
+    /// <summary>Frames per second (the real rate is capped by how fast a frame loads).</summary>
+    [ObservableProperty] [NotifyPropertyChangedFor(nameof(PlaySpeedText))] private double _playSpeed = 2.0;
+    [ObservableProperty] private bool   _playSkipsExcluded = true;
+    [ObservableProperty] private string _framePositionText = "";
+    public string PlayButtonText => IsPlaying ? "Pause" : "Play";
+    public string PlaySpeedText  => $"{PlaySpeed:0.#} frames/s";
+
     // ── FOV display ───────────────────────────────────────────────────────────
     [ObservableProperty] private string _fovText = "";
 
@@ -139,10 +149,25 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     private double _zoomFactor    = 1.0;
     private double _fitZoomFactor = 0.05;   // minimum zoom = fit-to-viewer
     private bool   _suppressRender    = false;
-    // _programmaticChange suppresses the stretch-lock during auto-stretch and image-load clamping.
+    // _programmaticChange marks Black/White changes made by the app (sky-relative re-stretch),
+    // so they don't overwrite the user's sky-noise setting below.
     private bool   _programmaticChange = false;
-    // Set to true when the user manually adjusts sliders; cleared by the Auto Stretch button.
-    private bool   _stretchLocked = false;
+
+    // ── Sky-relative stretch (#82, from VariLab 1.6.0) ────────────────────────
+    // The display levels are kept in sky-noise units around each frame's own sky level:
+    // Black = sky − B·σ, White = sky + W·σ. One setting therefore looks the same on every frame
+    // and follows the sky when it brightens (twilight, moon, cloud). Sky and σ are a 3σ-clipped
+    // mean and standard deviation, which don't jump between quantization steps from frame to
+    // frame the way the old 0.5/99.5 percentiles did on short or low-gain frames.
+    // The sliders, ± buttons and histogram still show ADU; moving them updates B and W.
+    public const double DefaultBlackSigma = 1.0;
+    public const double DefaultWhiteSigma = 8.0;
+    private double _blackSigma = DefaultBlackSigma;
+    private double _whiteSigma = DefaultWhiteSigma;
+    private double _sky   = 0.0;
+    private double _sigma = 1.0;
+    public double SkyLevel => _sky;
+    public double SkySigma => _sigma;
 
     // ── Pick mode ─────────────────────────────────────────────────────────────
     private bool   _isTargetPickMode = false;
@@ -197,7 +222,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     // ── Property callbacks ────────────────────────────────────────────────────
     partial void OnBlackValueChanged(double value)
     {
-        if (!_programmaticChange) _stretchLocked = true;
+        if (!_programmaticChange && _sigma > 0) _blackSigma = (_sky - value) / _sigma;
         if (value > WhiteValue - _sliderStep)
         {
             _suppressRender = true;
@@ -212,7 +237,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
 
     partial void OnWhiteValueChanged(double value)
     {
-        if (!_programmaticChange) _stretchLocked = true;
+        if (!_programmaticChange && _sigma > 0) _whiteSigma = (value - _sky) / _sigma;
         if (value < BlackValue + _sliderStep)
         {
             _suppressRender = true;
@@ -330,39 +355,16 @@ public partial class FrameAnalysisViewModel : ViewModelBase
             _absoluteDataMax = displayPix.Max();
             _sliderStep = Math.Max(1.0, (_absoluteDataMax - _absoluteDataMin) / 500.0);
 
-            if (!_stretchLocked)
-            {
-                // ApplyAutoStretch pre-computes _histMin/_histMax from the sorted array
-                // so that the RenderHistogram() fired by the WhiteValue setter already
-                // has the correct x-axis for this frame (not the previous frame's bounds).
-                ApplyAutoStretch(displayPix);   // sets _histMin/_histMax, BlackValue, WhiteValue
-            }
-            else
-            {
-                // User has set custom levels — clamp to the new image's data range.
-                // Compute histogram bounds BEFORE the WhiteValue setter fires a render.
-                _programmaticChange = true;
-                _suppressRender = true;
-                BlackValue = Math.Clamp(BlackValue, _absoluteDataMin, _absoluteDataMax - _sliderStep);
-                double newWhite = Math.Clamp(WhiteValue, BlackValue + _sliderStep, _absoluteDataMax);
-                double srL = Math.Max(1.0, newWhite - BlackValue);
-                _histMin = BlackValue - 0.5 * srL;
-                _histMax = newWhite + 1.5 * srL;
-                _suppressRender = false;
-                WhiteValue = newWhite;   // RenderHistogram now sees the correct bounds
-                _programmaticChange = false;
-                // Explicitly render: if the clamped values didn't change, the property
-                // setters are no-ops and OnWhiteValueChanged never fires.
-                RenderImage();
-                RenderHistogram();
-            }
+            // Sky-relative stretch: the same B/W (in sky-noise units) on every frame (#82).
+            (_sky, _sigma) = SkyStats(displayPix);
+            ApplySkyStretch();
 
             // Slider bounds: centered on current Black/White so thumb starts at ~50%.
             // Full data range is always reachable by dragging; bounds re-center on each +/− click.
-            BlackMin = _absoluteDataMin;
-            BlackMax = Math.Min(_absoluteDataMax, Math.Max(2.0 * BlackValue - _absoluteDataMin, WhiteValue - _sliderStep));
-            WhiteMax = _absoluteDataMax;
-            WhiteMin = Math.Max(_absoluteDataMin, 2.0 * WhiteValue - _absoluteDataMax);
+            BlackMin = Math.Min(_absoluteDataMin, BlackValue);
+            BlackMax = Math.Min(Math.Max(_absoluteDataMax, WhiteValue), Math.Max(2.0 * BlackValue - BlackMin, WhiteValue - _sliderStep));
+            WhiteMax = Math.Max(_absoluteDataMax, WhiteValue);
+            WhiteMin = Math.Max(BlackMin, 2.0 * WhiteValue - WhiteMax);
 
             // Make panels visible BEFORE the final render so Avalonia assigns bitmaps
             // to live controls. Rendering while IsVisible=false can cause the histogram
@@ -372,7 +374,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
             // Final unconditional render: covers (a) same-stretch frames where the
             // MVVM property setters were no-ops so OnWhiteValueChanged never fired,
             // and (b) first-load where the histogram panel was invisible during any
-            // earlier render calls from ApplyAutoStretch / the stretchLocked path.
+            // earlier render calls from ApplySkyStretch.
             RenderImage();
             RenderHistogram();
 
@@ -656,8 +658,10 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     private void AutoStretch()
     {
         if (_currentImage is null) return;
-        _stretchLocked = false;   // re-enable auto-stretch for subsequent frames too
-        ApplyAutoStretch(GetDisplayPixels());
+        // Back to the default sky-relative levels (sky − 1σ … sky + 8σ), for this and later frames.
+        _blackSigma = DefaultBlackSigma;
+        _whiteSigma = DefaultWhiteSigma;
+        ApplySkyStretch();
     }
 
     [RelayCommand]
@@ -819,14 +823,48 @@ public partial class FrameAnalysisViewModel : ViewModelBase
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    private void ApplyAutoStretch(float[] pixels)
+    /// <summary>Sky level and noise as a 3σ-clipped mean and standard deviation (5 clipping
+    /// passes) over a ~250k-pixel subsample. Ported from VariLab 1.6.0 (#82): percentiles jump
+    /// between quantization steps on short, low-gain frames (a third of the pixels can be exactly
+    /// 0 after calibration), while the clipped mean/σ stays within ~1% across a night.</summary>
+    internal static (double Sky, double Sigma) SkyStats(float[] pixels)
     {
-        var sorted = pixels.ToArray();
-        Array.Sort(sorted);
-        int    n  = sorted.Length;
-        double lo = sorted[Math.Max(0, (int)(n * 0.005))];
-        double hi = sorted[Math.Min(n - 1, (int)(n * 0.995))];
-        if (hi <= lo) hi = lo + 1.0;
+        if (pixels.Length == 0) return (0, 1);
+        int step = Math.Max(1, pixels.Length / 250_000);
+        var s = new List<float>(pixels.Length / step + 1);
+        for (int i = 0; i < pixels.Length; i += step)
+            if (float.IsFinite(pixels[i])) s.Add(pixels[i]);
+        if (s.Count == 0) return (0, 1);
+
+        double m = 0, sd = double.PositiveInfinity;
+        for (int pass = 0; pass < 6; pass++)
+        {
+            double sum = 0, sum2 = 0; long n = 0;
+            foreach (var v in s)
+            {
+                if (pass > 0 && Math.Abs(v - m) >= 3 * sd) continue;
+                sum += v; sum2 += (double)v * v; n++;
+            }
+            if (n < 2) break;
+            m  = sum / n;
+            sd = Math.Sqrt(Math.Max(0, sum2 / n - m * m));
+            if (!(sd > 0)) break;
+        }
+        if (!(sd > 0) || double.IsInfinity(sd))
+        {
+            float lo = float.MaxValue, hi = float.MinValue;
+            foreach (var v in s) { if (v < lo) lo = v; if (v > hi) hi = v; }
+            sd = Math.Max(1.0, (hi - lo) / 100.0);
+        }
+        return (m, sd);
+    }
+
+    /// <summary>Sets Black/White from the current sky level and the user's sky-noise setting.</summary>
+    private void ApplySkyStretch()
+    {
+        double lo = _sky - _blackSigma * _sigma;
+        double hi = _sky + _whiteSigma * _sigma;
+        if (hi <= lo + _sliderStep) hi = lo + _sliderStep;
 
         // Pre-compute histogram x-axis bounds so the RenderHistogram() that fires
         // inside the WhiteValue setter already has the correct range for this frame.
@@ -834,12 +872,19 @@ public partial class FrameAnalysisViewModel : ViewModelBase
         _histMin = lo - 0.5 * sr;
         _histMax = hi + 1.5 * sr;
 
+        // Widen the slider ranges first, so a level just outside the data range (e.g. sky − 1σ
+        // below a calibrated frame's 0 floor) isn't clipped by the slider.
+        BlackMin = Math.Min(BlackMin, lo);
+        WhiteMax = Math.Max(WhiteMax, hi);
+
         _programmaticChange = true;
         _suppressRender = true;
         BlackValue = lo;
         _suppressRender = false;
         WhiteValue = hi;   // triggers RenderImage + RenderHistogram
         _programmaticChange = false;
+        RenderImage();
+        RenderHistogram();
     }
 
     private void ApplyZoom()
