@@ -1764,6 +1764,37 @@ public partial class MainWindowViewModel : ViewModelBase
         catch (Exception ex) { SessionLogService.Write($"[Session] ERROR loading recent session \"{Path.GetFileName(record.Path)}\": {ex.Message}"); }
     }
 
+    // ── EXOTIC run timer (#80) ────────────────────────────────────────────────
+    // Elapsed time shown next to "Running…" on the Results tab while EXOTIC runs, and the
+    // total written to the EXOTIC log and session log when the run ends.
+    private readonly Stopwatch _runStopwatch = new();
+    private Avalonia.Threading.DispatcherTimer? _runTimer;
+
+    private void StartRunTimer()
+    {
+        _runStopwatch.Restart();
+        _runTimer?.Stop();
+        _runTimer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _runTimer.Tick += (_, _) =>
+        {
+            var text = $"Running…  {FormatElapsed(_runStopwatch.Elapsed)}";
+            ExoticStatusText         = text;
+            Results.ExoticStatusText = text;
+        };
+        _runTimer.Start();
+    }
+
+    private TimeSpan StopRunTimer()
+    {
+        _runTimer?.Stop();
+        _runTimer = null;
+        _runStopwatch.Stop();
+        return _runStopwatch.Elapsed;
+    }
+
+    internal static string FormatElapsed(TimeSpan t) =>
+        t.TotalHours >= 1 ? $"{(int)t.TotalHours}:{t.Minutes:00}:{t.Seconds:00}" : $"{t.Minutes}:{t.Seconds:00}";
+
     // ── EXOTIC launch + output streaming ──────────────────────────────────────
 
     // EXOTIC 4.3.2 writes MasterBias/MasterDark/MasterFlat.fits into the lights folder while it
@@ -1892,8 +1923,9 @@ public partial class MainWindowViewModel : ViewModelBase
         Results.ClearOutputImages();
         IsExoticRunning          = true;
         Results.IsExoticRunning  = true;
-        ExoticStatusText         = "Running…";
-        Results.ExoticStatusText = "Running…";
+        ExoticStatusText         = "Running…  0:00";
+        Results.ExoticStatusText = "Running…  0:00";
+        StartRunTimer();
         _ldtkCorruptionAlerted      = false;
         _sawLdtkTracebackFrame      = false;
         _ldtkNetworkFailureDetected = false;
@@ -2011,6 +2043,9 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         finally
         {
+            var runTime = StopRunTimer();
+            AppendLog($"\n⏱  Run time: {FormatElapsed(runTime)}\n");
+            SessionLogService.Write($"[Run] Run time: {FormatElapsed(runTime)}");
             _exoticProcess   = null;
             IsExoticRunning         = false;
             Results.IsExoticRunning = false;

@@ -25,6 +25,30 @@ public partial class DebayerProgressViewModel : ViewModelBase
 
     [ObservableProperty] private string _statusText = "⟳  Debayering one-shot-color frames…";
 
+    // Elapsed-time timer (#80): counts up while debayering, then shows the total.
+    [ObservableProperty] private string _elapsedText = "Elapsed 0:00";
+    private readonly System.Diagnostics.Stopwatch _stopwatch = new();
+    private DispatcherTimer? _timer;
+
+    private void StartTimer()
+    {
+        _stopwatch.Restart();
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        _timer.Tick += (_, _) => ElapsedText = "Elapsed " + MainWindowViewModel.FormatElapsed(_stopwatch.Elapsed);
+        _timer.Start();
+    }
+
+    private void StopTimer()
+    {
+        _timer?.Stop();
+        _timer = null;
+        if (_stopwatch.IsRunning)
+        {
+            _stopwatch.Stop();
+            ElapsedText = "Took " + MainWindowViewModel.FormatElapsed(_stopwatch.Elapsed);
+        }
+    }
+
     // Convenience inverse for binding a spinner's IsVisible without a converter.
     public bool IsRunning => !IsComplete;
     partial void OnIsCompleteChanged(bool value) => OnPropertyChanged(nameof(IsRunning));
@@ -46,9 +70,15 @@ public partial class DebayerProgressViewModel : ViewModelBase
             LogLines.Add(line);
 
         SessionLogService.LineWritten += OnLineWritten;
+        StartTimer();
     }
 
-    public void Disconnect() => SessionLogService.LineWritten -= OnLineWritten;
+    public void Disconnect()
+    {
+        SessionLogService.LineWritten -= OnLineWritten;
+        _timer?.Stop();
+        _timer = null;
+    }
 
     private void OnLineWritten(string line)
         => Dispatcher.UIThread.Post(() => LogLines.Add(line));
@@ -59,6 +89,7 @@ public partial class DebayerProgressViewModel : ViewModelBase
     {
         Dispatcher.UIThread.Post(() =>
         {
+            StopTimer();
             StatusText = finalStatus;
             IsComplete = true;
         });

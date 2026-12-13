@@ -13,6 +13,9 @@
                        FontWeight="SemiBold"
                        Foreground="#ECEFF4"
                        TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding ElapsedText}"
+                       FontSize="13"
+                       Foreground="#8A9BB0"/>
             <ProgressBar IsIndeterminate="True"
                          Height="6"
                          IsVisible="{Binding IsRunning}"
