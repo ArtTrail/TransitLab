@@ -9,7 +9,7 @@ public static class RevisionHistoryData
 {
     public static readonly RevisionEntry[] All =
     [
-        new("2.10.4", "2026-12-09",
+        new("2.10.4", "2026-12-13",
         [
             "• Fix (issue #86): with an up-to-date EXOTIC pre-release, a run could finish with no light curve and the message \"The complete supplied comparison ensemble could not be measured\". Newer pre-release builds stop the whole reduction if even one supplied comparison star can't be measured (for example, because it is saturated) while \"Use exactly the comps provided\" is on. A new Advanced setting, \"Continue with available ensemble members\" (Tools → Settings → Advanced, default On), lets EXOTIC carry on with the comparison stars it can measure. Any star it leaves out, and the reason, is shown in a notice on the Results tab and recorded in EXOTIC's report. Turn it off to require every supplied comparison star.",
             "• Fix: comparison-star selection on MicroObservatory frames now uses the camera's real saturation level. MicroObservatory's 12-bit camera saturates at 4096 counts but stores its images in a 16-bit format, so TransitLab previously assumed a much higher ceiling and could pick clipped (saturated) comparison stars that EXOTIC then rejected. Stars are now rejected at 90% of saturation, matching EXOTIC. Detector gain is also read from more FITS header keywords; a bare GAIN value is only used if it is a plausible electrons-per-count figure, because many capture programs write the camera's gain setting (e.g. 100) there instead.",
