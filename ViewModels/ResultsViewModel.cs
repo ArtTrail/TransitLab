@@ -212,10 +212,9 @@ public partial class ResultsViewModel : ViewModelBase
 
         // The target's own plot only: EXOTIC also writes one per field variable under
         // variables\, and showing one of those (a different, brighter star) next to the target's
-        // light curve was misleading. When EXOTIC couldn't calibrate the target's magnitudes it
-        // writes only the differential-magnitude version, so fall back to that.
+        // light curve was misleading. When EXOTIC couldn't calibrate the target's magnitudes
+        // (no target AID file) there is no target plot, and none is shown.
         var svFiles = TargetFiles(saveDir, "Stellar_Variability.png");
-        if (svFiles.Count == 0) svFiles = TargetFiles(saveDir, "Stellar_Variability_DifferentialMagnitude.png");
         if (svFiles.Count > 0)
         {
             try
