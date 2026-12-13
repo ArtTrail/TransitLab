@@ -22,6 +22,7 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             SessionLogService.Initialize($"v{AppInfo.Version}");
+            UiActivityLogger.Start();   // #85: record user actions ([UI] lines) in the session log
 
             // Avoid duplicate validations from both Avalonia and the CommunityToolkit.
             // More info: https://docs.avaloniaui.net/docs/guides/development-guides/data-validation#manage-validationplugins

@@ -8,6 +8,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using TransitLab.Models;
 using TransitLab.ViewModels;
+using TransitLab.Services;
 using System;
 using System.Collections.Specialized;
 using System.Threading.Tasks;
@@ -80,7 +81,7 @@ public partial class MObsView : UserControl
         if (!string.IsNullOrEmpty(startDir))
             startFolder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(startDir);
 
-        var results = await topLevel.StorageProvider.OpenFolderPickerAsync(
+        var results = await topLevel.StorageProvider.OpenFolderPickerLoggedAsync(
             new FolderPickerOpenOptions
             {
                 Title                  = title,
@@ -95,7 +96,7 @@ public partial class MObsView : UserControl
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is null) return null;
 
-        var results = await topLevel.StorageProvider.OpenFilePickerAsync(
+        var results = await topLevel.StorageProvider.OpenFilePickerLoggedAsync(
             new FilePickerOpenOptions
             {
                 Title         = "Select Exoplanet Watch (DCS) .zip",
@@ -118,7 +119,7 @@ public partial class MObsView : UserControl
         if (DataContext is MainWindowViewModel vm && !string.IsNullOrEmpty(vm.MObs.DownloadFolder))
             startFolder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(vm.MObs.DownloadFolder);
 
-        var results = await topLevel.StorageProvider.OpenFolderPickerAsync(
+        var results = await topLevel.StorageProvider.OpenFolderPickerLoggedAsync(
             new FolderPickerOpenOptions
             {
                 Title                  = "Select MObs Download Folder",

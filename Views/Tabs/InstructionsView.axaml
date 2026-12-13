@@ -398,7 +398,7 @@
 
             <!-- ── 12. Diagnostics ───────────────────────────────────────────── -->
             <TextBlock x:Name="Sec12" Classes="h2" Text="15.  Diagnostics  (Tools → Diagnostics)" Margin="0,0,0,4"/>
-            <TextBlock TextWrapping="Wrap" Text="• Every time TransitLab runs it creates a timestamped log file named TransitLab_diagnostics_YYYYMMDD_HHmmss.log, in %AppData%\TransitLab\logs\ on Windows or ~/.config/TransitLab/logs/ on Mac and Linux. The five most recent session logs are kept; older ones are deleted automatically."/>
+            <TextBlock TextWrapping="Wrap" Text="• Every time TransitLab runs it creates a timestamped log file named TransitLab_diagnostics_YYYYMMDD_HHmmss.log, in %AppData%\TransitLab\logs\ on Windows or ~/.config/TransitLab/logs/ on Mac and Linux. The five most recent session logs are kept, the current one included; older ones are deleted automatically."/>
             <TextBlock TextWrapping="Wrap" Text="• Open Tools → Diagnostics to view the current session log in a scrollable window that updates in real time as new events occur — no Refresh button needed. Log entries include:"/>
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[Startup]  — app version and launch time"/>
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[Config]  — whether config.json loaded successfully or fell back to defaults"/>
@@ -410,6 +410,7 @@
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[AAVSO Upload]  — upload success or failure message"/>
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[Run]  — the planet name, FITS directory, and inits.json path when Save &amp; Run is clicked; any validation failures"/>
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[EXOTIC]  — every line of EXOTIC's live output"/>
+            <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[UI]  — what you did in the app: each button, checkbox and option you clicked, menu choice, tab, drop-down choice, file or folder picked (or picker cancelled), typed field you changed (new and old value) and window opened or closed, with the window and tab it happened in. Long or multi-line text is logged as a character count, and passwords are never logged."/>
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[Setup]  — Python &amp; EXOTIC Setup wizard activity (install, reinstall, uninstall steps, version found)"/>
             <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Text="[History]  — errors when loading, saving, importing, or exporting history records"/>
             <TextBlock TextWrapping="Wrap" Text="• ⏸ Pause button — freezes the display so you can read entries while new ones continue to arrive in the background. Lines that arrive while paused are held in a buffer and flushed when you click Pause again to resume. (This is the same Pause pattern used in the EXOTIC Log on the Results tab.)"/>

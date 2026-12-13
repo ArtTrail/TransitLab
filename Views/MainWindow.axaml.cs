@@ -350,7 +350,7 @@ public partial class MainWindow : Window
         advVm.BrowseBadPixelMapFunc = async () =>
         {
             if (win is null) return null;
-            var results = await win.StorageProvider.OpenFilePickerAsync(
+            var results = await win.StorageProvider.OpenFilePickerLoggedAsync(
                 new Avalonia.Platform.Storage.FilePickerOpenOptions
                 {
                     Title          = "Select Bad Pixel Map FITS",
@@ -427,7 +427,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> BrowseSoundFileAsync()
     {
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = "Select Sound File",
             AllowMultiple  = false,
@@ -446,7 +446,7 @@ public partial class MainWindow : Window
         var downloadsPath = System.IO.Path.Combine(defaultPath, "Downloads");
         var startPath = System.IO.Directory.Exists(downloadsPath) ? downloadsPath : defaultPath;
 
-        var folder = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var folder = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
             Title                  = "Choose download folder",
             AllowMultiple          = false,
@@ -457,7 +457,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> BrowseAutomationFolderAsync()
     {
-        var folder = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var folder = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
             Title         = "Select Folder to Monitor",
             AllowMultiple = false,
@@ -497,7 +497,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> BrowseStarFixFolderAsync()
     {
-        var folder = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var folder = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
             Title         = "Select StarFix install folder (contains StarFix.exe)",
             AllowMultiple = false,
@@ -529,7 +529,7 @@ public partial class MainWindow : Window
                 : new FilePickerFileType("ASTAP executable")  { Patterns = ["astap", "astap_cli"] };
         var allFilesFilter = new FilePickerFileType("All files") { Patterns = ["*"] };
 
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = "Locate ASTAP Executable",
             AllowMultiple  = false,
@@ -559,7 +559,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> BrowseCatalogDirAsync()
     {
-        var folder = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        var folder = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
             Title         = "Select ASTAP Catalog Folder",
             AllowMultiple = false,
@@ -856,7 +856,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> SaveFileAsync(string suggestedName, string initialDir)
     {
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await StorageProvider.SaveFilePickerLoggedAsync(new FilePickerSaveOptions
         {
             Title             = "Save inits.json",
             SuggestedFileName = suggestedName,
@@ -872,7 +872,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> OpenFileAsync(string initialDir)
     {
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = "Load inits.json",
             AllowMultiple  = false,
@@ -888,7 +888,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> OpenAavsoFileAsync(string initialDir)
     {
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = "Import AAVSO Report",
             AllowMultiple  = false,
@@ -905,7 +905,7 @@ public partial class MainWindow : Window
 
     private async Task<string?> BrowseExoticAsync(string title)
     {
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = title,
             AllowMultiple  = false,
@@ -1003,7 +1003,7 @@ public partial class MainWindow : Window
             System.Environment.GetFolderPath(System.Environment.SpecialFolder.ApplicationData),
             "TransitLab", "logs");
 
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = "Open Previous Session Log",
             AllowMultiple  = false,
@@ -1029,7 +1029,7 @@ public partial class MainWindow : Window
         if (string.IsNullOrEmpty(startDir))
             startDir = System.IO.Path.Combine(ConfigService.AppDataDir, "logs");
 
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await StorageProvider.SaveFilePickerLoggedAsync(new FilePickerSaveOptions
         {
             Title             = "Save Session Log",
             SuggestedFileName = $"TransitLab_diagnostics_log_{System.DateTime.Now:yyyyMMdd_HHmmss}.txt",
@@ -1051,7 +1051,7 @@ public partial class MainWindow : Window
     private async Task<string?> SaveHistoryFileAsync(string type)
     {
         bool isCsv  = type == "csv";
-        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        var file = await StorageProvider.SaveFilePickerLoggedAsync(new FilePickerSaveOptions
         {
             Title             = isCsv ? "Save History as CSV" : "Save History as XLSX",
             SuggestedFileName = isCsv ? "aavso_submission_history.csv" : "aavso_submission_history.xlsx",
@@ -1068,7 +1068,7 @@ public partial class MainWindow : Window
     private async Task<string?> OpenHistoryFileAsync(string type)
     {
         bool isJson = type == "json";
-        var results = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var results = await StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title          = isJson ? "Select FinalParams JSON" : "Import History from CSV or XLSX",
             AllowMultiple  = false,

@@ -82,7 +82,7 @@ public partial class TransitView : UserControl
         var topLevel = TopLevel.GetTopLevel(this);
         if (topLevel is null) return;
 
-        var files = await topLevel.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var files = await topLevel.StorageProvider.OpenFilePickerLoggedAsync(new FilePickerOpenOptions
         {
             Title             = "Load Photometry CSV",
             AllowMultiple     = false,

@@ -25,10 +25,11 @@ public static class SessionLogService
         {
             Directory.CreateDirectory(LogDir);
 
-            // Delete all but the 5 most recent prior sessions
+            // Keep exactly 5 session logs, this one included: delete all but the 4 most recent
+            // earlier sessions (#85; it previously kept 5 earlier ones, i.e. 6 in all).
             var old = Directory.GetFiles(LogDir, "TransitLab_diagnostics_*.log")
                                .OrderByDescending(f => f)
-                               .Skip(5)
+                               .Skip(4)
                                .ToArray();
             foreach (var f in old)
                 try { File.Delete(f); } catch { }

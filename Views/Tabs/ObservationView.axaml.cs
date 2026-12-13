@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
 using TransitLab.ViewModels;
+using TransitLab.Services;
 using System.Threading.Tasks;
 
 namespace TransitLab.Views.Tabs;
@@ -32,7 +33,7 @@ public partial class ObservationView : UserControl
         if (!string.IsNullOrEmpty(startDir))
             startFolder = await topLevel.StorageProvider.TryGetFolderFromPathAsync(startDir);
 
-        var results = await topLevel.StorageProvider.OpenFolderPickerAsync(
+        var results = await topLevel.StorageProvider.OpenFolderPickerLoggedAsync(
             new FolderPickerOpenOptions { Title = title, AllowMultiple = false, SuggestedStartLocation = startFolder });
         return results.Count > 0 ? results[0].Path.LocalPath : null;
     }
