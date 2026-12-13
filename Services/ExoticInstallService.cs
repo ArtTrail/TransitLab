@@ -53,6 +53,12 @@ public static class ExoticInstallService
     public static string PyInstallerPath312 =>
         Path.Combine(Path.GetTempPath(), PyInstallerName312);
 
+    private const string PrereleaseBranch = "michael_fitzgeralds_wonderful_branch_of_magic";
+    private const string PrereleaseRepository = "git+https://github.com/rzellem/EXOTIC";
+    internal const string DefaultPrereleaseUrl = PrereleaseRepository + ".git@" + PrereleaseBranch;
+    private const string PrereleaseWheelhouseUrl =
+        "https://api.github.com/repos/rzellem/EXOTIC/contents/wheelhouse?ref=" + PrereleaseBranch;
+
     private static readonly HttpClient Http = new()
     {
         Timeout = TimeSpan.FromMinutes(15),
@@ -612,13 +618,65 @@ public static class ExoticInstallService
         Report(log,"Upgrading pip…");
         await RunStreamAsync(pythonExe, $"-m pip install --upgrade pip{userFlag} --no-warn-script-location", log, ct);
 
-        Report(log,$"\nInstalling EXOTIC pre-release from branch…");
-        Report(log,$"  {pipUrl}\n");
-        // --force-reinstall so a click always pulls the branch's LATEST commit (pip otherwise sees
-        // the same dev version string as already-satisfied and skips it) and repairs a corrupt install.
-        await RunStreamAsync(pythonExe,
-            $"-m pip install --upgrade --force-reinstall \"{pipUrl}\"{userFlag} --no-warn-script-location",
-            log, ct);
+        DirectoryInfo? wheelhouse = null;
+        try
+        {
+            if (OperatingSystem.IsWindows() &&
+                (string.Equals(pipUrl, DefaultPrereleaseUrl, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(pipUrl, PrereleaseRepository + "@" + PrereleaseBranch, StringComparison.OrdinalIgnoreCase)))
+            {
+                var pythonTag = await RunCaptureAsync(pythonExe,
+                    "-c \"import sys, sysconfig; " +
+                    "print(sys.implementation.cache_tag if sysconfig.get_platform() == 'win-amd64' " +
+                    "and not sysconfig.get_config_var('Py_GIL_DISABLED') else '')\"", ct);
+                var wheelTag = pythonTag.Trim() switch
+                {
+                    "cpython-312" => "cp312",
+                    "cpython-313" => "cp313",
+                    "cpython-314" => "cp314",
+                    _ => null,
+                };
+                if (wheelTag is not null)
+                {
+                    wheelhouse = Directory.CreateTempSubdirectory("transitlab-wheelhouse-");
+                    await DownloadPrereleaseWheelsAsync(wheelhouse, wheelTag, log, ct);
+                }
+            }
+
+            var wheelArgs = wheelhouse is null ? "" :
+                $" --find-links \"{wheelhouse.FullName}\" --only-binary=ultranest,sep";
+            Report(log,$"\nInstalling EXOTIC pre-release from branch…");
+            Report(log,$"  {pipUrl}\n");
+            // --force-reinstall pulls the latest commit and repairs an existing install.
+            await RunStreamAsync(pythonExe,
+                $"-m pip install --upgrade --force-reinstall{wheelArgs} \"{pipUrl}\"{userFlag} --no-warn-script-location",
+                log, ct, stopOnCancellation: wheelhouse is not null);
+        }
+        finally
+        {
+            try { wheelhouse?.Delete(recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static async Task DownloadPrereleaseWheelsAsync(
+        DirectoryInfo wheelhouse, string wheelTag, IProgress<string>? log, CancellationToken ct)
+    {
+        // Read the branch's current wheel filenames so TransitLab can pick up replacement builds.
+        Report(log, "Checking EXOTIC's Windows wheelhouse…");
+        await using var stream = await Http.GetStreamAsync(PrereleaseWheelhouseUrl, ct);
+        using var listing = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        foreach (var entry in listing.RootElement.EnumerateArray())
+        {
+            var name = entry.GetProperty("name").GetString()!;
+            if (name != Path.GetFileName(name) ||
+                !name.EndsWith($"-{wheelTag}-{wheelTag}-win_amd64.whl", StringComparison.Ordinal) ||
+                !(name.StartsWith("ultranest-", StringComparison.Ordinal) || name.StartsWith("sep-", StringComparison.Ordinal)))
+                continue;
+
+            Report(log, $"  Downloading {name}");
+            await DownloadFileAsync(entry.GetProperty("download_url").GetString()!,
+                Path.Combine(wheelhouse.FullName, name), null, ct);
+        }
     }
 
     // ── Uninstall EXOTIC ─────────────────────────────────────────────────────
@@ -1160,7 +1218,7 @@ public static class ExoticInstallService
     }
 
     private static async Task RunStreamAsync(
-        string exe, string args, IProgress<string>? log, CancellationToken ct)
+        string exe, string args, IProgress<string>? log, CancellationToken ct, bool stopOnCancellation = false)
     {
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -1171,7 +1229,17 @@ public static class ExoticInstallService
         var outTask = DrainAsync(proc.StandardOutput, log, ct);
         var errTask = DrainAsync(proc.StandardError,  log, ct);
         await Task.WhenAll(outTask, errTask);
-        await proc.WaitForExitAsync(ct);
+        try
+        {
+            await proc.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException) when (stopOnCancellation)
+        {
+            // Pip may still need its temporary wheelhouse until its process exits.
+            try { proc.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            await proc.WaitForExitAsync();
+            throw;
+        }
         if (proc.ExitCode != 0)
             throw new InvalidOperationException($"{Path.GetFileName(exe)} exited with code {proc.ExitCode}.");
     }
