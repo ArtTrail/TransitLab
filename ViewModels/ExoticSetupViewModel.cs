@@ -119,8 +119,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
     // scheme prefix so it's install/update-ready as-is: the install path leaves an already-git+
     // URL untouched (never double-prefixes), and paths that don't normalise (e.g. the branch
     // version check) require the git+ form to reach the repo.
-    public const string WbomBranchUrl =
-        "git+https://github.com/rzellem/EXOTIC.git@michael_fitzgeralds_wonderful_branch_of_magic";
+    public const string WbomBranchUrl = ExoticInstallService.DefaultPrereleaseUrl;
 
     private static bool IsWbom(string url) =>
         string.Equals(url?.Trim(), WbomBranchUrl, System.StringComparison.OrdinalIgnoreCase);
