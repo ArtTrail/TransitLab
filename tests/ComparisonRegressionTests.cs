@@ -235,3 +235,28 @@ finally
 {
     try { Directory.Delete(dbRoot, true); } catch { }
 }
+
+// ── Field Scan (#11) ──────────────────────────────────────────────────────────
+{
+    var fs = typeof(FieldScanService);
+    var midJd = fs.GetMethod("FrameMidJd", BindingFlags.NonPublic | BindingFlags.Static)!;
+    double? Jd(params (string, string)[] cards) => (double?)midJd.Invoke(null, [Header(cards), 60.0]);
+    // MicroObservatory writes local time with an offset: 19:39:38.413-0700 = 02:39:38.413 UT next day.
+    var mobs = Jd(("DATE-OBS", "2026-11-30T19:39:38.413-0700"))!.Value;
+    var utc  = Jd(("DATE-OBS", "2026-12-01T02:39:38.413"))!.Value;
+    Check(Math.Abs(mobs - utc) < 1e-8, "Field Scan reads a DATE-OBS time-zone offset");
+    // JD of 2000-01-01T12:00:00 UT is 2451545.0 (+30 s mid-exposure for a 60 s frame).
+    Check(Math.Abs(Jd(("DATE-OBS", "2000-01-01T12:00:00"))!.Value - (2451545.0 + 30.0 / 86400)) < 1e-8, "Field Scan JD epoch");
+
+    var looksCal = fs.GetMethod("LooksCalibrated", BindingFlags.NonPublic | BindingFlags.Static)!;
+    Check((bool)looksCal.Invoke(null, [Header(), "C:/x/TIC 1_LIGHT_V_30.00s_5243_CAL.fits"])!, "Field Scan sees a _CAL file name");
+    Check((bool)looksCal.Invoke(null, [Header(("SUBDARK", "yes")), "C:/x/frame_0001.fits"])!, "Field Scan sees a SUBDARK keyword");
+    Check(!(bool)looksCal.Invoke(null, [Header(("EXPTIME", "30")), "C:/x/HATP-32261201023938.FITS"])!, "Field Scan treats a raw frame as raw");
+
+    // Point-to-point noise isn't inflated by a dip that fills a large part of the night.
+    var rng = new Random(1);
+    var lc = Enumerable.Range(0, 300).Select(i => (i is >= 100 and < 230 ? -0.02 : 0) + 0.004 * Math.Sqrt(-2 * Math.Log(rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble())).ToArray();
+    double p2p = (double)fs.GetMethod("PointToPointSigma", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [lc])!;
+    Check(p2p is > 0.0035 and < 0.0047, $"Field Scan point-to-point noise ignores a long dip (got {p2p:F4})");
+    Console.WriteLine("Field Scan checks passed.");
+}

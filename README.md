@@ -31,6 +31,7 @@
 - **Automatic plate solving** — via astrometry.net (online) or ASTAP (local, offline)
 - **NASA Exoplanet Archive integration** — target parameters fetched automatically by planet name
 - **AAVSO comparison star selection** — comparison stars fetched and selected automatically
+- **Field Scan** — after your target's light curve is done, searches every Gaia star to G 15 in the same night's frames for other transit-like dips, with automatic checks for cloud, setup changes, blends, known variables, known planets and TOIs
 - **Transit geometry visualizer** — real-time animated transit preview with Mandel & Agol light curve physics
 - **Session history** — browse, export, and import past reduction records
 - **Automation mode** — unattended reduction; monitors a folder and runs the full pipeline automatically when frames stop arriving
@@ -74,6 +75,7 @@ No installer required. No .NET installation required.
 4. Click **Save & Run EXOTIC** in the top bar
 5. Review the light curve in the **Results** and **Visualizer** tabs
 6. Submit to AAVSO directly from the Results tab
+7. Optionally, search the rest of the field for other dips in the **Field Scan** tab
 
 See the built-in User Guide (**Help → User Guide**) for full documentation.
 

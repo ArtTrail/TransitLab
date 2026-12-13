@@ -18,6 +18,8 @@ Additional features include:
     coordinate determination
   • Automatic NEA target-parameter lookup via the NASA Exoplanet Archive
   • Automatic comparison-star selection (AAVSO VSP, VSP + Stone, or Stone method with PSF validation)
+  • Field Scan: searches every Gaia star to G 15 in the night's frames
+    for other transit-like dips, with automatic vetting
   • Transit geometry visualizer (real-time animated transit preview)
   • Editable submission history table (export CSV/XLSX, import FinalParams JSON)
   • Python & EXOTIC setup wizard (install, upgrade, uninstall)
@@ -107,6 +109,7 @@ GETTING STARTED
    Parameters → Results)
 6. Click "Save & Run EXOTIC" in the top bar when ready
 7. Review results in the Results and Visualizer tabs
+8. Optionally, search the field for other dips in the Field Scan tab
 
 
 SUPPORT

@@ -30,6 +30,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public FrameAnalysisViewModel   FrameAnalysis   { get; } = new();
     public TransitViewModel         Transit         { get; } = new();
     public ResultsViewModel         Results         { get; } = new();
+    public FieldScanViewModel       FieldScan       { get; } = new();
     public HistoryViewModel         History         { get; } = new();
     public AutomationViewModel      Automation      { get; } = new();
 
@@ -518,6 +519,14 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (e.PropertyName == nameof(ObservationViewModel.DarksDir))
                 FrameAnalysis.RefreshDarksAvailability();
+        };
+        // Field Scan (#11): available once EXOTIC has made the target's light curve.
+        FieldScan.BuildOptionsFunc = BuildFieldScanOptions;
+        FieldScan.UpdateGate(Results.HasLightCurve, Results.IsExoticRunning);
+        Results.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(ResultsViewModel.HasLightCurve) or nameof(ResultsViewModel.IsExoticRunning))
+                FieldScan.UpdateGate(Results.HasLightCurve, Results.IsExoticRunning);
         };
         EquipmentTarget.FitsDirFunc   = () => Observation.FitsDir;
         EquipmentTarget.GetFirstNonExcludedFitsFunc = FrameAnalysis.ScanExcludeAndGetFirstAsync;
@@ -1836,6 +1845,17 @@ public partial class MainWindowViewModel : ViewModelBase
     // Darks folder as a calibration input is left alone.
     // Also run when a run ends (2.10.4): EXOTIC writes a fresh master during each run, and a copy
     // left behind showed up in the Image Analysis frame list as if it were a light frame.
+    private (FieldScanService.Options? Options, string? Error) BuildFieldScanOptions()
+    {
+        var ob = Observation;
+        if (string.IsNullOrWhiteSpace(ob.FitsDir) || !Directory.Exists(ob.FitsDir))
+            return (null, "Set the FITS Files Directory on the Parameters tab first.");
+        if (!NumericParseService.TryParse(EquipmentTarget.TargetRa, out var ra) ||
+            !NumericParseService.TryParse(EquipmentTarget.TargetDec, out var dec))
+            return (null, "Your target's RA/Dec are not set (Parameters tab), so Field Scan can't tell which star is your target.");
+        return (new FieldScanService.Options(ob.FitsDir, ob.SaveDir, FrameAnalysis.GetExcludedPaths(), ra, dec), null);
+    }
+
     private static void QuarantineCalibrationMasters(string fitsDir)
     {
         try
@@ -1945,7 +1965,7 @@ public partial class MainWindowViewModel : ViewModelBase
             Results.ExoticVersion  = $"EXOTIC {runtime.Version}";
         }
 
-        // Switch to Results tab (index 3: Data=0, ImageAnalysis=1, Parameters=2, Results=3, Visualizer=4, History=5)
+        // Switch to Results tab (index 3: Data=0, ImageAnalysis=1, Parameters=2, Results=3, Field Scan=4, Visualizer=5, History=6)
         SelectTabFunc?.Invoke(3);
 
         Results.ClearLog();

@@ -60,6 +60,7 @@ public static class GaiaTapService
         {
             ["gaiadr3.gaia_source"] = "gaiadr3.gaia_source",
             ["gaiadr3.synthetic_photometry_gspc"] = "gaiadr3.synthetic_photometry_gspc",
+            ["gaiadr3.astrophysical_parameters"] = "gaiadr3.astrophysical_parameters",
         }),
         new("https://irsa.ipac.caltech.edu/TAP/sync", new Dictionary<string, string>
         {

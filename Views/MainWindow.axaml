@@ -199,7 +199,7 @@
         </Border>
 
         <!-- ── Tab control ──────────────────────────────────────────────── -->
-        <!-- Tab index: Data=0, Image Analysis=1, Parameters=2, Results=3, Visualizer=4, History=5 -->
+        <!-- Tab index: Data=0, Image Analysis=1, Parameters=2, Results=3, Field Scan=4, Visualizer=5, History=6 -->
         <TabControl x:Name="MainTabs">
 
             <TabItem Header="   Data   ">
@@ -216,6 +216,10 @@
 
             <TabItem Header="  Results  ">
                 <tabs:ResultsView DataContext="{Binding Results}"/>
+            </TabItem>
+
+            <TabItem Header="  Field Scan  ">
+                <tabs:FieldScanView DataContext="{Binding FieldScan}"/>
             </TabItem>
 
             <TabItem Header="   Visualizer   ">

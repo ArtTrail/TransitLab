@@ -23,6 +23,7 @@ public partial class InstructionsView : UserControl
     public InstructionsView()
     {
         InitializeComponent();
+        FieldScanGuide.Text = FieldScanView.HelpText;
     }
 
     private void TocClick(object? sender, RoutedEventArgs e)

@@ -1499,7 +1499,7 @@ public static class GaiaCompService
     /// <paramref name="magLimit"/>. Coordinates returned in decimal degrees.
     /// Exceptions propagate — the caller is responsible for fail-open handling.
     /// </summary>
-    private static async Task<List<(double Ra, double Dec, string Name)>> QueryVsxAsync(
+    internal static async Task<List<(double Ra, double Dec, string Name)>> QueryVsxAsync(
         double ra, double dec, double radiusDeg, double magLimit, CancellationToken ct)
     {
         // FormattableString.Invariant — see QueryGaiaAsync for why this matters.

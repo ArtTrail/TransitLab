@@ -72,6 +72,7 @@
                     <Button Classes="link" Tag="Sec5"    Click="TocClick">6.  Menu Bar</Button>
                     <Button Classes="link" Tag="Sec6"    Click="TocClick">7.  Save &amp; Run EXOTIC</Button>
                     <Button Classes="link" Tag="Sec7"    Click="TocClick">8.  Results tab</Button>
+                    <Button Classes="link" Tag="SecFS"   Click="TocClick">8a.  Field Scan tab</Button>
                     <Button Classes="link" Tag="Sec8"    Click="TocClick">9.  History tab</Button>
                     <Button Classes="link" Tag="Sec9"    Click="TocClick">10.  Python &amp; EXOTIC Setup  (Tools → Python &amp; EXOTIC Setup)</Button>
                     <Button Classes="link" Tag="Sec10"   Click="TocClick">11.  Plate Solve Setup  (Tools → Plate Solve Setup)</Button>
@@ -285,6 +286,11 @@
             <TextBlock TextWrapping="Wrap" Margin="14,4,0,0" FontWeight="SemiBold" Text="Transit Post Generator"/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,8" Text="Click Open Transit Post Generator to open the Exoplanet Slacker website, where you can create a formatted Slack/Discord post from your results. (Douglas James &amp; Exoplanet Slacker)"/>
 
+            <!-- ── 8a. Field Scan tab ────────────────────────────────────────── -->
+            <TextBlock x:Name="SecFS" Classes="h2" Text="8a.  Field Scan tab" Margin="0,0,0,4"/>
+            <TextBlock x:Name="FieldScanGuide" TextWrapping="Wrap" Margin="0,0,0,8"/>
+            <TextBlock TextWrapping="Wrap" Margin="0,0,0,8" Text="Methods: the field-wide trend removal is SysRem [17]; each star's noise includes the slow, correlated ('red') part measured by averaging over the dip's own time-scale [18]; the dip search fits a box-shaped dip, as in the Box Least Squares method [19], restricted to a single event."/>
+
             <!-- ── 8. History tab ────────────────────────────────────────────── -->
             <TextBlock x:Name="Sec8" Classes="h2" Text="9.  History tab" Margin="0,0,0,4"/>
             <TextBlock TextWrapping="Wrap" Text="• The History tab keeps a permanent record of every accepted AAVSO Exoplanet submission, stored in submission_history.json next to config.json. This file is preserved across rebuilds."/>
@@ -485,7 +491,10 @@
             <TextBlock TextWrapping="Wrap" Text="[13] Bessell, M. S. 1990, Publications of the Astronomical Society of the Pacific, 102, 1181 — source for the Johnson-Cousins U/B/V/R/I filter wavelength defaults (see Appendix)."/>
             <TextBlock TextWrapping="Wrap" Text="[14] Fukugita, M., Ichikawa, T., Gunn, J. E., et al. 1996, The Astronomical Journal, 111, 1748 — source for the Sloan filter wavelength defaults (see Appendix)."/>
             <TextBlock TextWrapping="Wrap" Text="[15] Zellem et al. 2017, The Astrophysical Journal, 844, 1 — unocculted-starspot baseline depression model (Visualizer Starspot Effect)."/>
-            <TextBlock TextWrapping="Wrap" Text="[16] Silva, A. V. R. 2003, Astronomy &amp; Astrophysics, 400, 723 — in-transit starspot flux-bump model (Visualizer Starspot Effect)." Margin="0,0,0,8"/>
+            <TextBlock TextWrapping="Wrap" Text="[16] Silva, A. V. R. 2003, Astronomy &amp; Astrophysics, 400, 723 — in-transit starspot flux-bump model (Visualizer Starspot Effect)."/>
+            <TextBlock TextWrapping="Wrap" Text="[17] Tamuz, O., Mazeh, T., &amp; Zucker, S. 2005, Monthly Notices of the Royal Astronomical Society, 356, 1466 — SysRem, the field-wide trend removal in Field Scan."/>
+            <TextBlock TextWrapping="Wrap" Text="[18] Pont, F., Zucker, S., &amp; Queloz, D. 2006, Monthly Notices of the Royal Astronomical Society, 373, 231 — correlated ('red') noise in transit searches, used for Field Scan's noise estimate."/>
+            <TextBlock TextWrapping="Wrap" Text="[19] Kovács, G., Zucker, S., &amp; Mazeh, T. 2002, Astronomy &amp; Astrophysics, 391, 369 — the Box Least Squares transit search that Field Scan's single-dip box fit follows." Margin="0,0,0,8"/>
 
             <Border Height="60"/>
 
