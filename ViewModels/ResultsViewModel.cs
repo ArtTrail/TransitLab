@@ -210,8 +210,13 @@ public partial class ResultsViewModel : ViewModelBase
         // working_artifacts/Stellar_Variability.png, so skip it here to avoid showing the same plot twice.
         if (stellarVariabilityOnly) return;
 
-        var svFiles = Directory.GetFiles(saveDir, "Stellar_Variability.png", SearchOption.AllDirectories);
-        if (svFiles.Length > 0)
+        // The target's own plot only: EXOTIC also writes one per field variable under
+        // variables\, and showing one of those (a different, brighter star) next to the target's
+        // light curve was misleading. When EXOTIC couldn't calibrate the target's magnitudes it
+        // writes only the differential-magnitude version, so fall back to that.
+        var svFiles = TargetFiles(saveDir, "Stellar_Variability.png");
+        if (svFiles.Count == 0) svFiles = TargetFiles(saveDir, "Stellar_Variability_DifferentialMagnitude.png");
+        if (svFiles.Count > 0)
         {
             try
             {
@@ -245,6 +250,19 @@ public partial class ResultsViewModel : ViewModelBase
     public string ReportFullPath => _reportFullPath;
     private string _lcFullPath     = "";
     private string _svFullPath     = "";
+
+    /// <summary>Files matching <paramref name="pattern"/> anywhere in the run folder except the
+    /// variables\ subtree, where EXOTIC writes per-field-variable outputs (not the target's).</summary>
+    private static List<string> TargetFiles(string saveDir, string pattern) =>
+        Directory.GetFiles(saveDir, pattern, SearchOption.AllDirectories)
+            .Where(f =>
+            {
+                var rel = Path.GetRelativePath(saveDir, f);
+                return !rel.StartsWith("variables" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                    && !rel.StartsWith("variables/", StringComparison.OrdinalIgnoreCase);
+            })
+            .OrderBy(f => f.Count(c => c == Path.DirectorySeparatorChar || c == '/'))   // run root first
+            .ToList();
 
     public void ScanOutputFiles(string saveDir)
     {
@@ -292,9 +310,15 @@ public partial class ResultsViewModel : ViewModelBase
             _lcFullPath = newest;
         }
 
-        var aids = Directory.GetFiles(saveDir, "AID_AAVSO_*.txt", SearchOption.AllDirectories);
-        if (aids.Length > 0)
-            AidFile = "AID:  " + Path.GetFileName(aids.OrderByDescending(File.GetLastWriteTime).First());
+        // The target's AID report only (prefer the WebObs 2.0 copy, which is the one to upload).
+        // Field-variable reports live under variables\ and are not the target's.
+        var aids = TargetFiles(saveDir, "AID_AAVSO_*.txt");
+        if (aids.Count > 0)
+            AidFile = "AID:  " + Path.GetFileName(
+                aids.OrderByDescending(f => Path.GetFileName(f).StartsWith("AID_AAVSO_WebObs2.0_", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(File.GetLastWriteTime).First());
+        else if (Directory.Exists(Path.Combine(saveDir, "variables")))
+            AidFile = "AID:  none for the target this run. EXOTIC found no comparison star with a catalog magnitude in this band, so it couldn't write the target's magnitudes (see the EXOTIC log). Field-variable AID files are in variables\\AAVSO_Files.";
 
         UpdateUploadEnabled();
     }
