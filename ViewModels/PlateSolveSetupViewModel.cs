@@ -40,11 +40,16 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [ObservableProperty] private int    _downsample      = 0;
     [ObservableProperty] private bool   _solveAllFrames  = false;
 
-    // StarFix's TransitLab integration (install detection via the Windows registry, the .exe
-    // installer, and the headless PySolver\solve\solve.exe) is Windows-only. StarFix ships a macOS
-    // build, but TransitLab has no wiring for it yet — so gate the option off on non-Windows rather
-    // than offering the Windows .exe there (see issue). ASTAP / NextAstro / Astrometry.net cover Mac.
-    public bool StarFixSupported => OperatingSystem.IsWindows();
+    // StarFix runs wherever it publishes a build (#70): Windows, Apple Silicon Macs and x64
+    // Linux. Elsewhere (Intel Macs, ARM Linux) the option is disabled with the reason shown.
+    public bool   StarFixSupported         => StarFixService.IsPlatformSupported;
+    public string StarFixUnsupportedReason => StarFixService.UnsupportedReason;
+    public string StarFixInstallHint =>
+        OperatingSystem.IsWindows()
+            ? "Download & Install fetches the latest StarFix installer and launches it — you'll finish the install wizard yourself. Once installed, click Auto-detect (or restart this dialog) to pick it up."
+            : OperatingSystem.IsMacOS()
+                ? "Download & Install fetches the latest StarFix and copies StarFix.app into Applications for you. Then open StarFix once (Tools → Download Gaia Catalog) to download its star catalog."
+                : "Download & Install fetches the latest StarFix and installs it in " + StarFixService.LinuxInstallDir + ". Then open StarFix once (Tools → Download Gaia Catalog) to download its star catalog.";
 
     // ── StarFix settings ──────────────────────────────────────────────────────
     [ObservableProperty] private string _starFixExePath        = "";  // install root, contains StarFix.exe
@@ -231,7 +236,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
 
     partial void OnStarFixExePathChanged(string value) => IsStarFixInstalled = StarFixService.IsValidInstall(value);
 
-    /// <summary>Re-checks StarFix's install state via its Windows uninstall registry entry.</summary>
+    /// <summary>Re-checks StarFix's install state (Windows registry entry; macOS/Linux known locations).</summary>
     private void RefreshStarFixDetection()
     {
         if (IsStarFixInstalled) return;  // already known-good (e.g. from a saved path) — don't clobber it
@@ -254,17 +259,17 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         var path = await BrowseStarFixFunc();
         if (path is not null)
         {
-            StarFixExePath = path;
-            StarFixStatus  = IsStarFixInstalled ? "✓  StarFix found" : "⚠  StarFix.exe not found at that location";
+            StarFixExePath = StarFixService.NormalizeInstallRoot(path);
+            StarFixStatus  = IsStarFixInstalled ? "✓  StarFix found" : "⚠  StarFix not found at that location";
         }
     }
 
     [RelayCommand]
     private async Task DownloadAndInstallStarFixAsync()
     {
-        if (!StarFixSupported)   // safety net — the UI is gated, but never fetch the Windows .exe on macOS/Linux
+        if (!StarFixSupported)   // safety net — the UI is gated, but never fetch a build this computer can't run
         {
-            StarFixStatus = "StarFix is Windows-only in TransitLab for now. On macOS/Linux use ASTAP, NextAstro, or Astrometry.net.";
+            StarFixStatus = StarFixUnsupportedReason;
             return;
         }
         IsStarFixDownloading    = true;
@@ -280,7 +285,6 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             }
 
             var tempDir  = GetDownloadTempDirFunc?.Invoke() ?? Path.GetTempPath();
-            var destPath = Path.Combine(tempDir, release.AssetName);
 
             StarFixStatus = $"⟳  Downloading StarFix v{release.Version}…";
             var progress = new Progress<(long done, long total)>(t =>
@@ -291,9 +295,17 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
                     StarFixStatus = $"⟳  Downloading StarFix v{release.Version}… {t.done / 1_048_576.0:F1} MB / {t.total / 1_048_576.0:F1} MB";
                 }
             });
-            await StarFixService.DownloadAndLaunchInstallerAsync(release.DownloadUrl, destPath, progress, default);
+            var status = new Progress<string>(m => StarFixStatus = "⟳  " + m);
+            var root = await StarFixService.DownloadAndInstallAsync(release, tempDir, progress, status, default);
 
-            StarFixStatus = "✓  Installer launched — finish the setup wizard, then click Auto-detect below.";
+            if (root is null)
+                StarFixStatus = "✓  Installer launched — finish the setup wizard, then click Auto-detect below.";
+            else
+            {
+                StarFixExePath = root;
+                StarFixStatus  = $"✓  StarFix v{release.Version} installed. Open StarFix once and use Tools → Download Gaia Catalog if you haven't already.";
+                SessionLogService.Write($"[StarFix] v{release.Version} installed: {root}");
+            }
         }
         catch (Exception ex)
         {
@@ -379,7 +391,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         StarFixExePath   = starFixPath;   // set before UseStarFix so detection reflects the saved path, not a fresh registry lookup
         UseAstap         = solver == "ASTAP";
         UseNextAstro     = solver == "NextAstro";
-        UseStarFix       = solver == "StarFix" && StarFixSupported;   // StarFix integration is Windows-only — fall back below on macOS/Linux
+        UseStarFix       = solver == "StarFix" && StarFixSupported;   // no StarFix build for this computer — fall back below
         UseAstrometryNet = !UseAstap && !UseNextAstro && !UseStarFix;
         AstapExePath     = astapPath;
         AstapCatalogDir  = catalogDir;

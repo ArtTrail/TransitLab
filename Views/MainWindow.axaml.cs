@@ -499,7 +499,7 @@ public partial class MainWindow : Window
     {
         var folder = await StorageProvider.OpenFolderPickerLoggedAsync(new FolderPickerOpenOptions
         {
-            Title         = "Select StarFix install folder (contains StarFix.exe)",
+            Title         = OperatingSystem.IsMacOS() ? "Select the folder containing StarFix.app (usually Applications)" : "Select StarFix install folder",
             AllowMultiple = false,
         });
         return folder.Count > 0 ? folder[0].Path.LocalPath : null;

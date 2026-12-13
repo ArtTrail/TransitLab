@@ -23,7 +23,7 @@
                 <TextBlock Classes="hint" FontSize="14" Margin="28,0,0,0"
                            TextWrapping="Wrap" MaxWidth="560"
                            IsVisible="{Binding !StarFixSupported}"
-                           Text="StarFix plate-solving is Windows-only in TransitLab for now. On macOS/Linux, use ASTAP, NextAstro, or Astrometry.net."/>
+                           Text="{Binding StarFixUnsupportedReason}"/>
                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="28,0,0,0"
                             IsVisible="{Binding StarFixSupported}">
                     <TextBlock Classes="hint" FontSize="14" Text="StarFix:"/>
@@ -91,7 +91,7 @@
                                  FontSize="16"
                                  Background="{StaticResource BrushField}"
                                  Watermark="Path to StarFix install folder…"/>
-                        <Button Classes="toolbar" Content="Browse…"
+                        <Button Classes="toolbar" Content="Browse"
                                 Command="{Binding BrowseStarFixCommand}"/>
                     </StackPanel>
 
@@ -121,7 +121,7 @@
                                IsVisible="{Binding StarFixStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
                     <TextBlock Classes="hint" FontSize="14" TextWrapping="Wrap"
-                               Text="Download &amp; Install fetches the latest StarFix installer and launches it — you'll finish the install wizard yourself. Once installed, click Auto-detect (or restart this dialog) to pick it up."/>
+                               Text="{Binding StarFixInstallHint}"/>
 
                 </StackPanel>
             </Border>

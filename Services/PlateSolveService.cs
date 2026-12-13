@@ -628,7 +628,7 @@ else:
     /// to the frozen exe's own folder, not where the catalog actually landed.
     /// </summary>
     private static string StarFixCatalogDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StarFix", "gaia_catalog");
+        Path.Combine(StarFixService.StarFixDataDir, "gaia_catalog");
 
     private static async Task<Result> SolveWithStarFixAsync(
         string fitsPath,
@@ -639,7 +639,7 @@ else:
         var solveExe = StarFixService.SolveExePath(config.StarFixExePath);
         if (!File.Exists(solveExe))
         {
-            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — solve.exe not found: {solveExe}");
+            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — StarFix solver not found: {solveExe}");
             return new Result(false, $"StarFix not found — install it in Tools → Plate Solve Setup.");
         }
 
