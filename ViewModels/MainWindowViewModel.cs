@@ -1449,7 +1449,7 @@ public partial class MainWindowViewModel : ViewModelBase
             else if (ShowConfirmFunc is not null)
             {
                 var proceed = await ShowConfirmFunc("Marginal Comparison-Star Field",
-                    "None of the selected comparison stars cleared the SNR ≥ 75 quality bar — every one is a faint backfill.\n\n" +
+                    "None of the selected comparison stars cleared the SNR quality bar — every one is a faint backfill.\n\n" +
                     "This is a marginal field (often a bright target in a small field of view with few good comparison stars). EXOTIC can usually still extract a usable light curve from it — the 4.3.2 build in particular handles faint comparison-star ensembles well — but expect a lower-significance result, and the older 4.3.1 build may do poorly here.\n\n" +
                     "You can proceed, or cancel and try a longer exposure, a different filter, or a wider field for a stronger detection.");
                 if (!proceed)

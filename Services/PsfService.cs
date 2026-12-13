@@ -109,119 +109,177 @@ public static class PsfService
     // ── PSF measurement ───────────────────────────────────────────────────────
 
     /// <summary>
-    /// Measure PSF quality for a star centered at (cx, cy) using:
-    ///   • Weighted 2nd-moment analysis for FWHM_x and FWHM_y
-    ///   • Aperture photometry (2×FWHM radius) for SNR
-    ///   • Peak ADU search in a 21×21 box for saturation detection
+    /// Measure PSF quality for a star near (cx, cy):
+    ///   • Centroid refined from the catalog position (a star more than 4 px away is "not found")
+    ///   • FWHM_x / FWHM_y from Gaussian-weighted second moments (iterated to the star's width)
+    ///   • Aperture photometry around the centroid: radius <paramref name="apertureRadiusPx"/>
+    ///     (one radius for the whole frame) or 1.5×this star's FWHM; sky = median of an annulus
+    ///     just outside the aperture, sky noise = the annulus's measured scatter (MAD), so read
+    ///     noise, bias and real sky all count and a neighbour in the annulus doesn't skew it
+    ///   • Peak / saturation inside the aperture only (a neighbour can't make a star "saturated")
     ///
-    /// Returns a PsfResult; never throws.
+    /// Before 2.10.4 the aperture sat on the catalog position, used 2×FWHM from moments of
+    /// zero-clipped pixels (noise inflated faint stars' FWHM, so their apertures held up to
+    /// ~2,000 px of clipped-positive noise) and took the peak anywhere in a 21×21 box; SNR then
+    /// barely tracked brightness. Returns a PsfResult; never throws.
     /// </summary>
     public static PsfResult Measure(
         float[,] image, int cx, int cy,
-        double saturationAdu, double gainEPerAdu)
+        double saturationAdu, double gainEPerAdu, double? apertureRadiusPx = null)
+    {
+        try { return MeasureCore(image, cx, cy, saturationAdu, gainEPerAdu, apertureRadiusPx); }
+        catch (Exception ex) { return Fail(ex.Message); }
+    }
+
+    private static (double Median, double Sigma, int Count) Annulus(
+        float[,] image, double x0, double y0, double rIn, double rOut)
+    {
+        int rows = image.GetLength(0), cols = image.GetLength(1);
+        var vals = new List<float>();
+        int ext = (int)Math.Ceiling(rOut) + 1;
+        int ix = (int)Math.Round(x0), iy = (int)Math.Round(y0);
+        for (int dy = -ext; dy <= ext; dy++)
+        {
+            int ry = iy + dy; if (ry < 0 || ry >= rows) continue;
+            for (int dx = -ext; dx <= ext; dx++)
+            {
+                int rx = ix + dx; if (rx < 0 || rx >= cols) continue;
+                double r = Math.Sqrt((rx - x0) * (rx - x0) + (ry - y0) * (ry - y0));
+                if (r >= rIn && r <= rOut) vals.Add(image[ry, rx]);
+            }
+        }
+        if (vals.Count == 0) return (0, 0, 0);
+        vals.Sort();
+        double med = vals[vals.Count / 2];
+        var dev = vals.Select(v => Math.Abs(v - med)).OrderBy(v => v).ToList();
+        double sig = 1.4826 * dev[dev.Count / 2];
+        // Level = mean of the values within 3σ of the median. Integer frames make the median
+        // move in whole-ADU steps, and a 1-ADU sky error summed over an aperture is a real
+        // fraction of a faint star's flux; the clipped mean isn't quantised that way.
+        double lim = Math.Max(3 * sig, 1.0);
+        var kept = vals.Where(v => Math.Abs(v - med) <= lim).ToList();
+        double level = kept.Count > 0 ? kept.Average(v => (double)v) : med;
+        if (sig <= 0 && kept.Count > 1)
+            sig = Math.Sqrt(kept.Average(v => (v - level) * (v - level)));
+        return (level, sig, vals.Count);
+    }
+
+    private static PsfResult MeasureCore(
+        float[,] image, int cx, int cy,
+        double saturationAdu, double gainEPerAdu, double? apertureRadiusPx)
     {
         int rows = image.GetLength(0);
         int cols = image.GetLength(1);
+        const int maxShift = 4;
 
-        // Need at least 20px clearance from edge for the background annulus
+        // ── 1. Coarse sky (13–18 px) for centroiding ──────────────────────────
         if (cx < 20 || cy < 20 || cx > cols - 21 || cy > rows - 21)
             return Fail("Near image edge");
+        var (bg0, sd0, n0) = Annulus(image, cx, cy, 13, 18);
+        if (n0 < 12) return Fail("Insufficient sky pixels");
 
-        // ── 1. Peak ADU (21×21 search box) + saturation ──────────────────────
-        double peakAdu = 0;
-        for (int dy = -10; dy <= 10; dy++)
-            for (int dx = -10; dx <= 10; dx++)
-                peakAdu = Math.Max(peakAdu, image[cy + dy, cx + dx]);
-
-        // Match EXOTIC's existing 90% overexposure rejection threshold.
-        bool saturated = peakAdu > saturationAdu * 0.90;
-
-        // ── 2. Background — median of annulus at 13–18 px ────────────────────
-        var skyPixels = new List<float>(250);
-        for (int dy = -20; dy <= 20; dy++)
+        // ── 2. Centroid: pixels > 2σ above sky within 6 px, 3 iterations ─────
+        double xc = cx, yc = cy;
+        for (int it = 0; it < 3; it++)
         {
-            int ry = cy + dy;
-            if (ry < 0 || ry >= rows) continue;
-            for (int dx = -20; dx <= 20; dx++)
-            {
-                double r = Math.Sqrt(dx * dx + dy * dy);
-                if (r < 13 || r > 18) continue;
-                int rx = cx + dx;
-                if (rx < 0 || rx >= cols) continue;
-                skyPixels.Add(image[ry, rx]);
-            }
+            double sw = 0, sx = 0, sy = 0;
+            int ix = (int)Math.Round(xc), iy = (int)Math.Round(yc);
+            for (int dy = -6; dy <= 6; dy++)
+                for (int dx = -6; dx <= 6; dx++)
+                {
+                    if (dx * dx + dy * dy > 36) continue;
+                    double v = image[iy + dy, ix + dx] - bg0;
+                    if (v <= 2 * sd0) continue;
+                    sw += v; sx += v * (ix + dx); sy += v * (iy + dy);
+                }
+            if (sw <= 0) return Fail("No star above the sky at this position");
+            xc = sx / sw; yc = sy / sw;
+            if (Math.Abs(xc - cx) > maxShift || Math.Abs(yc - cy) > maxShift)
+                return Fail("No star at the catalog position (brightest light is a neighbour)");
         }
 
-        if (skyPixels.Count < 12) return Fail("Insufficient sky pixels");
-        skyPixels.Sort();
-        double background = skyPixels[skyPixels.Count / 2];
-
-        // ── 3. Weighted 2nd-moment FWHM (10px half-aperture) ─────────────────
-        const int half = 10;
-        double sumW = 0, sumWdx = 0, sumWdy = 0;
-
-        for (int dy = -half; dy <= half; dy++)
-            for (int dx = -half; dx <= half; dx++)
+        // ── 3. FWHM: Gaussian-weighted second moments, iterated ─────────────
+        // Weighting by a Gaussian of the current width keeps far pixels (where a small sky error,
+        // multiplied by r², used to swamp a faint star) out of the sums. For a Gaussian star of
+        // width σ and weight width s, the weighted moment m satisfies σ² = m·s² / (s² − m).
+        double sigX = 2.0, sigY = 2.0;
+        bool haveSigma = false;
+        for (int it = 0; it < 8; it++)
+        {
+            double s = Math.Sqrt((sigX * sigX + sigY * sigY) / 2);
+            double win = Math.Clamp(4.0 * s, 4.0, 15.0);
+            double sw = 0, sxx = 0, syy = 0;
+            int ext = (int)Math.Ceiling(win);
+            int ix = (int)Math.Round(xc), iy = (int)Math.Round(yc);
+            for (int dy = -ext; dy <= ext; dy++)
             {
-                double w = Math.Max(0.0, image[cy + dy, cx + dx] - background);
-                sumW   += w;
-                sumWdx += w * dx;
-                sumWdy += w * dy;
+                int ry = iy + dy; if (ry < 0 || ry >= rows) continue;
+                for (int dx = -ext; dx <= ext; dx++)
+                {
+                    int rx = ix + dx; if (rx < 0 || rx >= cols) continue;
+                    double ex = rx - xc, ey = ry - yc, r2 = ex * ex + ey * ey;
+                    if (r2 > win * win) continue;
+                    double v = (image[ry, rx] - bg0) * Math.Exp(-r2 / (2 * s * s));
+                    sw += v; sxx += v * ex * ex; syy += v * ey * ey;
+                }
             }
-
-        if (sumW <= 0) return Fail("No flux above background");
-
-        double xOff = sumWdx / sumW;  // centroid offset from initial (cx,cy)
-        double yOff = sumWdy / sumW;
-
-        double sumWxx = 0, sumWyy = 0;
-        for (int dy = -half; dy <= half; dy++)
-            for (int dx = -half; dx <= half; dx++)
+            if (sw <= 0 || sxx <= 0 || syy <= 0)
             {
-                double w  = Math.Max(0.0, image[cy + dy, cx + dx] - background);
-                double ex = dx - xOff;
-                double ey = dy - yOff;
-                sumWxx += w * ex * ex;
-                sumWyy += w * ey * ey;
+                if (!haveSigma) return Fail("No flux above background");
+                break;   // keep the last good estimate
             }
-
-        double sigmaX   = Math.Sqrt(sumWxx / sumW);
-        double sigmaY   = Math.Sqrt(sumWyy / sumW);
-        double fwhmX    = 2.355 * sigmaX;
-        double fwhmY    = 2.355 * sigmaY;
+            double s2 = s * s;
+            double mx = Math.Min(sxx / sw, 0.95 * s2), my = Math.Min(syy / sw, 0.95 * s2);
+            double nx = Math.Clamp(Math.Sqrt(mx * s2 / (s2 - mx)), 0.4, 25);
+            double ny = Math.Clamp(Math.Sqrt(my * s2 / (s2 - my)), 0.4, 25);
+            bool converged = haveSigma && Math.Abs(nx - sigX) < 0.02 && Math.Abs(ny - sigY) < 0.02;
+            sigX = nx; sigY = ny; haveSigma = true;
+            if (converged) break;
+        }
+        double fwhmX = 2.355 * sigX, fwhmY = 2.355 * sigY;
         double fwhmMean = (fwhmX + fwhmY) / 2.0;
-
         if (fwhmMean < 0.3 || fwhmMean > 60)
             return Fail($"Unphysical FWHM ({fwhmMean:F1}px)");
 
-        // ── 4. Aperture SNR (2×FWHM aperture radius) ─────────────────────────
-        double aperR  = Math.Max(3.0, 2.0 * fwhmMean);
-        double aperR2 = aperR * aperR;
-        double flux   = 0;
-        int    nPix   = 0;
-        int    extent = (int)(aperR + 1.5);
+        // ── 4. Aperture + local sky just outside it ─────────────────────────
+        double aperR = apertureRadiusPx is > 0 ? apertureRadiusPx.Value : Math.Clamp(1.5 * fwhmMean, 3.0, 15.0);
+        double rIn = aperR + 4, rOut = rIn + 6;
+        if (xc - rOut < 1 || yc - rOut < 1 || xc + rOut > cols - 2 || yc + rOut > rows - 2)
+            return Fail("Near image edge");
+        var (bg, sd, nSky) = Annulus(image, xc, yc, rIn, rOut);
+        if (nSky < 12) return Fail("Insufficient sky pixels");
 
-        for (int dy = -extent; dy <= extent; dy++)
+        double flux = 0, peakAdu = 0, corePeak = 0;
+        int nPix = 0;
+        int e2 = (int)Math.Ceiling(aperR) + 1;
+        int jx = (int)Math.Round(xc), jy = (int)Math.Round(yc);
+        for (int dy = -e2; dy <= e2; dy++)
         {
-            int ry = cy + dy;
-            if (ry < 0 || ry >= rows) continue;
-            for (int dx = -extent; dx <= extent; dx++)
+            int ry = jy + dy; if (ry < 0 || ry >= rows) continue;
+            for (int dx = -e2; dx <= e2; dx++)
             {
-                if (dx * dx + dy * dy > aperR2) continue;
-                int rx = cx + dx;
-                if (rx < 0 || rx >= cols) continue;
-                flux += Math.Max(0.0, image[ry, rx] - background);
+                int rx = jx + dx; if (rx < 0 || rx >= cols) continue;
+                double r2 = (rx - xc) * (rx - xc) + (ry - yc) * (ry - yc);
+                if (r2 > aperR * aperR) continue;
+                double v = image[ry, rx];
+                flux += v - bg;                          // unclipped
                 nPix++;
+                peakAdu = Math.Max(peakAdu, v);
+                if (r2 <= 9) corePeak = Math.Max(corePeak, v);
             }
         }
 
+        // Match EXOTIC's existing 90% overexposure rejection threshold.
+        bool saturated = peakAdu > saturationAdu * 0.90;
         if (flux <= 0) return Fail("Non-positive aperture flux");
 
-        double gain      = Math.Max(0.1, gainEPerAdu);
-        double noiseVar  = flux / gain + nPix * Math.Max(0, background) / gain;
-        double snr       = noiseVar > 0 ? flux / Math.Sqrt(noiseVar) : 0;
+        // ── 5. SNR: photon noise + measured per-pixel sky noise + sky-level error ──
+        double gain     = Math.Max(0.1, gainEPerAdu);
+        double skyVar   = sd * sd;
+        double noiseVar = flux / gain + nPix * skyVar + (double)nPix * nPix * skyVar / nSky;
+        double snr      = noiseVar > 0 ? flux / Math.Sqrt(noiseVar) : 0;
 
-        return new PsfResult(true, fwhmX, fwhmY, fwhmMean, peakAdu, snr, saturated);
+        return new PsfResult(true, fwhmX, fwhmY, fwhmMean, saturated ? peakAdu : corePeak, snr, saturated);
     }
 
     // ── Field FWHM median (for outlier threshold) ─────────────────────────────

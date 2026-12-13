@@ -115,7 +115,8 @@ public static class GaiaCompService
         string? VsxName,        // AAVSO VSX designation, if this star's position matches a VSX entry
         double  SepArcsec,
         double? BpRp,
-        double? Ruwe);
+        double? Ruwe,
+        double  SnrBar = 75);   // the SNR this frame's comps had to reach
 
     /// <summary>Image quality metrics derived from the comp star selection pass.</summary>
     public record ImageQualityInfo(
@@ -128,8 +129,9 @@ public static class GaiaCompService
         string   FwhmUniformity,    // "uniform" | "mild" | "significant" | "—"
         bool     TargetSaturated,
         string   OverallGrade,      // "good" | "acceptable" | "marginal" | "poor" | "—"
-        bool     AllCompsLowSnr,    // true — no selected comp cleared the SNR≥75 bar (marginal field, issue #62)
-        string   Summary);          // one-line human-readable
+        bool     AllCompsLowSnr,    // true — no selected comp cleared the SNR bar (SnrBar; marginal field, issue #62)
+        string   Summary,           // one-line human-readable
+        double   SnrBar = 75);      // the SNR a comp had to reach on this frame (75, or lower on a faint target)
 
     public record CompResult(
         List<(int X, int Y)> Pairs,
@@ -842,6 +844,77 @@ public static class GaiaCompService
             Log($"[Stone]   ✗  FITS pixel read error: {ex.Message}", logProgress);
         }
 
+        // ── Frame-wide aperture, target SNR, comp SNR bar, neighbour map ─────
+        // One aperture radius for every star (1.5 × the frame's typical FWHM, from up to 40 of
+        // the brightest isolated candidates), like EXOTIC's own photometry. The target is
+        // measured first: a comp only has to reach about the target's SNR (0.8×, between 10
+        // and 75). On a faint target the old fixed 75 rejected every star as bright as the
+        // target, sequence stars included, and kept stars that merely measured high.
+        double? apertureR  = null;
+        double  frameFwhm  = 0;
+        double  snrBar     = 75;
+        double  elongLimit = 2.0;
+        PsfService.PsfResult? targetPsf = null;
+        var neighbours = new List<(double X, double Y, double G, string? Id)>();
+        if (imageData != null)
+        {
+            var probe = isolated
+                .Where(c => c.XPixel.HasValue && c.YPixel.HasValue && c.GMag.HasValue)
+                .OrderBy(c => c.GMag!.Value).Take(40)
+                .Select(c => PsfService.Measure(imageData, c.XPixel!.Value, c.YPixel!.Value, saturationAdu, gainEPerAdu))
+                .Where(r => r.Success && !r.Saturated && r.Snr >= 20)
+                .ToList();
+            frameFwhm = PsfService.MedianFwhm(probe);
+            if (frameFwhm > 0) apertureR = Math.Clamp(1.5 * frameFwhm, 3.0, 15.0);
+            // Elongation is judged against the frame's own star shape: on trailed or
+            // undersampled frames every star is elongated, which isn't a reason to reject one.
+            var ratios = probe.Where(r => r.FwhmX > 0.1 && r.FwhmY > 0.1)
+                              .Select(r => Math.Max(r.FwhmX, r.FwhmY) / Math.Min(r.FwhmX, r.FwhmY))
+                              .OrderBy(x => x).ToList();
+            if (ratios.Count > 0) elongLimit = Math.Max(2.0, 1.5 * ratios[ratios.Count / 2]);
+            Log(frameFwhm > 0
+                ? $"[Stone]   Frame FWHM {frameFwhm:F1} px (from {probe.Count} bright stars) → aperture radius {apertureR:F1} px for every star; elongation limit {elongLimit:F1}"
+                : "[Stone]   Frame FWHM: not measurable — each star uses 1.5× its own FWHM", logProgress);
+
+            if (targetXPx.HasValue && targetYPx.HasValue)
+            {
+                targetPsf = PsfService.Measure(imageData, targetXPx.Value, targetYPx.Value,
+                                               saturationAdu, gainEPerAdu, apertureR);
+                if (targetPsf.Success && targetPsf.Snr > 0)
+                    snrBar = Math.Clamp(0.8 * targetPsf.Snr, 10.0, 75.0);
+            }
+            Log(snrBar < 75
+                ? $"[Stone]   Target SNR {targetPsf!.Snr:F0} → comps need SNR ≥ {snrBar:F0} (0.8 × target; 75 only applies to a bright target)"
+                : $"[Stone]   Comps need SNR ≥ 75", logProgress);
+
+            if (gaiaTable is not null && wcs is not null)
+                foreach (var nb in gaiaTable)
+                {
+                    if (!nb.GMag.HasValue) continue;
+                    var (nra, ndec) = ApplyPm(nb.Ra, nb.Dec, nb.PmRa, nb.PmDec, nb.RefEpoch, obsEpoch);
+                    if (WcsService.SkyToPixel(wcs, nra, ndec) is { } np)
+                        neighbours.Add((np.X, np.Y, nb.GMag.Value, nb.GaiaId));
+                }
+        }
+
+        // A neighbour within one aperture + one FWHM that is no more than 2.5 mag fainter (≥10% of
+        // the star's light) spills into the aperture. The catalog isolation step uses a fixed
+        // 10–15″, far less than a star's width on many setups (8–14 px ≈ 40–70″ at 5″/px).
+        string? Crowded(GaiaCandidate c)
+        {
+            if (apertureR is null || !c.XPixel.HasValue || !c.YPixel.HasValue || !c.GMag.HasValue) return null;
+            double lim = apertureR.Value + frameFwhm;
+            foreach (var nb in neighbours)
+            {
+                if (c.GaiaId is not null && nb.Id == c.GaiaId) continue;
+                double d = Math.Sqrt((nb.X - c.XPixel.Value) * (nb.X - c.XPixel.Value) + (nb.Y - c.YPixel.Value) * (nb.Y - c.YPixel.Value));
+                if (d < 0.5 && c.GaiaId is null) continue;     // the star itself (VSP entry without a Gaia id)
+                if (d <= lim && nb.G <= c.GMag.Value + 2.5)
+                    return $"neighbour G={nb.G:F1} at {d:F0} px (inside aperture {apertureR:F0} px + FWHM)";
+            }
+            return null;
+        }
+
         int psfRejected = 0;
         if (imageData != null && selected.Count > 0)
         {
@@ -859,7 +932,7 @@ public static class GaiaCompService
                     if (!s.XPixel.HasValue || !s.YPixel.HasValue) continue;
                     var psf = PsfService.Measure(
                         imageData, s.XPixel.Value, s.YPixel.Value,
-                        saturationAdu, gainEPerAdu);
+                        saturationAdu, gainEPerAdu, apertureR);
                     s.FwhmX   = psf.FwhmX;
                     s.FwhmY   = psf.FwhmY;
                     s.FwhmPx  = psf.FwhmMean;
@@ -883,16 +956,18 @@ public static class GaiaCompService
                         reason = $"SATURATED (peak {psf.PeakAdu:F0} ADU)";
                     else if (!psf.Success)
                         reason = $"PSF failed: {psf.Message}";
-                    else if (psf.Snr is > 0 and < 75)
-                        reason = $"low SNR ({psf.Snr:F0} < 75)";
+                    else if (psf.Snr < snrBar)
+                        reason = $"low SNR ({psf.Snr:F0} < {snrBar:F0})";
+                    else if (Crowded(star) is { } crowd)
+                        reason = crowd;
                     else if (medFwhm > 0 && psf.FwhmMean > medFwhm * 1.8)
                         reason = $"FWHM outlier ({psf.FwhmMean:F1}px vs median {medFwhm:F1}px)";
                     else if (psf.FwhmX > 0.1 && psf.FwhmY > 0.1)
                     {
                         double ratio = Math.Max(psf.FwhmX, psf.FwhmY) /
                                        Math.Max(0.1, Math.Min(psf.FwhmX, psf.FwhmY));
-                        if (ratio > 2.0)
-                            reason = $"elongated PSF (ratio {ratio:F1})";
+                        if (ratio > elongLimit)
+                            reason = $"elongated PSF (ratio {ratio:F1} > {elongLimit:F1})";
                     }
 
                     string statusIcon = reason is null ? "✓" : "✗";
@@ -929,18 +1004,14 @@ public static class GaiaCompService
         }
 
         // Retained stars have passed PSF validation when pixels were available.
-        int validatedCount = selected.Count(c => c.Snr is > 0 and >= 75);
+        int validatedCount = selected.Count(c => c.Snr is > 0 && c.Snr >= snrBar);
         bool noneValidated = imageData != null && selected.Count > 0 && validatedCount == 0;
 
-        // ── Target PSF measurement ────────────────────────────────────────────
-        PsfService.PsfResult? targetPsf = null;
-        if (imageData != null && targetXPx.HasValue && targetYPx.HasValue)
+        // ── Target PSF (measured before the comps, above) ────────────────────
+        if (targetPsf is not null)
         {
             try
             {
-                targetPsf = PsfService.Measure(
-                    imageData, targetXPx.Value, targetYPx.Value,
-                    saturationAdu, gainEPerAdu);
                 Log($"[Stone]", logProgress);
                 Log($"[Stone] ── Target PSF ────────────────────────────────────────────────────", logProgress);
                 Log($"[Stone]   pixel: ({targetXPx},{targetYPx})  FWHM={targetPsf.FwhmMean:F1}px  " +
@@ -1001,7 +1072,8 @@ public static class GaiaCompService
             TargetSaturated:  _targetSat,
             OverallGrade:     _grade,
             AllCompsLowSnr:   noneValidated,
-            Summary:          _qSummary);
+            Summary:          _qSummary,
+            SnrBar:           snrBar);
 
         // ── Build pixel-coordinate pairs and CompStarInfo list ────────────────
         var pairs = new List<(int X, int Y)>();
@@ -1026,7 +1098,8 @@ public static class GaiaCompService
                 VsxName:       FindVsxMatch(c.Ra, c.Dec, vsxVariables),
                 SepArcsec:     c.SeparationArcsec,
                 BpRp:          c.BpRp,
-                Ruwe:          c.Ruwe));
+                Ruwe:          c.Ruwe,
+                SnrBar:        snrBar));
         }
 
         if (pairs.Count == 0)

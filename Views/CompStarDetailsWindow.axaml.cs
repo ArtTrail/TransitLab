@@ -56,7 +56,7 @@ public partial class CompStarDetailsWindow : Window
 
             "FWHM — full-width at half-maximum of the star's PSF in pixels. Good comp stars should be round and close in FWHM to the target.\n\n" +
 
-            "SNR — aperture photometry signal-to-noise ratio. Stars below SNR 75 are rejected by the PSF validation loop and replaced from the backfill pool.\n\n" +
+            "SNR — aperture photometry signal-to-noise ratio, measured at the star's centre with one aperture for the whole frame (1.5 × the frame's typical FWHM) and the sky noise measured around it. A comp has to reach SNR 75, or 0.8 × the target's own SNR when the target is fainter than that (never below 10); stars below that are rejected and replaced from the backfill pool.\n\n" +
 
             "Sep ″ — angular separation from the target star in arcseconds.\n\n" +
 
@@ -67,7 +67,7 @@ public partial class CompStarDetailsWindow : Window
             "PSF — result of the PSF quality check run on the FITS image:\n" +
             "  • ✓ — All checks passed\n" +
             "  • ⚠ Sat. — Saturated, peak ADU at or above the detector limit\n" +
-            "  • ⚠ Low SNR — Measured, but below the SNR 75 floor. Only appears when the entire candidate pool ran dry and this star was kept as a forced fallback (matches an overall PSF grade of poor).\n" +
+            "  • ⚠ Low SNR — Measured, but below the frame's SNR bar. Only appears when the entire candidate pool ran dry and this star was kept as a forced fallback (matches an overall PSF grade of poor).\n" +
             "  • N/M — Not measured (star came from the backfill pool after the final validation pass, or PSF data wasn't available)";
 
         var tb = new TextBlock
@@ -163,7 +163,7 @@ internal sealed class CompStarRowVm
             // (star came from backfill after the final validation pass) or because
             // it failed.  Use "N/M" (not measured) to distinguish from a failed check.
             Status = "N/M";
-        else if (s.Snr is > 0 and < 75)
+        else if (s.Snr is > 0 && s.Snr < s.SnrBar)
             // Was measured, but never cleared the PSF validation loop's own SNR floor —
             // happens when the entire candidate pool ran dry and the final selection is a
             // forced fallback (GaiaCompService's noneValidated case). Without this check

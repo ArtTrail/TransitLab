@@ -170,7 +170,7 @@ public partial class EquipmentTargetView : UserControl
 
             "── PSF Validation (Stone methods only) ────────\n\n" +
 
-            "After selecting candidates, Stone measures each star's PSF directly from the FITS image. Stars that are saturated, have low SNR (< 75), an elongated PSF, or an outlier FWHM are rejected and replaced from a ranked backfill pool. Up to 3 passes are run. In VSP + Stone mode, a rejected slot is refilled from a VSP candidate first if one is available, so VSP stars stay ahead of Stone stars even after backfill. The target star's PSF is also measured to estimate photon-limited precision.\n\n" +
+            "After selecting candidates, Stone measures each star's PSF directly from the FITS image. Every star is measured at its centre with the same aperture (1.5 × the frame's typical FWHM). The target is measured first; a comp needs SNR 75, or 0.8 × the target's own SNR when the target is fainter than that (never below 10). Stars that are saturated, below that SNR, have a neighbour bright enough to spill into the aperture (within one aperture + one FWHM, no more than 2.5 mag fainter), an elongated PSF (more than 1.5 × the frame's typical elongation, and over 2), or an outlier FWHM are rejected and replaced from a ranked backfill pool. Up to 3 passes are run. In VSP + Stone mode, a rejected slot is refilled from a VSP candidate first if one is available, so VSP stars stay ahead of Stone stars even after backfill. The target star's PSF is also measured to estimate photon-limited precision.\n\n" +
 
             "Click ⊞ Comp Details after a Stone fetch to see the magnitude source, PSF quality, and catalog origin for each selected comp star.\n\n" +
 
