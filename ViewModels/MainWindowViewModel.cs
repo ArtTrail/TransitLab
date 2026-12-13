@@ -445,7 +445,7 @@ public partial class MainWindowViewModel : ViewModelBase
                     "TransitLab detected the EXOTIC 4.3.2 pre-release dev build is active. Six new options unique to that build are now available:\n\n" +
                     "• Quick Look — a fast preliminary fit button next to Save & Run EXOTIC\n\n" +
                     "In Tools → Settings → Advanced:\n" +
-                    "• Non-interactive run\n" +
+                    "• Don't stop for questions\n" +
                     "• NextAstro variability server\n" +
                     "• Multiprocessing (frame alignment / light-curve fits)\n" +
                     "• Use ensemble photometry\n" +

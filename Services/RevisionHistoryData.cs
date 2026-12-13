@@ -29,6 +29,7 @@ public static class RevisionHistoryData
             "• Fix (issue #78): picking a new Lights folder now clears the Parameters tab's status lines (planet parameters, plate solve, comparison stars and target position), so they no longer show the previous data set's ✓/⚠ results.",
             "• Fix (issue #89): the mouse wheel over a text box, list or table that has its own scroll bar now scrolls only that box and stops at its end, instead of going on to scroll the whole page.",
             "• Change (issue #77): the \"ASTAP May Struggle With This Data\" warning no longer appears for MicroObservatory frames; StarFix solves them directly. It still appears for Unistellar frames.",
+            "• Change: the Advanced setting \"Non-interactive run\" is renamed \"Don't stop for questions\" (Tools → Settings → Advanced → Other), so On/Off reads plainly: On, EXOTIC resolves an invalid RA/Dec or an unrecognized filter by itself; Off (the default), it stops and asks. Your setting is kept. Its [?] help, and the Results tab's [?] help for Auto prompts, now explain how the two switches relate, and the Auto prompts help now lists exactly which questions it answers.",
             "• Change (issue #72): menu items no longer end in \"…\".",
         ]),
         new("2.10.3", "2026-10-03",

@@ -57,7 +57,8 @@ public partial class ResultsView : UserControl
 
     private void OnHelpExoticLog_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("EXOTIC Log",
-            "Auto prompts — when enabled, known EXOTIC interactive questions (secondary observer codes, 'Enter 1 or 2' confirmations) are detected and answered silently without interrupting the run. When disabled, every question EXOTIC asks appears in the input box below the log for you to answer manually.\n\n" +
+            "Auto prompts — when on, TransitLab answers the EXOTIC questions it knows without interrupting the run: 'Enter 1 or 2' (use TransitLab's parameters), a target pixel-coordinate mismatch (keep TransitLab's proper-motion-corrected position) and NextAstro candidate auto-fill (yes). When off, those questions appear in the input box below the log for you to answer. Any other question always appears there. Your secondary observer code, an 'alternate image extension' question and the darks/flats/bias folders are always answered from TransitLab's settings, whether this is on or off.\n\n" +
+            "Auto prompts doesn't conflict with Tools → Settings → Advanced → \"Don't stop for questions\": that switch stops EXOTIC from asking about an invalid RA/Dec or an unrecognized filter at all, which Auto prompts doesn't answer.\n\n" +
             "Pause Log — temporarily stops the log from auto-scrolling so you can read earlier output. The run continues unaffected in the background; click again to resume auto-scrolling.\n\n" +
             "To save a copy of the log: open Tools → Diagnostics and click 'Save Log'. The diagnostics log captures the full EXOTIC output for the current session and can be exported as a .txt file.");
 

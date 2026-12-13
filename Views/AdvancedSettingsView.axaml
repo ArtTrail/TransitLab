@@ -207,12 +207,12 @@
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Non-interactive run" VerticalAlignment="Center"/>
+                        <TextBlock Text="Don't stop for questions" VerticalAlignment="Center"/>
                         <Button Content="[?]" FontSize="12" Padding="3,0" VerticalAlignment="Center" Click="OnHelpNonInteractive_Click"/>
                     </StackPanel>
                     <ToggleSwitch Grid.Column="2" IsChecked="{Binding NonInteractiveRun}"
                                   OnContent="On" OffContent="Off" VerticalAlignment="Center"
-                                  ToolTip.Tip="Avoids interactive prompts for invalid RA/Dec and unrecognized limb-darkening filters during a run. Pixel-coordinate mismatches are already handled separately by TransitLab. Default: Off."/>
+                                  ToolTip.Tip="On: EXOTIC resolves an invalid RA/Dec or an unrecognized limb-darkening filter by itself instead of stopping to ask you. Off: it asks. EXOTIC's own --non-interactive-run option. Default: Off."/>
                 </Grid>
 
                 <Grid ColumnDefinitions="*,8,Auto">

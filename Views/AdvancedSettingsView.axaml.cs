@@ -15,11 +15,13 @@ public partial class AdvancedSettingsView : UserControl
     }
 
     private void OnHelpNonInteractive_Click(object? sender, RoutedEventArgs e) =>
-        ShowHelpPopup("Non-Interactive Run",
-            "Some situations during an EXOTIC run normally pause and ask you a question — for example, when the target's RA/Dec looks wrong, or when the observation filter isn't one EXOTIC recognizes. This switch tells EXOTIC to resolve those automatically instead of waiting for an answer:\n\n" +
+        ShowHelpPopup("Don't Stop for Questions",
+            "Some situations during an EXOTIC run normally pause and ask you a question — for example, when the target's RA/Dec looks wrong, or when the observation filter isn't one EXOTIC recognizes. On: EXOTIC resolves those by itself instead of waiting for an answer. Off (the default): EXOTIC stops and asks.\n\n" +
             "• Invalid RA/Dec — falls back to NASA Exoplanet Archive coordinates if available; the run aborts if there's no archive match.\n\n" +
             "• Unrecognized limb-darkening filter — the run aborts unless a minimum and maximum wavelength are already provided. TransitLab always supplies these, so this case shouldn't come up.\n\n" +
             "Target pixel-coordinate mismatches are already handled separately by TransitLab itself, so this switch mainly matters for the two cases above.\n\n" +
+            "How it relates to Auto prompts (Results tab): this switch stops EXOTIC from asking these two questions at all. Auto prompts is TransitLab's: when EXOTIC does ask something, it answers the questions TransitLab knows (use TransitLab's parameters, keep TransitLab's target position, candidate auto-fill). The two don't conflict. With this switch Off, an RA/Dec or filter question appears in the input box under the log even when Auto prompts is on.\n\n" +
+            "This is EXOTIC's --non-interactive-run option.\n\n" +
             "Requires the EXOTIC 4.3.2 pre-release dev build — ignored otherwise.");
 
     private void OnHelpVariabilityServer_Click(object? sender, RoutedEventArgs e) =>
