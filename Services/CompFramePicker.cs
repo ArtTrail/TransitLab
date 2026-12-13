@@ -23,21 +23,34 @@ public static class CompFramePicker
     private const double DetectSigma     = 10.0;
     private const int    EdgeMarginPx    = 20;
 
+    private static bool IsSolved(string path)
+    {
+        try { return !string.IsNullOrEmpty(FitsHeaderService.Read(path).Get("CTYPE1")); }
+        catch { return false; }
+    }
+
+    private static string Norm(string p)
+    {
+        try { return Path.GetFullPath(p); } catch { return p; }
+    }
+
     public sealed record Pick(string Path, int Stars, string FirstPath, int FirstStars, int Scored);
 
     public static Pick? PickBest(string firstPath, IEnumerable<string>? excluded,
                                  double ra, double dec, CancellationToken ct)
     {
+        firstPath = Norm(firstPath);
         var dir = Path.GetDirectoryName(firstPath);
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
 
-        var skip = new HashSet<string>(excluded ?? [], StringComparer.OrdinalIgnoreCase);
-        var files = Directory.EnumerateFiles(dir)
+        var skip = new HashSet<string>((excluded ?? []).Select(Norm), StringComparer.OrdinalIgnoreCase);
+        var files = Directory.EnumerateFiles(dir).Select(Norm)
             .Where(f => f.EndsWith(".fits", StringComparison.OrdinalIgnoreCase) ||
                         f.EndsWith(".fit",  StringComparison.OrdinalIgnoreCase) ||
                         f.EndsWith(".fts",  StringComparison.OrdinalIgnoreCase) ||
                         f.EndsWith(".fz",   StringComparison.OrdinalIgnoreCase))
             .Where(f => !skip.Contains(f) && !FrameAnalysisViewModel.IsExoticMasterName(Path.GetFileName(f)))
+            .Where(IsSolved)   // before sampling, so a few solved frames among many aren't skipped
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (files.Count == 0) return null;
@@ -64,6 +77,57 @@ public static class CompFramePicker
         // Keep the original frame unless another is clearly better (ties keep the first).
         if (firstStars >= 0 && bestStars <= firstStars) { bestPath = firstPath; bestStars = firstStars; }
         return new Pick(bestPath, bestStars, firstPath, firstStars, scored);
+    }
+
+    /// <summary>
+    /// When few frames are plate-solved: the clearest frame among the NOT-yet-solved,
+    /// non-excluded frames (same star count, no WCS needed), plus the first frame's own count,
+    /// so the caller can solve just that one frame. Null if there is nothing to choose from.
+    /// </summary>
+    public static (string Path, int Stars, int FirstStars)? PickClearestUnsolved(
+        string firstPath, IEnumerable<string>? excluded, CancellationToken ct)
+    {
+        firstPath = Norm(firstPath);
+        var dir = Path.GetDirectoryName(firstPath);
+        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+        var skip = new HashSet<string>((excluded ?? []).Select(Norm), StringComparer.OrdinalIgnoreCase);
+        var files = Directory.EnumerateFiles(dir).Select(Norm)
+            .Where(f => f.EndsWith(".fits", StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".fit",  StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".fts",  StringComparison.OrdinalIgnoreCase) ||
+                        f.EndsWith(".fz",   StringComparison.OrdinalIgnoreCase))
+            .Where(f => !skip.Contains(f) && !FrameAnalysisViewModel.IsExoticMasterName(Path.GetFileName(f)))
+            .Where(f => !string.Equals(f, firstPath, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (files.Count > MaxFramesScored)
+        {
+            var step = (double)(files.Count - 1) / (MaxFramesScored - 1);
+            files = Enumerable.Range(0, MaxFramesScored)
+                .Select(i => files[(int)Math.Round(i * step)]).Distinct().ToList();
+        }
+
+        int Count(string f)
+        {
+            try
+            {
+                var img = FitsImageService.Load(f);
+                return img.Width == 0 ? -1 : CountStars(img.Pixels, img.Width, img.Height);
+            }
+            catch { return -1; }
+        }
+
+        int firstStars = Count(firstPath);
+        string? best = null; int bestStars = -1;
+        foreach (var f in files)
+        {
+            ct.ThrowIfCancellationRequested();
+            try { if (!string.IsNullOrEmpty(FitsHeaderService.Read(f).Get("CTYPE1"))) continue; }
+            catch { continue; }
+            int n = Count(f);
+            if (n > bestStars) { bestStars = n; best = f; }
+        }
+        return best is null ? null : (best, bestStars, firstStars);
     }
 
     /// <summary>Unsaturated stars ≥ 10σ above sky, or −1 if the frame can't be used

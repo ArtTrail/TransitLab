@@ -458,6 +458,33 @@ public partial class EquipmentTargetViewModel : ViewModelBase
 
     // ── Gaia + VSP — full scored pipeline ────────────────────────────────────
 
+    /// <summary>Plate-solves one frame with the configured solver (same pixel-scale and RA/Dec
+    /// hints as the Plate Solve button, never "all frames"); the solver writes the WCS into the
+    /// file. True on success.</summary>
+    private async Task<bool> SolveOneFrameForCompsAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            var config = PlateSolverConfig;
+            if (config is null) return false;
+            config = config with { SolveAllFrames = false };
+            if (NumericParseService.TryParse(PixelScale, out var ps) && ps > 0)
+                config = config with { PixelScaleArcsec = ps };
+            if (NumericParseService.TryParse(TargetRa, out var tra) && NumericParseService.TryParse(TargetDec, out var tdec))
+                config = config with { Ra = tra, Dec = tdec };
+            var saveDir = string.IsNullOrEmpty(_psSaveDir) ? (Path.GetDirectoryName(path) ?? "") : _psSaveDir;
+            var r = await PlateSolveService.SolveAsync(path, saveDir, _psExoticExe, config, null, ct, _psPythonExe);
+            if (!r.Success) Services.SessionLogService.Write($"[CompFrame] Plate solve of {Path.GetFileName(path)} failed: {r.Message}");
+            return r.Success;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Services.SessionLogService.Write($"[CompFrame] Plate solve of {Path.GetFileName(path)} failed: {ex.Message}");
+            return false;
+        }
+    }
+
     /// <summary>Re-expresses comp pixel positions measured on <paramref name="fromPath"/> in
     /// <paramref name="toPath"/>'s pixels via each frame's WCS (frames drift during a night).
     /// Returns the result unchanged if either WCS can't be read.</summary>
@@ -553,6 +580,33 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                         : $"[CompFrame] Measuring comps on {Path.GetFileName(pick.Path)} ({pick.Stars} stars ≥10σ) instead of {Path.GetFileName(pick.FirstPath)} ({pick.FirstStars} stars); {pick.Scored} frames scored";
                     Services.SessionLogService.Write(msg);
                     CompLogAction?.Invoke(msg + "\n");
+                }
+
+                // Frames that aren't plate-solved (Solve ALL images off: usually only the first one
+                // is) can't be chosen above. If the clearest unsolved frame, by the same star
+                // count, beats the best solved one by 25%+, plate-solve just that frame (one solve)
+                // and measure there.
+                {
+                    var alt = await Task.Run(() => CompFramePicker.PickClearestUnsolved(fitsPath, excluded, ct), ct);
+                    int bestSolved = pick?.Stars ?? alt?.FirstStars ?? 0;
+                    if (alt is { } a && a.Stars >= 20 && a.Stars > bestSolved * 1.25)
+                    {
+                        var note = $"[CompFrame] Best plate-solved frame {Path.GetFileName(measurePath)} has {bestSolved} stars ≥10σ; " +
+                                   $"plate-solving the clearest unsolved frame, {Path.GetFileName(a.Path)} ({a.Stars} stars), to measure comps on";
+                        Services.SessionLogService.Write(note);
+                        CompLogAction?.Invoke(note + "\n");
+                        AavsoCompStatus = $"⟳  Stone method: plate-solving the clearest frame ({Path.GetFileName(a.Path)})…";
+                        var solved = await SolveOneFrameForCompsAsync(a.Path, ct);
+                        int score = solved ? await Task.Run(() => CompFramePicker.Score(a.Path, ra, dec), ct) : -1;
+                        string done = solved && score >= 0
+                            ? $"[CompFrame] Measuring comps on {Path.GetFileName(a.Path)} (solved; {score} stars ≥10σ)"
+                            : solved
+                                ? $"[CompFrame] {Path.GetFileName(a.Path)} solved, but the target isn't inside it; measuring on {Path.GetFileName(measurePath)}"
+                                : $"[CompFrame] Could not plate-solve {Path.GetFileName(a.Path)}; measuring on {Path.GetFileName(measurePath)}";
+                        if (solved && score >= 0) measurePath = a.Path;
+                        Services.SessionLogService.Write(done);
+                        CompLogAction?.Invoke(done + "\n");
+                    }
                 }
             }
             catch (OperationCanceledException) { throw; }
