@@ -178,7 +178,7 @@ public static class FitsCompressionService
             if (isFloat && !dither)
                 floatData = BytesToFloats(compBytes, zbitpix, tileLen);
             else
-                intData = BytesToInts(compBytes, zbitpix, tileLen);
+                intData = BytesToInts(compBytes, QuantizedBitpix(isFloat, zbitpix), tileLen);
         }
         else if (cmpType == "RICE_1")
         {
@@ -187,10 +187,17 @@ public static class FitsCompressionService
         else if (cmpType is "GZIP_1" or "GZIP_2")
         {
             var raw = Gunzip(compBytes);
+            // GZIP_2 byte-shuffles the tile before compressing (all most-significant bytes first,
+            // then the next, …); undo that before reading the values (CFITSIO unshuffle).
+            if (cmpType == "GZIP_2")
+            {
+                int elem = isFloat && !dither ? Math.Abs(zbitpix) / 8 : Math.Abs(QuantizedBitpix(isFloat, zbitpix)) / 8;
+                raw = Unshuffle(raw, elem, tileLen);
+            }
             if (isFloat && !dither)
                 floatData = BytesToFloats(raw, zbitpix, tileLen);
             else
-                intData = BytesToInts(raw, zbitpix, tileLen);
+                intData = BytesToInts(raw, QuantizedBitpix(isFloat, zbitpix), tileLen);
         }
         else
         {
@@ -299,8 +306,16 @@ public static class FitsCompressionService
             }
         }
 
+        // Issue #84: sign-extend to the tile's native type, as CFITSIO's fits_rdecomp_short does
+        // (short output). Before 2.10.4, 16-bit values were returned unsigned (0..65535), so a
+        // BITPIX 16 frame with BZERO = 32768 (the usual unsigned-16 camera convention) came out
+        // 65536 too high on every pixel stored as a negative short — i.e. almost all of them.
+        // 8-bit stays unsigned (FITS BITPIX 8 is unsigned bytes); 32-bit casts as before.
         var result = new int[nx];
-        for (int j = 0; j < nx; j++) result[j] = unchecked((int)array[j]);
+        if (pixelBytes == 2)
+            for (int j = 0; j < nx; j++) result[j] = unchecked((short)array[j]);
+        else
+            for (int j = 0; j < nx; j++) result[j] = unchecked((int)array[j]);
         return result;
     }
 
@@ -337,7 +352,12 @@ public static class FitsCompressionService
         {
             output[ii] = dither2 && input[ii] == ZeroValue
                 ? 0f
-                : (float)((input[ii] - rv[nextrand] + 0.5) * scale + zero);
+                // Issue #84: subtract in DOUBLE, as CFITSIO does ((double)input[ii] - rand + 0.5).
+                // Before 2.10.4 this was int - float in single precision: exact for small quantized
+                // values (SUBTRACTIVE_DITHER_1), but SUBTRACTIVE_DITHER_2 stores values near -2^31
+                // (offset by a large ZZERO), where float spacing is 128-256 — decoded pixels were
+                // off by up to ~60 ADU (measured against astropy).
+                : (float)(((double)input[ii] - rv[nextrand] + 0.5) * scale + zero);
 
             nextrand++;
             if (nextrand == NRandom)
@@ -433,6 +453,22 @@ public static class FitsCompressionService
         using var dst = new MemoryStream();
         gz.CopyTo(dst);
         return dst.ToArray();
+    }
+
+    // Quantized (lossy) float tiles store their values as 32-bit integers, whatever the image's
+    // float BITPIX (-32 or -64). Before 2.10.4 the GZIP path read them with the float BITPIX,
+    // which BytesToInts doesn't handle, so every GZIP-compressed float frame decoded as all zeros.
+    private static int QuantizedBitpix(bool isFloat, int zbitpix) => isFloat ? 32 : zbitpix;
+
+    private static byte[] Unshuffle(byte[] raw, int elemBytes, int count)
+    {
+        if (elemBytes <= 1) return raw;
+        var outBytes = new byte[raw.Length];
+        int n = Math.Min(count, raw.Length / elemBytes);
+        for (int b = 0; b < elemBytes; b++)
+            for (int i = 0; i < n; i++)
+                outBytes[i * elemBytes + b] = raw[b * n + i];
+        return outBytes;
     }
 
     private static int[] BytesToInts(byte[] raw, int bitpix, int count)

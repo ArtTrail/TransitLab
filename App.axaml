@@ -172,6 +172,20 @@
         <Style Selector="TabItem:selected">
             <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
         </Style>
+
+        <!-- ── Wheel scrolling stays inside a box (#89) ─────────────────────
+             Over a text box, list or table with its own scroll bar, the mouse wheel scrolls only
+             that box and stops at its end; it no longer goes on to scroll the page around it.
+             Page-level ScrollViewers keep the default. -->
+        <Style Selector="TextBox">
+            <Setter Property="ScrollViewer.IsScrollChainingEnabled" Value="False"/>
+        </Style>
+        <Style Selector="ListBox">
+            <Setter Property="ScrollViewer.IsScrollChainingEnabled" Value="False"/>
+        </Style>
+        <Style Selector="DataGrid">
+            <Setter Property="ScrollViewer.IsScrollChainingEnabled" Value="False"/>
+        </Style>
     </Application.Styles>
 
 </Application>

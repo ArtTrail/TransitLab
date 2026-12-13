@@ -581,6 +581,7 @@ public partial class MainWindowViewModel : ViewModelBase
             EquipmentTarget.PmDec              = "";
             EquipmentTarget.TargetXY           = "";
             EquipmentTarget.CompXY             = "";
+            EquipmentTarget.ClearSessionStatuses();
         };
         ApplyConfig(_cfg);
         RefreshRecentSessions();

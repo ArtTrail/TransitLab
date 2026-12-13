@@ -9,7 +9,7 @@
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False">
 
-    <DockPanel>
+    <DockPanel Grid.IsSharedSizeScope="True">
 
         <!-- ── Column header row ─────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top"
@@ -18,8 +18,21 @@
                 BorderBrush="{StaticResource BrushSep}"
                 Padding="8,6,8,4">
             <!-- No [?] button here — keeping this Grid identical in available
-                 width to the data row Grids below so all columns align. -->
-            <Grid ColumnDefinitions="28,*,100,74,60,48,62,50,58">
+                 width to the data row Grids below so all columns align. Columns size
+                 to their content (shared with the rows below) instead of fixed pixel
+                 widths, so no header or value is cut off (#71). -->
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" MinWidth="28" SharedSizeGroup="cNum"/>
+                    <ColumnDefinition Width="*" MinWidth="120"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cMag"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cSrc"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cFwhm"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cSnr"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cSep"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cCat"/>
+                    <ColumnDefinition Width="Auto" SharedSizeGroup="cPsf"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Text="#"
                            FontWeight="SemiBold" TextAlignment="Center"/>
                 <TextBlock Grid.Column="1" Text="Name" Margin="8,0,8,0"
@@ -37,7 +50,7 @@
                 <TextBlock Grid.Column="7" Text="Cat."
                            FontWeight="SemiBold" TextAlignment="Center" Margin="0,0,8,0"/>
                 <TextBlock Grid.Column="8" Text="PSF"
-                           FontWeight="SemiBold" TextAlignment="Center"/>
+                           FontWeight="SemiBold" TextAlignment="Center" Margin="0,0,4,0"/>
             </Grid>
         </Border>
 
@@ -65,7 +78,18 @@
                         <Border BorderThickness="0,0,0,1"
                                 BorderBrush="{StaticResource BrushSep}"
                                 Padding="8,5">
-                            <Grid ColumnDefinitions="28,*,100,74,60,48,62,50,58">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" MinWidth="28" SharedSizeGroup="cNum"/>
+                                    <ColumnDefinition Width="*" MinWidth="120"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cMag"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cSrc"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cFwhm"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cSnr"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cSep"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cCat"/>
+                                    <ColumnDefinition Width="Auto" SharedSizeGroup="cPsf"/>
+                                </Grid.ColumnDefinitions>
 
                                 <!-- # -->
                                 <TextBlock Grid.Column="0"
@@ -122,6 +146,7 @@
                                 <TextBlock Grid.Column="8"
                                            Text="{Binding Status}"
                                            TextAlignment="Center"
+                                           Margin="0,0,4,0"
                                            FontWeight="SemiBold"
                                            Foreground="{Binding Status, Converter={StaticResource StatusBrushConverter}}"/>
 

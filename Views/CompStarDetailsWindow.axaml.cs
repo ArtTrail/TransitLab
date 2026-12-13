@@ -23,6 +23,18 @@ public partial class CompStarDetailsWindow : Window
 
         var filter = stars.Count > 0 ? stars[0].FilterBand : "?";
         Title = $"Comp Star Details — {stars.Count} star{(stars.Count == 1 ? "" : "s")} · {filter}-band";
+
+        // Never open larger than the screen's working area (small displays, #71/#81).
+        Opened += (_, _) =>
+        {
+            var screen = Screens.ScreenFromWindow(this) ?? Screens.Primary;
+            if (screen is null) return;
+            var wa = screen.WorkingArea.Size.ToSize(screen.Scaling);
+            if (Width  > wa.Width  * 0.95) Width  = wa.Width  * 0.95;
+            if (Height > wa.Height * 0.95) Height = wa.Height * 0.95;
+            if (MinWidth  > Width)  MinWidth  = Width;
+            if (MinHeight > Height) MinHeight = Height;
+        };
     }
 
     private void OnClose_Click(object? sender, RoutedEventArgs e) => Close();

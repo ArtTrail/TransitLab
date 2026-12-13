@@ -21,12 +21,12 @@
         <!-- ── Menu bar ─────────────────────────────────────────────────── -->
         <Menu DockPanel.Dock="Top">
             <MenuItem Header="_File">
-                <MenuItem Header="Load previous inits.json…"
+                <MenuItem Header="Load previous inits.json"
                           Command="{Binding LoadInitsCommand}"/>
                 <MenuItem Header="Save inits.json Only"
                           Command="{Binding SaveInitsOnlyCommand}"/>
                 <Separator/>
-                <MenuItem Header="Import AAVSO Report (-pre)…"
+                <MenuItem Header="Import AAVSO Report (-pre)"
                           Command="{Binding ImportAavsoReportCommand}"/>
                 <Separator/>
                 <MenuItem Header="Recent Sessions"
@@ -71,7 +71,7 @@
                 <Separator/>
                 <MenuItem Header="Check for Updates"
                           Command="{Binding CheckForUpdatesCommand}"/>
-                <MenuItem Header="Previous Versions…"
+                <MenuItem Header="Previous Versions"
                           Click="OnPreviousVersionsClick"/>
                 <Separator/>
                 <MenuItem Header="Submit Feedback"

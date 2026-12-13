@@ -283,6 +283,19 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         HasCompStarDetails = false;
     }
 
+    /// <summary>
+    /// Clears the Parameters-tab status lines (NEA fetch, plate solve, comp stars, auto-target)
+    /// so a newly selected Lights directory doesn't show the previous dataset's ✓/⚠ results (#78).
+    /// Called only on a genuine new Lights selection, never on startup config restore.
+    /// </summary>
+    public void ClearSessionStatuses()
+    {
+        NeaStatus        = "";
+        PlateSolveStatus = "";
+        AavsoCompStatus  = "";
+        AutoTargetStatus = "⚠  Fetch planet parameters first";
+    }
+
     /// <summary>Called by ObservationViewModel when a plate solve succeeds or WCS is already present.</summary>
     public void NotifyWcsReady(string fitsPath, string saveDir = "", string exoticExePath = "")
     {
@@ -611,23 +624,17 @@ public partial class EquipmentTargetViewModel : ViewModelBase
 
     public async Task StartPlateSolveAsync(string fitsPath, string saveDir, string exoticExePath, string pythonExePath = "")
     {
-        // ASTAP is known to struggle with data from certain sources — warn once per solve
-        // attempt rather than gating/blocking, so the user can still proceed if they want to.
+        // ASTAP is known to struggle with Unistellar data — warn once per solve attempt rather
+        // than gating/blocking, so the user can still proceed if they want to. (The MObs case
+        // was removed in 2.10.4, #77: StarFix solves MObs frames directly.)
         if (PlateSolverConfig?.Solver == "ASTAP" && ShowInfoFunc is not null)
         {
             try
             {
                 var hdr = await Task.Run(() => FitsHeaderService.Read(fitsPath));
-                bool isMobs = LooksLikeMobsHeader(hdr);
-                bool isUnistellar = LooksLikeUnistellarHeader(hdr);
-                if (isMobs || isUnistellar)
+                if (LooksLikeUnistellarHeader(hdr))
                 {
-                    string reason = (isMobs, isUnistellar) switch
-                    {
-                        (true, true) => "MicroObservatory's small image dimensions and Unistellar eVscope's field distortion can both overwhelm ASTAP's quad-matching.",
-                        (true, false) => "ASTAP can struggle to plate solve MicroObservatory's small image frames — it may fail outright or produce an incorrect solution.",
-                        _ => "Unistellar eVscope frames have a known field distortion that ASTAP's quad-matching can't handle — confirmed to still fail even after debayering with a correct pixel scale, so this isn't a data-quality issue debayering alone can fix.",
-                    };
+                    const string reason = "Unistellar eVscope frames have a known field distortion that ASTAP's quad-matching can't handle — confirmed to still fail even after debayering with a correct pixel scale, so this isn't a data-quality issue debayering alone can fix.";
                     _ = ShowInfoFunc("ASTAP May Struggle With This Data",
                         $"{reason}\n\nFor more reliable results, consider switching solvers in Plate Solve Setup: " +
                         "Astrometry.net if you're running EXOTIC 4.3.1, or NextAstro if you're running the EXOTIC 4.3.2 pre-release build.");
