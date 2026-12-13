@@ -80,11 +80,11 @@
                       SelectionMode="Single"
                       Margin="10,8,10,0">
                 <DataGrid.Columns>
-                    <DataGridCheckBoxColumn Header="Select"  Binding="{Binding IsSelected}" Width="60"/>
-                    <DataGridTextColumn     Header="Date"    Binding="{Binding DateStr}"    Width="140" IsReadOnly="True"/>
-                    <DataGridTextColumn     Header="Files"   Binding="{Binding FileCount}"  Width="55"  IsReadOnly="True"/>
+                    <DataGridCheckBoxColumn Header="Select"  Binding="{Binding IsSelected}" Width="Auto" MinWidth="56"/>
+                    <DataGridTextColumn     Header="Date"    Binding="{Binding DateStr}"    Width="Auto" MinWidth="110" IsReadOnly="True"/>
+                    <DataGridTextColumn     Header="Files"   Binding="{Binding FileCount}"  Width="Auto" MinWidth="50"  IsReadOnly="True"/>
                     <DataGridTextColumn     Header="Exclusion Folder"  Binding="{Binding FolderName}" Width="*"   IsReadOnly="True"/>
-                    <DataGridTextColumn     Header="Restores To (FITS dir)" Binding="{Binding RestoresTo}" Width="220" IsReadOnly="True"/>
+                    <DataGridTextColumn     Header="Restores To (FITS dir)" Binding="{Binding RestoresTo}" Width="Auto" MinWidth="160" IsReadOnly="True"/>
                 </DataGrid.Columns>
             </DataGrid>
 

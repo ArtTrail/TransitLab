@@ -175,7 +175,7 @@
                              shift-clicked a range. CheckBox.PointerPressed is marked Handled by
                              the Button base class, so the DataGrid's row-selection logic never
                              sees it and the multi-row selection is preserved. -->
-                        <DataGridTemplateColumn Header="Excl" Width="80" SortMemberPath="IsExcluded">
+                        <DataGridTemplateColumn Header="Excl" Width="Auto" MinWidth="56" SortMemberPath="IsExcluded">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <CheckBox IsChecked="{Binding IsExcluded, Mode=TwoWay}"
@@ -186,8 +186,8 @@
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
                         <DataGridTextColumn     Header="Filename"   Binding="{Binding Filename}"   Width="*" IsReadOnly="True"/>
-                        <DataGridTextColumn    Header="Background" Binding="{Binding Background}" Width="120" IsReadOnly="True"/>
-                        <DataGridTextColumn    Header="Status"     Binding="{Binding Status}"     Width="100" IsReadOnly="True"/>
+                        <DataGridTextColumn    Header="Background" Binding="{Binding Background}" Width="Auto" MinWidth="100" IsReadOnly="True"/>
+                        <DataGridTextColumn    Header="Status"     Binding="{Binding Status}"     Width="Auto" MinWidth="80" IsReadOnly="True"/>
                     </DataGrid.Columns>
 
                 </DataGrid>

@@ -1,6 +1,7 @@
 ﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TransitLab.ViewModels"
+             xmlns:models="using:TransitLab.Models"
              x:DataType="vm:MainWindowViewModel"
              x:CompileBindings="False"
              x:Class="TransitLab.Views.Tabs.MObsView">
@@ -226,11 +227,22 @@
                       ScrollViewer.VerticalScrollBarVisibility="Visible"
                       Margin="4,6,4,0">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Object"         Binding="{Binding Object}"  Width="100"/>
-                    <DataGridTextColumn Header="Date"           Binding="{Binding Date}"    Width="60"/>
-                    <DataGridTextColumn Header="Science Frames" Binding="{Binding Science}" Width="150"/>
-                    <DataGridTextColumn Header="Cal Frames"     Binding="{Binding Cal}"     Width="110"/>
-                    <DataGridTextColumn Header="Weather"        Binding="{Binding Weather}" Width="150"/>
+                    <!-- Proportional widths, each with a minimum that fits its header (and the sort
+                         arrow), so the table always fits the window and no header is cut off. Long
+                         weather notes are trimmed with "…" and shown in full on hover. -->
+                    <DataGridTextColumn Header="Object"         Binding="{Binding Object}"  Width="1.3*" MinWidth="100"/>
+                    <DataGridTextColumn Header="Date"           Binding="{Binding Date}"    Width="1.3*" MinWidth="140"/>
+                    <DataGridTextColumn Header="Science Frames" Binding="{Binding Science}" Width="1*"   MinWidth="140"/>
+                    <DataGridTextColumn Header="Cal Frames"     Binding="{Binding Cal}"     Width="0.9*" MinWidth="115"/>
+                    <DataGridTemplateColumn Header="Weather" Width="2*" MinWidth="110" SortMemberPath="Weather">
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate x:DataType="models:MObsEntry">
+                                <TextBlock Text="{Binding Weather}" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding Weather}"
+                                           VerticalAlignment="Center" Margin="12,0,6,0"/>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
                 </DataGrid.Columns>
             </DataGrid>
 

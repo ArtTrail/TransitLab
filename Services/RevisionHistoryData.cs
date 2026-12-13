@@ -12,6 +12,7 @@ public static class RevisionHistoryData
         new("3.0.0", "2026-12-13",
         [
             "• New look: a more compact, professional layout. Same dark colours and the same layout, with smaller, crisper text, fields and buttons, tighter spacing, quieter toolbar buttons and single-spaced logs, so more fits on screen.",
+            "• Fix: table column headers are no longer cut off. Columns in the MicroObservatory list, the Image Analysis frame list, the exclusion-session list and Previous Versions now size to their headers and contents instead of fixed widths. The MicroObservatory list always fits the window; a long weather note ends in \"…\" and shows in full when you hover over it.",
             "• Fix (issue #81): the main window now fits a 1366×768 screen. It opens at a smaller default size, can be made smaller than before, and on a small screen is fitted to the area above the taskbar. The Python & EXOTIC Setup window, the User Guide and the other larger windows open smaller too.",
         ]),
         new("2.10.4", "2026-12-13",

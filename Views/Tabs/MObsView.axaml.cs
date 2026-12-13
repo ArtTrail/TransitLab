@@ -31,46 +31,13 @@ public partial class MObsView : UserControl
                 // Wire folder picker for MObsViewModel (download folder browse)
                 vm.MObs.FolderPickerFunc = PickMObsFolderAsync;
 
-                vm.MObs.Observations.CollectionChanged -= OnObservationsChanged;
-                vm.MObs.Observations.CollectionChanged += OnObservationsChanged;
             }
         };
     }
 
-    private void OnObservationsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        if (e.Action != NotifyCollectionChangedAction.Add &&
-            e.Action != NotifyCollectionChangedAction.Reset) return;
-
-        Dispatcher.UIThread.Post(AutoSizeColumns, DispatcherPriority.Background);
-    }
-
-    private void AutoSizeColumns()
-    {
-        if (DataContext is not MainWindowViewModel vm || vm.MObs.Observations.Count == 0) return;
-
-        const double charPx  = 15.0;
-        const double padding = 30.0;
-
-        var colDefs = new (string Header, Func<MObsEntry, string> Get, int Idx)[]
-        {
-            ("Object",         e => e.Object,  0),
-            ("Date",           e => e.Date,    1),
-            ("Science Frames", e => e.Science, 2),
-            ("Cal Frames",     e => e.Cal,     3),
-        };
-
-        foreach (var (header, get, idx) in colDefs)
-        {
-            if (idx >= ObsGrid.Columns.Count) continue;
-
-            double maxLen = header.Length;
-            foreach (var entry in vm.MObs.Observations)
-                maxLen = Math.Max(maxLen, (get(entry) ?? "").Length);
-
-            ObsGrid.Columns[idx].Width = new DataGridLength(maxLen * charPx + padding);
-        }
-    }
+    // Column widths come from the layout (proportional, with header-sized minimums). The old
+    // AutoSizeColumns guessed 15 px per character for the pre-3.0 20-pt font and set fixed pixel
+    // widths, which overrode the layout and pushed columns off the right edge.
 
     private async Task<string?> PickFolderAsync(string title, string startDir)
     {

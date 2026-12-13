@@ -58,8 +58,8 @@
                       BorderThickness="0"
                       MinHeight="200">
                 <DataGrid.Columns>
-                    <DataGridTextColumn Header="Version"  Binding="{Binding Version}"  Width="100"/>
-                    <DataGridTextColumn Header="Released" Binding="{Binding Released}" Width="110"/>
+                    <DataGridTextColumn Header="Version"  Binding="{Binding Version}"  Width="Auto" MinWidth="80"/>
+                    <DataGridTextColumn Header="Released" Binding="{Binding Released}" Width="Auto" MinWidth="90"/>
                     <DataGridTextColumn Header="Asset"    Binding="{Binding AssetName}" Width="*"/>
                 </DataGrid.Columns>
             </DataGrid>
