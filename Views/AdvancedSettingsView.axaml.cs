@@ -112,6 +112,7 @@ public partial class AdvancedSettingsView : UserControl
             "On: always fill missing parameters, without asking.\n\n" +
             "Off: never fill them.\n\n" +
             "Only applies to candidates with missing parameters; known planets are unaffected.\n\n" +
+            "With Ask or On, Save & Run lets you leave Rp/Rs, a/Rs, inclination, Teff, metallicity and log g blank, for NextAstro to fill. The target RA/Dec, host star name, orbital period and mid-transit time must still be entered: NextAstro can't supply them. For a \"TIC nnnn\" name that isn't in the NASA Exoplanet Archive, Fetch from NEA fills the RA/Dec, proper motion and host star name from ExoFOP. With Off, every field is required.\n\n" +
             "Default: Ask. " + NeedsUpdatedPrerelease);
 
     private void OnHelpDebayerWith_Click(object? sender, RoutedEventArgs e) =>

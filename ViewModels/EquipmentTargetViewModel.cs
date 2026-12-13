@@ -1073,6 +1073,39 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             _isNeaRunning = false;
             NeaStatus = $"✗  \"{planet}\" not found in NASA Exoplanet Archive.";
             Services.SessionLogService.Write($"[NEA] Not found: \"{planet}\"");
+
+            // A "TIC nnnn" candidate that isn't in the archive: take the star's position (and
+            // proper motion) from ExoFOP, so Auto Target X,Y and Fetch Comps can work. Planet
+            // parameters stay with the user / EXOTIC's NextAstro candidate auto-fill.
+            if (Services.ExoFopService.TicIdFromName(planet) is { } tic)
+            {
+                try
+                {
+                    var star = await Services.ExoFopService.FetchTicAsync(tic, ct);
+                    if (star is not null)
+                    {
+                        var inv = System.Globalization.CultureInfo.InvariantCulture;
+                        PmRa  = star.PmRa?.ToString("G10", inv)  ?? "";
+                        PmDec = star.PmDec?.ToString("G10", inv) ?? "";
+                        TargetRa  = star.Ra.ToString("G12", inv);
+                        TargetDec = star.Dec.ToString("G12", inv);
+                        if (string.IsNullOrWhiteSpace(HostStarName)) HostStarName = $"TIC {tic}";
+                        NeaStatus = $"⚠  Not in NASA Exoplanet Archive. Star position from ExoFOP (TIC {tic}); enter the period and mid-transit time." +
+                                    $"  ({DateTime.Now:HH:mm:ss})";
+                        Services.SessionLogService.Write(
+                            $"[NEA] ExoFOP TIC {tic}: RA {star.Ra:F6}, Dec {star.Dec:F6}, PM {star.PmRa}/{star.PmDec} mas/yr");
+                        TargetNameChanged?.Invoke(HostStarName);
+                    }
+                    else
+                        Services.SessionLogService.Write($"[NEA] ExoFOP has no coordinates for TIC {tic}");
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (Exception ex)
+                {
+                    Services.SessionLogService.Write($"[NEA] ExoFOP lookup for TIC {tic} failed: {ex.Message}");
+                }
+            }
+
             PlayStatusSoundAction?.Invoke(false);
             if (_wcsReady && !string.IsNullOrEmpty(_wcsFitsPath))
                 _ = StartAavsoCompFetchAsync(_wcsFitsPath);

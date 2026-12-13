@@ -1051,7 +1051,10 @@ public partial class MainWindowViewModel : ViewModelBase
             ["Ratio of Planet to Stellar Radius (Rp/Rs)"]             = NF(et.RpRs),
             ["Ratio of Planet to Stellar Radius (Rp/Rs) Uncertainty"] = NF(et.RpRsUnc),
             ["Ratio of Distance to Stellar Radius (a/Rs)"]            = NF(et.ARs),
-            ["Ratio of Distance to Stellar Radius (a/Rs) Uncertainty"]= string.IsNullOrWhiteSpace(et.ARsUnc) ? JsonValue.Create(0.1) : NF(et.ARsUnc),
+            // 0.1 default only alongside a typed a/Rs: when a/Rs is blank for NextAstro to fill,
+            // its uncertainty must be blank too or NextAstro keeps 0.1 instead of its own width.
+            ["Ratio of Distance to Stellar Radius (a/Rs) Uncertainty"]= string.IsNullOrWhiteSpace(et.ARsUnc)
+                ? (string.IsNullOrWhiteSpace(et.ARs) ? null : JsonValue.Create(0.1)) : NF(et.ARsUnc),
             ["Orbital Inclination (deg)"]                             = NF(et.Inclination),
             ["Orbital Inclination (deg) Uncertainty"]                 = NF(et.InclinationUnc),
             ["Orbital Eccentricity (0 if null)"]                      = NF(et.Eccentricity),
@@ -1401,12 +1404,28 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("Host Star Name",                    et.HostStarName);
         RequireNumeric("Orbital Period",              et.OrbitalPeriod);
         RequireNumeric("Mid-Transit Time",            et.MidTransitTime);
-        RequireNumeric("Rp/Rs",                       et.RpRs);
-        RequireNumeric("a/Rs",                        et.ARs);
-        RequireNumeric("Orbital Inclination",         et.Inclination);
-        RequireNumeric("Star Effective Temperature (Teff)", et.Teff);
-        RequireNumeric("Star Metallicity",            et.Metallicity);
-        RequireNumeric("Star Surface Gravity (log g)", et.Logg);
+        // EXOTIC's NextAstro candidate auto-fill (Advanced: Ask / On) supplies these for a
+        // candidate when they're blank, so they may be left empty then; EXOTIC asks (Ask) or
+        // fills them (On). With Off they're required as before. A value that IS typed must
+        // still be a number. Period, mid-transit time, host name and RA/Dec stay required:
+        // NextAstro can't supply them.
+        bool estimatorFills = !string.Equals(_cfg.NextAstroCandidateEstimator, "Off", StringComparison.OrdinalIgnoreCase);
+        var leftForNextAstro = new List<string>();
+        void RequireNumericUnlessFilled(string label, string value)
+        {
+            if (estimatorFills && string.IsNullOrWhiteSpace(value)) { leftForNextAstro.Add(label); return; }
+            RequireNumeric(label, value);
+        }
+        RequireNumericUnlessFilled("Rp/Rs",                       et.RpRs);
+        RequireNumericUnlessFilled("a/Rs",                        et.ARs);
+        RequireNumericUnlessFilled("Orbital Inclination",         et.Inclination);
+        RequireNumericUnlessFilled("Star Effective Temperature (Teff)", et.Teff);
+        RequireNumericUnlessFilled("Star Metallicity",            et.Metallicity);
+        RequireNumericUnlessFilled("Star Surface Gravity (log g)", et.Logg);
+
+        if (missing.Length == 0 && leftForNextAstro.Count > 0)
+            SessionLogService.Write($"[Run] Left blank for EXOTIC's NextAstro candidate auto-fill " +
+                $"({_cfg.NextAstroCandidateEstimator}): {string.Join(", ", leftForNextAstro)}");
 
         if (missing.Length > 0)
         {
@@ -1420,7 +1439,10 @@ public partial class MainWindowViewModel : ViewModelBase
             if (ShowErrorFunc is not null)
                 await ShowErrorFunc("Cannot Run EXOTIC",
                     "The following required fields are empty:\n\n" + missing.ToString().TrimEnd() +
-                    "\n\nTip: Read FITS Header (Parameters tab) populates observation data and triggers a plate solve. Fetch from NEA populates planet and stellar parameters.");
+                    "\n\nTip: Read FITS Header (Parameters tab) populates observation data and triggers a plate solve. Fetch from NEA populates planet and stellar parameters." +
+                    (estimatorFills
+                        ? "\n\nFor a candidate not in the archive, Rp/Rs, a/Rs, inclination, Teff, metallicity and log g may be left blank: EXOTIC's NextAstro candidate auto-fill supplies them. The period and mid-transit time must be entered."
+                        : "\n\nFor a candidate not in the archive, set NextAstro candidate auto-fill (Advanced settings) to Ask or On to let EXOTIC supply Rp/Rs, a/Rs, inclination, Teff, metallicity and log g."));
             return;
         }
 
