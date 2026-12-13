@@ -37,7 +37,7 @@ public static class CompFramePicker
                         f.EndsWith(".fit",  StringComparison.OrdinalIgnoreCase) ||
                         f.EndsWith(".fts",  StringComparison.OrdinalIgnoreCase) ||
                         f.EndsWith(".fz",   StringComparison.OrdinalIgnoreCase))
-            .Where(f => !skip.Contains(f))
+            .Where(f => !skip.Contains(f) && !FrameAnalysisViewModel.IsExoticMasterName(Path.GetFileName(f)))
             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
             .ToList();
         if (files.Count == 0) return null;

@@ -1806,17 +1806,18 @@ public partial class MainWindowViewModel : ViewModelBase
     // is invisible to them; the files are kept (not deleted) and EXOTIC regenerates them from the
     // raw darks as needed. Only the LIGHTS folder is touched — a MasterDark the user placed in the
     // Darks folder as a calibration input is left alone.
+    // Also run when a run ends (2.10.4): EXOTIC writes a fresh master during each run, and a copy
+    // left behind showed up in the Image Analysis frame list as if it were a light frame.
     private static void QuarantineCalibrationMasters(string fitsDir)
     {
         try
         {
             if (string.IsNullOrWhiteSpace(fitsDir) || !Directory.Exists(fitsDir)) return;
-            var masters = new[] { "MasterBias.fits", "MasterDark.fits", "MasterFlat.fits" };
             string? quarantine = null;
             foreach (var file in Directory.EnumerateFiles(fitsDir))
             {
                 var name = Path.GetFileName(file);
-                if (!masters.Any(m => string.Equals(m, name, StringComparison.OrdinalIgnoreCase))) continue;
+                if (!FrameAnalysisViewModel.IsExoticMasterName(name)) continue;
                 quarantine ??= Directory.CreateDirectory(Path.Combine(fitsDir, "_exotic_masters")).FullName;
                 var dst = Path.Combine(quarantine, name);
                 if (File.Exists(dst)) File.Delete(dst);
@@ -2044,6 +2045,7 @@ public partial class MainWindowViewModel : ViewModelBase
         finally
         {
             var runTime = StopRunTimer();
+            QuarantineCalibrationMasters(Observation.FitsDir);
             AppendLog($"\n⏱  Run time: {FormatElapsed(runTime)}\n");
             SessionLogService.Write($"[Run] Run time: {FormatElapsed(runTime)}");
             _exoticProcess   = null;

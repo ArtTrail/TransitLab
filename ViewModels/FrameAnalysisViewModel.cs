@@ -448,6 +448,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                             f.EndsWith(".fit",  StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".fts",  StringComparison.OrdinalIgnoreCase) ||
                             f.EndsWith(".fz",   StringComparison.OrdinalIgnoreCase))
+                .Where(f => !IsExoticMasterName(Path.GetFileName(f)))   // EXOTIC's calibration masters aren't lights
                 .OrderBy(f => f)
                 .ToList();
 
@@ -827,6 +828,13 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     /// passes) over a ~250k-pixel subsample. Ported from VariLab 1.6.0 (#82): percentiles jump
     /// between quantization steps on short, low-gain frames (a third of the pixels can be exactly
     /// 0 after calibration), while the clipped mean/σ stays within ~1% across a night.</summary>
+    /// <summary>The calibration masters EXOTIC writes into the lights folder during a run
+    /// (MasterBias/MasterDark/MasterFlat.fits, or .fits.fz).</summary>
+    internal static bool IsExoticMasterName(string fileName) =>
+        new[] { "masterbias.fits", "masterdark.fits", "masterflat.fits" }
+            .Any(m => fileName.Equals(m, StringComparison.OrdinalIgnoreCase) ||
+                      fileName.Equals(m + ".fz", StringComparison.OrdinalIgnoreCase));
+
     internal static (double Sky, double Sigma) SkyStats(float[] pixels)
     {
         if (pixels.Length == 0) return (0, 1);
