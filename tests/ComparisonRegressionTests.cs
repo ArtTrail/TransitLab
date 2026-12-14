@@ -274,10 +274,45 @@ finally
             double v = 100 + 60000 * Math.Exp(-((x - 40) * (x - 40) + (y - 40) * (y - 40)) / (2 * sg * sg)) + 10 * Math.Sin(x * 7.1 + y * 3.3);
             v = Math.Min(v, clip); img[y, x] = (float)v; raw[y * n + x] = (float)v;
         }
-        var r = apMeth.Invoke(null, [img, raw, n, 40.0, 40.0, 20.0, 24.0, 30.0, 1.0, new float[4000], 8.0])!;
+        var r = apMeth.Invoke(null, [img, raw, n, 40.0, 40.0, 20.0, 24.0, 30.0, 1.0, new float[4000], 8.0, true])!;
         return (bool)r.GetType().GetField("Item4")!.GetValue(r)!;
     }
     Check(!FlatTop(1e9), "Field Scan leaves an unclipped star alone");
     Check(FlatTop(30000), "Field Scan sees a clipped (flat-topped) star");
+
+    // Light centre: a lone star stays put; when a neighbour inside the window dims, the centre
+    // moves away from it.
+    (double Dx, double Dy) Centre(double nbFlux)
+    {
+        const int n = 81; var img = new float[n, n]; var raw = new float[n * n];
+        double sg = 4.0 / 2.3548;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+        {
+            double v = 100 + 20000 * Math.Exp(-((x - 40) * (x - 40) + (y - 40) * (y - 40)) / (2 * sg * sg))
+                           + nbFlux * Math.Exp(-((x - 44) * (x - 44) + (y - 40) * (y - 40)) / (2 * sg * sg));
+            img[y, x] = (float)v; raw[y * n + x] = (float)v;
+        }
+        var r = apMeth.Invoke(null, [img, raw, n, 40.0, 40.0, 10.0, 14.0, 20.0, 1.0, new float[4000], 4.0, false])!;
+        return ((double)r.GetType().GetField("Item5")!.GetValue(r)!, (double)r.GetType().GetField("Item6")!.GetValue(r)!);
+    }
+    var lone = Centre(0);
+    Check(Math.Abs(lone.Dx) < 0.01 && Math.Abs(lone.Dy) < 0.01, $"Field Scan light centre of a lone star ({lone.Dx:F3}, {lone.Dy:F3})");
+    var full = Centre(6000); var dimmed = Centre(3000);
+    Check(dimmed.Dx < full.Dx - 0.05, $"Field Scan light centre moves away from a dimming neighbour ({full.Dx:F3} → {dimmed.Dx:F3})");
+
+    // Significance against other stars' shifts in the same window
+    var core = fs.GetMethod("CentroidShiftCore", BindingFlags.NonPublic | BindingFlags.Static)!;
+    var shiftPool = Enumerable.Range(0, 30).Select(i => (Math.Sin(i * 1.7) * 0.02, Math.Cos(i * 2.3) * 0.02)).ToList();
+    double Sig((double, double) real) { var r = core.Invoke(null, [real, shiftPool])!; return (double)r.GetType().GetField("Item3")!.GetValue(r)!; }
+    Check(Sig((0.2, 0.0)) > 4, "Field Scan flags a shift far outside the field's spread");
+    Check(Sig((0.01, -0.01)) < 2, "Field Scan ignores a shift like the field's");
+    Check(core.Invoke(null, [(0.2, 0.0), shiftPool.Take(5).ToList()]) is null, "Field Scan needs at least 10 comparison stars for the shift test");
+
+    // ZTF: only clean points (catflags 0), each object/band on its own median
+    var ztf = ZtfLightCurveService.Parse("oid,expid,hjd,mjd,mag,magerr,catflags,filtercode,ra,dec\n" +
+        string.Join("\n", Enumerable.Range(0, 12).Select(i => $"1,{i},0,{59000 + i},{(i == 5 ? 15.5 : 15.0 + 0.01 * Math.Sin(i * 1.3)).ToString(System.Globalization.CultureInfo.InvariantCulture)},0.01,{(i == 7 ? 32768 : 0)},zr,1,1")) + "\n");
+    Check(ztf.Count == 11, $"ZTF keeps only clean points ({ztf.Count})");
+    var (zp, zst) = ZtfLightCurveService.Relative(ztf);
+    Check(zst["r"].Faint5 == 1 && Math.Abs(zp.First(p => p.Mjd == 59005).DMag - 0.5) < 0.02, "ZTF faint point counted, relative to the median");
     Console.WriteLine("Field Scan checks passed.");
 }

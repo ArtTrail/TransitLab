@@ -53,7 +53,7 @@
         </Expander>
 
         <!-- ── Table above, light curve + cut-out below ───────────────────── -->
-        <Grid RowDefinitions="*,5,1.2*">
+        <Grid RowDefinitions="*,5,1.5*">
             <DataGrid x:Name="CandidateGrid" Grid.Row="0"
                       x:CompileBindings="False"
                       ItemsSource="{Binding Rows}"
@@ -96,7 +96,23 @@
                     <TextBlock DockPanel.Dock="Top" Classes="h2" Text="{Binding SelectedTitle}" TextTrimming="CharacterEllipsis"
                                ToolTip.Tip="{Binding SelectedTitle}"/>
                     <TextBlock DockPanel.Dock="Top" Classes="hint" Text="{Binding SelectedDetail}" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                    <controls:FieldScanPlotControl x:Name="Plot" MinHeight="90" ClipToBounds="True"/>
+                    <TabControl SelectedIndex="{Binding DetailTab}" Padding="0" Margin="0">
+                        <TabItem Header="This night" FontSize="13">
+                            <controls:FieldScanPlotControl x:Name="Plot" MinHeight="70" ClipToBounds="True"/>
+                        </TabItem>
+                        <TabItem Header="ZTF archive" FontSize="13">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,4,0,4">
+                                    <Button Classes="toolbar" Content="Get ZTF Light Curve" Command="{Binding GetZtfCommand}"
+                                            ToolTip.Tip="Download this star's light curve from the Zwicky Transient Facility (2018 onward, sky north of about −30°, stars fainter than about mag 12.5). The answer usually takes 1–3 minutes and is saved for 30 days."/>
+                                    <Button Classes="toolbar" Content="Cancel" Command="{Binding CancelZtfCommand}" IsVisible="{Binding IsZtfLoading}"/>
+                                    <TextBlock Classes="hint" Text="{Binding ZtfStatus}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding ZtfStatus}"/>
+                                </StackPanel>
+                                <controls:ZtfPlotControl x:Name="ZtfPlot" MinHeight="70" ClipToBounds="True"/>
+                            </DockPanel>
+                        </TabItem>
+                    </TabControl>
                 </DockPanel>
 
                 <DockPanel Grid.Column="1" Margin="10,0,0,0" Width="250" IsVisible="{Binding HasSelection}">
@@ -105,8 +121,10 @@
                                 ToolTip.Tip="Look up known variable stars at this position (AAVSO VSX)"/>
                         <Button Classes="toolbar" Content="SIMBAD" Command="{Binding OpenSimbadCommand}" Margin="0,0,6,6"
                                 ToolTip.Tip="Look up this position in SIMBAD"/>
-                        <Button Classes="toolbar" Content="ExoFOP" Command="{Binding OpenExoFopCommand}" Margin="0,0,6,6"
-                                ToolTip.Tip="Open the star's ExoFOP page (only when it matches a TOI)"/>
+                        <Button Classes="toolbar" Content="TESS (ExoFOP)" Command="{Binding OpenExoFopCommand}" Margin="0,0,6,6"
+                                ToolTip.Tip="Open the star's ExoFOP page by its TESS Input Catalog number: which TESS sectors observed it, any TOI, and others' notes"/>
+                        <Button Classes="toolbar" Content="ASAS-SN" Command="{Binding OpenAsasSnCommand}" Margin="0,0,6,6"
+                                ToolTip.Tip="Open ASAS-SN Sky Patrol at this position: years of light-curve data, best for stars brighter than about mag 13"/>
                         <Button Classes="toolbar" Content="Copy Coordinates" Command="{Binding CopyCoordinatesCommand}" Margin="0,0,6,6"/>
                     </WrapPanel>
                     <Border BorderBrush="{StaticResource BrushSep}" BorderThickness="1" Background="#0d0d1a"

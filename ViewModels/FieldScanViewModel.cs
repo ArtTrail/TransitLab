@@ -63,6 +63,10 @@ public partial class FieldScanViewModel : ViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenExoFopCommand))]
     private FieldScanRow? _selected;
     [ObservableProperty] private WriteableBitmap? _cutout;
+    [ObservableProperty] private int _detailTab;   // 0 = this night, 1 = ZTF archive
+    [ObservableProperty] [NotifyCanExecuteChangedFor(nameof(GetZtfCommand))] private bool _isZtfLoading;
+    [ObservableProperty] private string _ztfStatus = "";
+    [ObservableProperty] private string _ztfPlaceholder = "";
     [ObservableProperty] private string _selectedTitle = "";
     [ObservableProperty] private string _selectedDetail = "";
 
@@ -73,6 +77,11 @@ public partial class FieldScanViewModel : ViewModelBase
 
     /// <summary>Raised when the selected candidate changes, so the plot redraws.</summary>
     public event Action? SelectionChanged;
+    /// <summary>Raised when the ZTF light curve changes, so its plot redraws.</summary>
+    public event Action? ZtfChanged;
+    /// <summary>ZTF points for the selected star, relative to its usual brightness (null = none loaded).</summary>
+    public System.Collections.Generic.List<(double Mjd, double DMag, string Band)>? ZtfPoints { get; private set; }
+    private CancellationTokenSource? _ztfCts;
 
     /// <summary>Builds the scan options from the rest of the app, or returns an error message.</summary>
     public Func<(FieldScanService.Options? Options, string? Error)>? BuildOptionsFunc { get; set; }
@@ -145,12 +154,15 @@ public partial class FieldScanViewModel : ViewModelBase
     partial void OnSelectedChanged(FieldScanRow? value)
     {
         SelectionChanged?.Invoke();
+        ShowZtfForSelection();
         if (value is null) { Cutout = null; SelectedTitle = ""; SelectedDetail = ""; return; }
         var c = value.C;
         SelectedTitle = $"#{c.Rank}  Gaia DR3 {c.GaiaId}  ·  G {c.G:F1}" + (c.BpRp is { } bp ? $"  ·  BP−RP {bp:F2}" : "") + $"  ·  {value.Status}";
         var radius = c.PlanetRadiusEarth is { } rp ? $"  ·  implied radius {rp:F1} R⊕ (star {c.StarRadiusRsun:F2} R☉)" : "";
+        var cen = c.CentroidShiftArcsec is { } sh ? $"  ·  light centre shift {sh:F2}″ ({c.CentroidSigma:F1}σ)" : "";
+        var tic = string.IsNullOrEmpty(c.Tic) ? "" : $"  ·  TIC {c.Tic}";
         SelectedDetail = $"Depth {value.DepthText} ppt  ·  {c.DurationH:0.0#} h  ·  " +
-                         $"{FieldScanService.FromJd(c.StartJd):HH:mm}–{FieldScanService.FromJd(c.EndJd):HH:mm} UT  ·  SNR {c.Snr:F1}  ·  scatter {c.NoisePpt:F1} ppt per frame{radius}";
+                         $"{FieldScanService.FromJd(c.StartJd):HH:mm}–{FieldScanService.FromJd(c.EndJd):HH:mm} UT  ·  SNR {c.Snr:F1}  ·  scatter {c.NoisePpt:F1} ppt per frame{radius}{cen}{tic}";
         Cutout = MakeCutout(c);
     }
 
@@ -177,6 +189,91 @@ public partial class FieldScanViewModel : ViewModelBase
     private void OpenExoFop()
     {
         if (Selected?.C.Tic is { Length: > 0 } tic) Open($"https://exofop.ipac.caltech.edu/tess/target.php?id={tic}");
+    }
+
+    [RelayCommand]
+    private void OpenAsasSn()
+    {
+        if (Selected?.C is not { } c) return;
+        Open(string.Create(CultureInfo.InvariantCulture, $"https://asas-sn.osu.edu/?ra={c.Ra:F5}&dec={c.Dec:F5}"));
+    }
+
+    // ── ZTF archive light curve ───────────────────────────────────────────────
+    private bool CanGetZtf() => Selected is not null && !IsZtfLoading;
+
+    /// <summary>Shows the saved ZTF light curve for the selected star, if there is one; otherwise
+    /// waits for Get ZTF Light Curve (an answer takes 1–3 minutes, so it isn't fetched for every
+    /// row you click).</summary>
+    private void ShowZtfForSelection()
+    {
+        _ztfCts?.Cancel();
+        GetZtfCommand.NotifyCanExecuteChanged();
+        ZtfPoints = null;
+        ZtfStatus = "";
+        var c = Selected?.C;
+        if (c is null) { ZtfPlaceholder = ""; ZtfChanged?.Invoke(); return; }
+        if (ZtfLightCurveService.TryCached(c.Ra, c.Dec) is { } cached) ShowZtf(c, cached);
+        else ZtfPlaceholder = "Click Get ZTF Light Curve to load this star's ZTF history (takes 1–3 minutes)";
+        ZtfChanged?.Invoke();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanGetZtf))]
+    private async Task GetZtfAsync()
+    {
+        var c = Selected?.C;
+        if (c is null) return;
+        _ztfCts?.Cancel();
+        var cts = _ztfCts = new CancellationTokenSource();
+        IsZtfLoading = true;
+        ZtfStatus = "⟳  Asking NASA/IPAC IRSA for the ZTF light curve (usually 1–3 minutes)";
+        ZtfPlaceholder = "Waiting for ZTF";
+        ZtfChanged?.Invoke();
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            var r = await ZtfLightCurveService.FetchAsync(c.Ra, c.Dec, cts.Token);
+            if (!ReferenceEquals(Selected?.C, c)) return;
+            SessionLogService.Write($"[FieldScan] ZTF: {r.Points.Count} clean points for {c.GaiaId} in {sw.Elapsed.TotalSeconds:F0} s");
+            ShowZtf(c, r);
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        {
+            if (ReferenceEquals(Selected?.C, c)) { ZtfStatus = "ZTF request cancelled."; ZtfPlaceholder = ""; }
+        }
+        catch (Exception ex)
+        {
+            SessionLogService.Write($"[FieldScan] ZTF failed for {c.GaiaId}: {ex.Message}");
+            if (ReferenceEquals(Selected?.C, c)) { ZtfStatus = "⚠  ZTF light curve unavailable: " + ex.Message; ZtfPlaceholder = ""; }
+        }
+        finally
+        {
+            if (ReferenceEquals(_ztfCts, cts)) { IsZtfLoading = false; _ztfCts = null; }
+            cts.Dispose();
+            ZtfChanged?.Invoke();
+        }
+    }
+
+    [RelayCommand]
+    private void CancelZtf() => _ztfCts?.Cancel();
+
+    private void ShowZtf(FieldScanService.Candidate c, ZtfLightCurveService.Result r)
+    {
+        var (pts, stats) = ZtfLightCurveService.Relative(r.Points);
+        if (pts.Count == 0)
+        {
+            ZtfPoints = null;
+            ZtfPlaceholder = "ZTF has no clean measurements of this star";
+            ZtfStatus = c.G < 13
+                ? "No ZTF data. ZTF saturates on stars brighter than about mag 12.5–13, so bright stars are often missing."
+                : "No ZTF data. ZTF covers the sky north of about −30°; the star may be outside its fields or blended.";
+            return;
+        }
+        ZtfPoints = pts;
+        var inv = CultureInfo.InvariantCulture;
+        double y0 = 2000 + (pts[0].Mjd - 51544.5) / 365.25, y1 = 2000 + (pts[^1].Mjd - 51544.5) / 365.25;
+        var parts = stats.OrderBy(k => k.Key).Select(k => string.Create(inv,
+            $"{k.Key} {k.Value.N:N0} points, scatter {k.Value.Scatter * 1000:F0} mmag, {k.Value.Faint5} more than 5σ fainter"));
+        ZtfStatus = string.Create(inv, $"ZTF {y0:F0}–{y1:F0}: ") + string.Join("  ·  ", parts) + (r.FromCache ? "  (saved copy)" : "");
     }
 
     [RelayCommand]

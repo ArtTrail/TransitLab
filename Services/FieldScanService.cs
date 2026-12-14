@@ -84,6 +84,12 @@ public static class FieldScanService
         public double   PixelX       { get; init; }   // 1-based, in the reference frame
         public double   PixelY       { get; init; }
         public List<(double Dx, double Dy, double G)> Neighbours { get; } = new();
+        /// <summary>Shift of the star's light centre during the dip (in-dip minus out-of-dip), arcsec
+        /// east and north, and its significance (σ, two axes combined). Null if not measurable.</summary>
+        public double? CentroidEastArcsec  { get; set; }
+        public double? CentroidNorthArcsec { get; set; }
+        public double? CentroidSigma       { get; set; }
+        public double? CentroidShiftArcsec => CentroidEastArcsec is { } e && CentroidNorthArcsec is { } n ? Math.Sqrt(e * e + n * n) : null;
     }
 
     public sealed class Result
@@ -121,6 +127,7 @@ public static class FieldScanService
         public double? PmRa, PmDec, PmEpoch;
         public double[] F = [], E = [];     // flux, error per frame (NaN = not measured)
         public bool[]  Sat = [];
+        public double[] Cx = [], Cy = [];   // light-centre offset from the predicted position, px (NaN = not measured)
         public double  MinEdgePx = double.MaxValue;
         public double  RefX, RefY;          // 1-based pixel in the reference frame
         // Light curves
@@ -322,6 +329,8 @@ public static class FieldScanService
             s.F = Enumerable.Repeat(double.NaN, nF).ToArray();
             s.E = Enumerable.Repeat(double.NaN, nF).ToArray();
             s.Sat = new bool[nF];
+            s.Cx = Enumerable.Repeat(double.NaN, nF).ToArray();
+            s.Cy = Enumerable.Repeat(double.NaN, nF).ToArray();
         }
         // Bright, isolated-ish stars for FWHM and centroid offset per frame
         var guide = stars.Where(s => !s.IsTarget).OrderBy(s => s.G).Take(60).ToList();
@@ -468,6 +477,15 @@ public static class FieldScanService
         // ── 8. Vetting ────────────────────────────────────────────────────────
         double medFwhm = Median(goodFrames.Select(f => frames[f].Fwhm));
         double medApR  = Median(goodFrames.Select(f => apRadii[f]));
+        // Field-wide light-centre motion per frame (seeing, guiding, refraction), removed before
+        // each star's own in-dip vs out-of-dip comparison
+        var fieldCx = new double[nF]; var fieldCy = new double[nF];
+        var cenStars = searchable.Where(o => !o.IsTarget).ToList();
+        foreach (int f in goodFrames)
+        {
+            fieldCx[f] = Median(cenStars.Select(o => o.Cx[f]).Where(double.IsFinite));
+            fieldCy[f] = Median(cenStars.Select(o => o.Cy[f]).Where(double.IsFinite));
+        }
         var candidates = new List<Candidate>();
         foreach (var (s, b) in hits)
         {
@@ -484,6 +502,13 @@ public static class FieldScanService
                 PixelX = s.RefX, PixelY = s.RefY, VsxName = s.Vsx,
             };
             VetSystematics(c, s, b, searchable, frames, goodFrames, medFwhm, medT);
+            if (CentroidShift(s, b, jd, goodFrames, fieldCx, fieldCy, cenStars) is { } cs)
+            {
+                // pixel shift → arcsec east / north through the reference frame's CD matrix
+                c.CentroidEastArcsec  =  (wcs0.Cd11 * cs.Dx + wcs0.Cd12 * cs.Dy) * 3600;   // ξ increases toward east
+                c.CentroidNorthArcsec =  (wcs0.Cd21 * cs.Dx + wcs0.Cd22 * cs.Dy) * 3600;
+                c.CentroidSigma = cs.Sigma;
+            }
             var brk = breaks.FirstOrDefault(k => k.Jd >= b.T0 - 0.25 / 24 && k.Jd <= b.T1 + 0.25 / 24);
             if (brk.Why is not null)
                 c.Flags.Add($"Dip starts or ends at a setup change ({brk.Why}, {FromJd(brk.Jd):HH:mm} UT) — may be a step, not a dip");
@@ -500,6 +525,7 @@ public static class FieldScanService
         }
 
         await VetCatalogsAsync(candidates, cRa, cDec, radiusDeg, medApR * scaleArcsec, log, ct);
+        foreach (var c in candidates) FlagCentroidShift(c);
 
         foreach (var c in candidates) c.Status = StatusFor(c);
         candidates = candidates.OrderBy(c => c.IsTarget ? 0 : 1)
@@ -649,10 +675,12 @@ public static class FieldScanService
             double edge = Math.Min(Math.Min(xc, yc), Math.Min(w - 1 - xc, h - 1 - yc));
             lock (s) s.MinEdgePx = Math.Min(s.MinEdgePx, edge);
             if (edge < rOut + 2) continue;
-            var ph = Aperture(img, raw, w, xc, yc, apR, rIn, rOut, gain, buf, checkFlatTop ? fwhm : 0);
+            var ph = Aperture(img, raw, w, xc, yc, apR, rIn, rOut, gain, buf, fwhm, checkFlatTop);
             if (ph is null) continue;
             s.F[f] = ph.Value.Flux;
             s.E[f] = ph.Value.Err;
+            s.Cx[f] = ph.Value.Dx;
+            s.Cy[f] = ph.Value.Dy;
             if (ph.Value.RawPeak > 0.9 * satAdu || ph.Value.FlatTop) s.Sat[f] = true;
         }
         fr.Good = true;
@@ -714,11 +742,12 @@ public static class FieldScanService
 
     /// <summary>Aperture flux with a 3σ-clipped-mean sky annulus and the Stone error model
     /// (photon + per-pixel sky + sky-level error). Returns null on non-positive flux.</summary>
-    /// <param name="flatTopFwhm">If above 0, also test for a flat-topped (clipped) core: an unclipped
-    /// star of this FWHM has only ~0.32σ²+1 pixels within 5% of its peak; a clipped one has many more
+    /// <param name="checkFlatTop">Also test for a flat-topped (clipped) core: an unclipped star of
+    /// this FWHM has only ~0.32σ²+1 pixels within 5% of its peak; a clipped one has many more
     /// (WASP-12 field, ASI183 float frames: clipped G 8–9.4 stars 20–160 pixels, unclipped stars ≤ 5).</param>
-    private static (double Flux, double Err, double RawPeak, bool FlatTop)? Aperture(float[,] img, float[] raw, int w,
-        double xc, double yc, double apR, double rIn, double rOut, double gain, float[] buf, double flatTopFwhm = 0)
+    /// <returns>Also the light centre (sky-subtracted, within 1.5 × FWHM) relative to (xc, yc), px.</returns>
+    private static (double Flux, double Err, double RawPeak, bool FlatTop, double Dx, double Dy)? Aperture(float[,] img, float[] raw, int w,
+        double xc, double yc, double apR, double rIn, double rOut, double gain, float[] buf, double fwhm, bool checkFlatTop)
     {
         int n = 0;
         int ext = (int)Math.Ceiling(rOut) + 1;
@@ -772,8 +801,23 @@ public static class FieldScanService
             }
         }
         if (!(flux > 0)) return null;
+        // Light centre: sky-subtracted first moment inside 1.5 × FWHM (at most the aperture)
+        double rc = Math.Min(apR, Math.Max(2.0, 1.5 * fwhm)), rc2 = rc * rc;
+        double sw = 0, sx = 0, sy = 0;
+        int ec = (int)Math.Ceiling(rc) + 1;
+        for (int dy = -ec; dy <= ec; dy++)
+            for (int dx = -ec; dx <= ec; dx++)
+            {
+                double ddx = ix + dx - xc, ddy = iy + dy - yc;
+                if (ddx * ddx + ddy * ddy > rc2) continue;
+                double v = img[iy + dy, ix + dx] - sky;
+                if (v <= 0) continue;
+                sw += v; sx += v * ddx; sy += v * ddy;
+            }
+        double cdx = sw > 0 ? sx / sw : double.NaN, cdy = sw > 0 ? sy / sw : double.NaN;
+
         bool flatTop = false;
-        if (flatTopFwhm > 0)
+        if (checkFlatTop && fwhm > 0)
         {
             double pk = double.MinValue;
             for (int dy = -e2; dy <= e2; dy++)
@@ -792,13 +836,88 @@ public static class FieldScanService
                         double ddx = ix + dx - xc, ddy = iy + dy - yc;
                         if (ddx * ddx + ddy * ddy <= apR * apR && img[iy + dy, ix + dx] >= cut) nTop++;
                     }
-                double sgm = flatTopFwhm / 2.3548;
+                double sgm = fwhm / 2.3548;
                 flatTop = nTop >= Math.Max(10, 3 * (0.32 * sgm * sgm + 1));
             }
         }
         double g = Math.Max(0.1, gain);
         double var = flux / g + area * sig * sig + area * area * sig * sig / Math.Max(kept, 1);
-        return (flux, Math.Sqrt(Math.Max(var, 1e-12)), rawPeak, flatTop);
+        return (flux, Math.Sqrt(Math.Max(var, 1e-12)), rawPeak, flatTop, cdx, cdy);
+    }
+
+    // ── Light-centre shift ────────────────────────────────────────────────────
+
+    // A dip on an isolated star leaves its light centre where it was. If other stars share the
+    // centroid window, the centre moves away from whichever star dims, so a clear shift during the
+    // dip means part of the light is changing more than the rest: often a fainter neighbour that
+    // is the real source. Threshold (σ and minimum size) set from real nights.
+    internal const double CentroidFlagSigma = 4.0, CentroidFlagMinArcsec = 0.05;
+
+    /// <summary>In-dip minus out-of-dip median light-centre offset (px), with the field-wide
+    /// motion removed, and its significance (σ, both axes combined). The σ is measured, not
+    /// assumed: the same shift is measured over the same time window for the other stars of
+    /// similar brightness, which share the night's flips, refocusing and refraction, and their
+    /// spread is the yardstick. (A frame-to-frame error called WASP-12 b's own transit an 8.6σ
+    /// shift on a night with a refocus and a meridian flip; tested 2026-12-13.)</summary>
+    private static (double Dx, double Dy, double Sigma)? CentroidShift(Star s, Box b, double[] jd, List<int> goodFrames,
+        double[] fieldCx, double[] fieldCy, List<Star> others)
+    {
+        (double, double)? Shift(Star o)
+        {
+            var ix = new List<double>(); var iy = new List<double>(); var ox = new List<double>(); var oy = new List<double>();
+            foreach (int f in goodFrames)
+            {
+                double cx = o.Cx[f] - fieldCx[f], cy = o.Cy[f] - fieldCy[f];
+                if (!double.IsFinite(cx) || !double.IsFinite(cy)) continue;
+                if (jd[f] >= b.T0 && jd[f] <= b.T1) { ix.Add(cx); iy.Add(cy); } else { ox.Add(cx); oy.Add(cy); }
+            }
+            if (ix.Count < 5 || ox.Count < 10) return null;
+            return (Median(ix) - Median(ox), Median(iy) - Median(oy));
+        }
+        var real = Shift(s);
+        if (real is null) return null;
+        var pool = new List<(double, double)>();
+        foreach (double dg in new[] { 1.0, 1.5, 2.5 })
+        {
+            pool = others.Where(o => !ReferenceEquals(o, s) && Math.Abs(o.G - s.G) <= dg)
+                         .Select(Shift).Where(v => v is not null).Select(v => v!.Value).ToList();
+            if (pool.Count >= 15) break;
+        }
+        return CentroidShiftCore(real.Value, pool);
+    }
+
+    internal static (double Dx, double Dy, double Sigma)? CentroidShiftCore((double Dx, double Dy) real, List<(double Dx, double Dy)> pool)
+    {
+        if (pool.Count < 10) return null;
+        double mx = Median(pool.Select(p => p.Dx)), my = Median(pool.Select(p => p.Dy));
+        double sx = 1.4826 * Median(pool.Select(p => Math.Abs(p.Dx - mx)));
+        double sy = 1.4826 * Median(pool.Select(p => Math.Abs(p.Dy - my)));
+        if (!(sx > 0) || !(sy > 0)) return null;
+        double dx = real.Dx - mx, dy = real.Dy - my;
+        return (dx, dy, Math.Sqrt(dx * dx / (sx * sx) + dy * dy / (sy * sy)));
+    }
+
+    private static void FlagCentroidShift(Candidate c)
+    {
+        if (c.CentroidSigma is not { } sig || c.CentroidShiftArcsec is not { } shift) return;
+        if (sig < CentroidFlagSigma || shift < CentroidFlagMinArcsec) return;
+        double e = c.CentroidEastArcsec!.Value, n = c.CentroidNorthArcsec!.Value;
+        // When a neighbour dims, the light centre moves away from it: look for a Gaia neighbour
+        // in the opposite direction
+        string who = "";
+        var nb = c.Neighbours
+            .Select(k => (k.Dx, k.Dy, k.G, Sep: Math.Sqrt(k.Dx * k.Dx + k.Dy * k.Dy)))
+            .Where(k => k.Sep > 0 && (k.Dx * e + k.Dy * n) / (k.Sep * shift) < -0.7)
+            .OrderBy(k => k.G).FirstOrDefault();
+        if (nb.Sep > 0) who = $"; the shift points away from a G {nb.G:F1} star {nb.Sep:F0}″ {Compass(nb.Dx, nb.Dy)}, which may be the one dimming";
+        c.Flags.Add($"The star's light centre moves {shift:F2}″ {Compass(e, n)} during the dip ({sig:F1}σ) — a nearby star may be the real source{who}");
+    }
+
+    private static string Compass(double east, double north)
+    {
+        double a = (Math.Atan2(east, north) * 180 / Math.PI + 360) % 360;   // 0 = N, 90 = E
+        string[] dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+        return dirs[(int)Math.Round(a / 45) % 8];
     }
 
     // ── Ensemble ──────────────────────────────────────────────────────────────
@@ -1261,6 +1380,55 @@ public static class FieldScanService
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex) { Log(log, $"⚠  ExoFOP TOI check failed ({ex.Message})."); }
+
+        // TESS Input Catalog number for every row (MAST cone search, ~0.4 s each), so each star
+        // can be opened on ExoFOP to see its TESS coverage
+        var noTic = cands.Where(c => string.IsNullOrEmpty(c.Tic)).ToList();
+        if (noTic.Count > 0)
+        {
+            int found = 0, failed = 0;
+            using var gate = new SemaphoreSlim(4);
+            await Task.WhenAll(noTic.Select(async c =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    var tic = await LookupTicAsync(c.Ra, c.Dec, c.GaiaId, c.G, ct);
+                    if (tic is not null) { c.Tic = tic; Interlocked.Increment(ref found); }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch { Interlocked.Increment(ref failed); }
+                finally { gate.Release(); }
+            }));
+            Log(log, failed == noTic.Count
+                ? "⚠  TESS Input Catalog (MAST) did not answer; TIC numbers not shown."
+                : $"TESS Input Catalog: {found} of {noTic.Count} star(s) matched" + (failed > 0 ? $" ({failed} lookups failed)" : ""));
+        }
+    }
+
+    /// <summary>TIC ID of a Gaia star: the TIC entry within 3.6″ whose Gaia ID matches (TIC 8.2
+    /// stores Gaia DR2 IDs, which equal DR3 IDs for most stars), else the nearest within 2″ whose
+    /// Gaia G agrees within 0.5 mag.</summary>
+    internal static async Task<string?> LookupTicAsync(double ra, double dec, string gaiaId, double g, CancellationToken ct)
+    {
+        string req = FormattableString.Invariant(
+            $$"""{"service":"Mast.Catalogs.Tic.Cone","params":{"ra":{{ra:F6}},"dec":{{dec:F6}},"radius":0.001},"format":"json","pagesize":20,"page":1}""");
+        using var content = new FormUrlEncodedContent([new KeyValuePair<string, string>("request", req)]);
+        using var resp = await Http.PostAsync("https://mast.stsci.edu/api/v0/invoke", content, ct);
+        resp.EnsureSuccessStatusCode();
+        using var doc = System.Text.Json.JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
+        if (!doc.RootElement.TryGetProperty("data", out var data)) return null;
+        string? best = null; double bestSep = double.MaxValue;
+        foreach (var r in data.EnumerateArray())
+        {
+            string id = r.GetProperty("ID").ToString();
+            if (r.TryGetProperty("GAIA", out var ga) && ga.ValueKind == System.Text.Json.JsonValueKind.String && ga.GetString() == gaiaId)
+                return id;
+            double sep = r.TryGetProperty("dstArcSec", out var d) && d.ValueKind == System.Text.Json.JsonValueKind.Number ? d.GetDouble() : double.MaxValue;
+            double gm  = r.TryGetProperty("GAIAmag", out var m) && m.ValueKind == System.Text.Json.JsonValueKind.Number ? m.GetDouble() : double.NaN;
+            if (sep < 2 && double.IsFinite(gm) && Math.Abs(gm - g) < 0.5 && sep < bestSep) { best = id; bestSep = sep; }
+        }
+        return best;
     }
 
     private static async Task<List<(string Toi, string Tic, string Disp, double Ra, double Dec)>> LoadToiListAsync(CancellationToken ct)
@@ -1303,7 +1471,7 @@ public static class FieldScanService
         if (Has("setup change")) return "Check (setup change)";
         if (Has("hazy or blurred")) return "Check (poor frames)";
         if (Has("eclipsing binary")) return "Likely eclipsing binary";
-        if (Has("inside the aperture") || Has("could leak in")) return "Possible blend";
+        if (Has("inside the aperture") || Has("could leak in") || Has("light centre moves")) return "Possible blend";
         if (Has("Gaia flags this star") || Has("Varies outside the dip")) return "Variable star?";
         if (Has("frame edge")) return "Check (edge)";
         return "Candidate";
@@ -1321,13 +1489,15 @@ public static class FieldScanService
     {
         var inv = CultureInfo.InvariantCulture;
         var sb = new StringBuilder();
-        sb.AppendLine("rank,status,gaia_dr3_id,ra_deg,dec_deg,g_mag,bp_rp,depth_ppt,duration_h,start_jd_utc,mid_jd_utc,end_jd_utc,snr,scatter_ppt,star_radius_rsun,implied_radius_rearth,vsx,known_planet,toi,flags");
+        sb.AppendLine("rank,status,gaia_dr3_id,tic_id,ra_deg,dec_deg,g_mag,bp_rp,depth_ppt,duration_h,start_jd_utc,mid_jd_utc,end_jd_utc,snr,scatter_ppt,centroid_shift_east_arcsec,centroid_shift_north_arcsec,centroid_shift_sigma,star_radius_rsun,implied_radius_rearth,vsx,known_planet,toi,flags");
         foreach (var c in cands)
             sb.AppendLine(string.Join(",",
-                c.Rank.ToString(inv), Q(c.Status), c.GaiaId, c.Ra.ToString("F6", inv), c.Dec.ToString("F6", inv),
+                c.Rank.ToString(inv), Q(c.Status), c.GaiaId, c.Tic ?? "", c.Ra.ToString("F6", inv), c.Dec.ToString("F6", inv),
                 c.G.ToString("F3", inv), c.BpRp?.ToString("F3", inv) ?? "", (c.DepthFrac * 1000).ToString("F2", inv),
                 c.DurationH.ToString("F2", inv), c.StartJd.ToString("F5", inv), c.MidJd.ToString("F5", inv), c.EndJd.ToString("F5", inv),
-                c.Snr.ToString("F1", inv), c.NoisePpt.ToString("F2", inv), c.StarRadiusRsun?.ToString("F2", inv) ?? "",
+                c.Snr.ToString("F1", inv), c.NoisePpt.ToString("F2", inv),
+                c.CentroidEastArcsec?.ToString("F3", inv) ?? "", c.CentroidNorthArcsec?.ToString("F3", inv) ?? "", c.CentroidSigma?.ToString("F1", inv) ?? "",
+                c.StarRadiusRsun?.ToString("F2", inv) ?? "",
                 c.PlanetRadiusEarth?.ToString("F1", inv) ?? "", Q(c.VsxName ?? ""), Q(c.KnownPlanet ?? ""), Q(c.Toi ?? ""),
                 Q(string.Join("; ", c.Flags))));
         File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
