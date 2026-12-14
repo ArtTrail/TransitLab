@@ -258,5 +258,21 @@ finally
     var lc = Enumerable.Range(0, 300).Select(i => (i is >= 100 and < 230 ? -0.02 : 0) + 0.004 * Math.Sqrt(-2 * Math.Log(rng.NextDouble())) * Math.Cos(2 * Math.PI * rng.NextDouble())).ToArray();
     double p2p = (double)fs.GetMethod("PointToPointSigma", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [lc])!;
     Check(p2p is > 0.0035 and < 0.0047, $"Field Scan point-to-point noise ignores a long dip (got {p2p:F4})");
+    // Flat-topped (clipped) star cores are caught on float frames with no saturation level.
+    var apMeth = fs.GetMethod("Aperture", BindingFlags.NonPublic | BindingFlags.Static)!;
+    bool FlatTop(double clip)
+    {
+        const int n = 81; var img = new float[n, n]; var raw = new float[n * n];
+        double sg = 8.0 / 2.3548;
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+        {
+            double v = 100 + 60000 * Math.Exp(-((x - 40) * (x - 40) + (y - 40) * (y - 40)) / (2 * sg * sg)) + 10 * Math.Sin(x * 7.1 + y * 3.3);
+            v = Math.Min(v, clip); img[y, x] = (float)v; raw[y * n + x] = (float)v;
+        }
+        var r = apMeth.Invoke(null, [img, raw, n, 40.0, 40.0, 20.0, 24.0, 30.0, 1.0, new float[4000], 8.0])!;
+        return (bool)r.GetType().GetField("Item4")!.GetValue(r)!;
+    }
+    Check(!FlatTop(1e9), "Field Scan leaves an unclipped star alone");
+    Check(FlatTop(30000), "Field Scan sees a clipped (flat-topped) star");
     Console.WriteLine("Field Scan checks passed.");
 }

@@ -243,6 +243,25 @@ public static class FieldScanService
 
         double satAdu = PsfService.EstimateSaturation(firstHdr);
         double gain   = PsfService.GetGain(firstHdr);
+        // Calibrated frames saved as 32/64-bit floats lose the camera's saturation level (the
+        // float range is effectively unlimited). If the header doesn't give one, infer it: data
+        // whose brightest pixel is within the 16-bit range came from a 16-bit camera, so it
+        // saturates at 65535. A flat-topped (clipped) star core is caught as well, either way.
+        bool satUnknown = (firstHdr.GetInt("BITPIX") ?? 16) < 0
+                          && !(firstHdr.GetDouble("SATURATE") is double sc && double.IsFinite(sc) && sc > 0);
+        if (satUnknown)
+        {
+            var px = FitsImageService.Load(frames[frames.Count / 2].Path).Pixels;
+            double maxPx = 0;
+            foreach (var v in px) if (v > maxPx && float.IsFinite(v)) maxPx = v;
+            if (maxPx > 0 && maxPx <= 1.15 * 65535)
+            {
+                satAdu = 65535;
+                Log(log, $"Saturation: the frames are floating-point with no SATURATE keyword; their values fit a 16-bit camera (brightest pixel {maxPx:F0}), so stars above 90% of 65535 are left out. Flat-topped (clipped) stars are also left out.");
+            }
+            else
+                Log(log, $"Saturation: the frames are floating-point with no SATURATE keyword (brightest pixel {maxPx:F0}); stars with flat-topped (clipped) cores are left out.");
+        }
 
         // ── 3. Gaia field ─────────────────────────────────────────────────────
         var refFrame = frames[frames.Count / 2];
@@ -346,7 +365,7 @@ public static class FieldScanService
                     var image2d = new float[height, width];
                     Buffer.BlockCopy(calPix, 0, image2d, 0, calPix.Length * sizeof(float));
 
-                    MeasureFrame(fr, f, image2d, raw, width, height, stars, guide, satAdu, gain, apFactor, out double apR);
+                    MeasureFrame(fr, f, image2d, raw, width, height, stars, guide, satAdu, gain, apFactor, satUnknown, out double apR);
                     apRadii[f] = apR;
                     if (ReferenceEquals(fr, refFrame))
                         lock (refLock) refImage = image2d;
@@ -607,7 +626,7 @@ public static class FieldScanService
     // ── Photometry ────────────────────────────────────────────────────────────
 
     private static void MeasureFrame(Frame fr, int f, float[,] img, float[] raw, int w, int h,
-        List<Star> stars, List<Star> guide, double satAdu, double gain, double? apFactor, out double apR)
+        List<Star> stars, List<Star> guide, double satAdu, double gain, double? apFactor, bool checkFlatTop, out double apR)
     {
         apR = 0;
         var wcs = fr.Wcs!;
@@ -631,11 +650,11 @@ public static class FieldScanService
             double edge = Math.Min(Math.Min(xc, yc), Math.Min(w - 1 - xc, h - 1 - yc));
             lock (s) s.MinEdgePx = Math.Min(s.MinEdgePx, edge);
             if (edge < rOut + 2) continue;
-            var ph = Aperture(img, raw, w, xc, yc, apR, rIn, rOut, gain, buf);
+            var ph = Aperture(img, raw, w, xc, yc, apR, rIn, rOut, gain, buf, checkFlatTop ? fwhm : 0);
             if (ph is null) continue;
             s.F[f] = ph.Value.Flux;
             s.E[f] = ph.Value.Err;
-            if (ph.Value.RawPeak > 0.9 * satAdu) s.Sat[f] = true;
+            if (ph.Value.RawPeak > 0.9 * satAdu || ph.Value.FlatTop) s.Sat[f] = true;
         }
         fr.Good = true;
     }
@@ -696,8 +715,11 @@ public static class FieldScanService
 
     /// <summary>Aperture flux with a 3σ-clipped-mean sky annulus and the Stone error model
     /// (photon + per-pixel sky + sky-level error). Returns null on non-positive flux.</summary>
-    private static (double Flux, double Err, double RawPeak)? Aperture(float[,] img, float[] raw, int w,
-        double xc, double yc, double apR, double rIn, double rOut, double gain, float[] buf)
+    /// <param name="flatTopFwhm">If above 0, also test for a flat-topped (clipped) core: an unclipped
+    /// star of this FWHM has only ~0.32σ²+1 pixels within 5% of its peak; a clipped one has many more
+    /// (WASP-12 field, ASI183 float frames: clipped G 8–9.4 stars 20–160 pixels, unclipped stars ≤ 5).</param>
+    private static (double Flux, double Err, double RawPeak, bool FlatTop)? Aperture(float[,] img, float[] raw, int w,
+        double xc, double yc, double apR, double rIn, double rOut, double gain, float[] buf, double flatTopFwhm = 0)
     {
         int n = 0;
         int ext = (int)Math.Ceiling(rOut) + 1;
@@ -751,9 +773,33 @@ public static class FieldScanService
             }
         }
         if (!(flux > 0)) return null;
+        bool flatTop = false;
+        if (flatTopFwhm > 0)
+        {
+            double pk = double.MinValue;
+            for (int dy = -e2; dy <= e2; dy++)
+                for (int dx = -e2; dx <= e2; dx++)
+                {
+                    double ddx = ix + dx - xc, ddy = iy + dy - yc;
+                    if (ddx * ddx + ddy * ddy <= apR * apR) pk = Math.Max(pk, img[iy + dy, ix + dx]);
+                }
+            if (pk - sky > 50 * Math.Max(sig, 1e-6))
+            {
+                double cut = sky + 0.95 * (pk - sky);
+                int nTop = 0;
+                for (int dy = -e2; dy <= e2; dy++)
+                    for (int dx = -e2; dx <= e2; dx++)
+                    {
+                        double ddx = ix + dx - xc, ddy = iy + dy - yc;
+                        if (ddx * ddx + ddy * ddy <= apR * apR && img[iy + dy, ix + dx] >= cut) nTop++;
+                    }
+                double sgm = flatTopFwhm / 2.3548;
+                flatTop = nTop >= Math.Max(10, 3 * (0.32 * sgm * sgm + 1));
+            }
+        }
         double g = Math.Max(0.1, gain);
         double var = flux / g + area * sig * sig + area * area * sig * sig / Math.Max(kept, 1);
-        return (flux, Math.Sqrt(Math.Max(var, 1e-12)), rawPeak);
+        return (flux, Math.Sqrt(Math.Max(var, 1e-12)), rawPeak, flatTop);
     }
 
     // ── Ensemble ──────────────────────────────────────────────────────────────
