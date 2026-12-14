@@ -172,7 +172,7 @@ public static class AavsoCompService
         }
         else
         {
-            double saturationAdu = PsfService.EstimateSaturation(hdr);
+            double saturationAdu = PsfService.EstimateSaturation(hdr, imageData);
             double gainEPerAdu   = PsfService.GetGain(hdr);
             foreach (var (x, y) in inFrame)
             {

@@ -53,6 +53,41 @@ public static class PsfService
     // ── Header-derived detector parameters ────────────────────────────────────
 
     /// <summary>Detector saturation in ADU, using the same Cecilia convention as EXOTIC.</summary>
+    /// <summary>
+    /// True when the frame is stored as floating-point numbers and the header gives no SATURATE
+    /// level. Such frames (e.g. calibrated frames saved by ccdproc or other calibration software)
+    /// no longer show the camera's limit in their storage type, so it must be read from the pixels.
+    /// </summary>
+    public static bool SaturationUnknownFloat(FitsHeaderService.FitsHeader hdr)
+        => (hdr.GetInt("BITPIX") ?? 16) < 0
+           && !(hdr.GetDouble("SATURATE") is double s && double.IsFinite(s) && s > 0);
+
+    /// <summary>
+    /// Saturation level using the pixels as well as the header. For floating-point frames with no
+    /// SATURATE card whose brightest pixel fits a 16-bit camera (at most 15% above 65535, the
+    /// headroom calibration can add by dividing by a flat), the level is 65535. Measured on an
+    /// ASI183MM 2×2 night (WASP-12, 2025-12-15): raw frames clip at 65504, the calibrated float
+    /// copies at up to 67,073, and the header-only estimate (1e9) let clipped stars through as
+    /// comparison stars. Otherwise the header-only estimate is returned.
+    /// </summary>
+    public static double EstimateSaturation(FitsHeaderService.FitsHeader hdr, float[] pixels)
+    {
+        double sat = EstimateSaturation(hdr);
+        if (!SaturationUnknownFloat(hdr)) return sat;
+        double max = 0;
+        foreach (var v in pixels) if (v > max && float.IsFinite(v)) max = v;
+        return max > 0 && max <= 1.15 * 65535 ? 65535 : sat;
+    }
+
+    public static double EstimateSaturation(FitsHeaderService.FitsHeader hdr, float[,] pixels)
+    {
+        double sat = EstimateSaturation(hdr);
+        if (!SaturationUnknownFloat(hdr)) return sat;
+        double max = 0;
+        foreach (var v in pixels) if (v > max && float.IsFinite(v)) max = v;
+        return max > 0 && max <= 1.15 * 65535 ? 65535 : sat;
+    }
+
     public static double EstimateSaturation(FitsHeaderService.FitsHeader hdr)
     {
         var sat = hdr.GetDouble("SATURATE");

@@ -828,7 +828,7 @@ public static class GaiaCompService
             imageData     = await Task.Run(() => PsfService.ReadFitsPixels(fitsPath), ct);
             if (hdr != null)
             {
-                saturationAdu = PsfService.EstimateSaturation(hdr);
+                saturationAdu = imageData != null ? PsfService.EstimateSaturation(hdr, imageData) : PsfService.EstimateSaturation(hdr);
                 gainEPerAdu   = PsfService.GetGain(hdr);
             }
             if (imageData != null)

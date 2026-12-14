@@ -16,6 +16,11 @@ Check(PsfService.EstimateSaturation(Header(("TELESCOP", " Cecilia "), ("BITPIX",
 Check(PsfService.EstimateSaturation(Header(("TELESCOP", "cecilia"), ("SATURATE", "65535"))) == 4096, "Match EXOTIC's Cecilia convention");
 Check(PsfService.EstimateSaturation(Header(("TELESCOP", "Cecilia"), ("EXOBIN", "2x2"), ("SATURATE", "16384"))) == 16384, "Preserve EXOTIC's summed-pixel saturation");
 Check(PsfService.EstimateSaturation(Header(("BITPIX", "16"))) == 32767, "Keep storage estimate for an unknown detector");
+// Calibrated float frames carry no saturation level: infer a 16-bit camera from the pixels.
+Check(PsfService.EstimateSaturation(Header(("BITPIX", "-32")), new float[] { 100f, 67073f }) == 65535, "Float frame with 16-bit data saturates at 65535");
+Check(PsfService.EstimateSaturation(Header(("BITPIX", "-32")), new float[] { 100f, 250000f }) == 1e9, "Float frame beyond 16-bit range keeps the header estimate");
+Check(PsfService.EstimateSaturation(Header(("BITPIX", "-32"), ("SATURATE", "50000")), new float[] { 100f, 67073f }) == 50000, "A SATURATE card still wins on a float frame");
+Check(PsfService.EstimateSaturation(Header(("BITPIX", "16"), ("BZERO", "32768")), new float[] { 100f, 65504f }) == 65535, "Integer frames are unchanged");
 Check(PsfService.GetGain(Header(("TELESCOP", "Cecilia"))) == 53.6, "Use EXOTIC's Cecilia gain default");
 Check(PsfService.GetGain(Header(("TELESCOP", "Cecilia"), ("EGAIN", "60"))) == 60, "Preserve a valid header gain above the old arbitrary ceiling");
 Check(PsfService.GetGain(Header(("GAIN", "100"))) == 1.0, "Ignore a bare GAIN that is a camera gain setting, not e-/ADU");

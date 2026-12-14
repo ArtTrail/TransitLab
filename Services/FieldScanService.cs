@@ -247,16 +247,15 @@ public static class FieldScanService
         // float range is effectively unlimited). If the header doesn't give one, infer it: data
         // whose brightest pixel is within the 16-bit range came from a 16-bit camera, so it
         // saturates at 65535. A flat-topped (clipped) star core is caught as well, either way.
-        bool satUnknown = (firstHdr.GetInt("BITPIX") ?? 16) < 0
-                          && !(firstHdr.GetDouble("SATURATE") is double sc && double.IsFinite(sc) && sc > 0);
+        bool satUnknown = PsfService.SaturationUnknownFloat(firstHdr);
         if (satUnknown)
         {
             var px = FitsImageService.Load(frames[frames.Count / 2].Path).Pixels;
             double maxPx = 0;
             foreach (var v in px) if (v > maxPx && float.IsFinite(v)) maxPx = v;
-            if (maxPx > 0 && maxPx <= 1.15 * 65535)
+            satAdu = PsfService.EstimateSaturation(firstHdr, px);
+            if (satAdu == 65535)
             {
-                satAdu = 65535;
                 Log(log, $"Saturation: the frames are floating-point with no SATURATE keyword; their values fit a 16-bit camera (brightest pixel {maxPx:F0}), so stars above 90% of 65535 are left out. Flat-topped (clipped) stars are also left out.");
             }
             else
