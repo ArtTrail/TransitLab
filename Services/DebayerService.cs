@@ -56,8 +56,12 @@ public static class DebayerService
     private const string PythonScript = """
 import sys, glob, os
 from pathlib import Path
-from astropy.io import fits
-from colour_demosaicing import demosaicing_CFA_Bayer_bilinear
+try:
+    from astropy.io import fits
+    from colour_demosaicing import demosaicing_CFA_Bayer_bilinear
+except ImportError as e:
+    print(f"MISSING:{e.name or ''}|{e}")
+    sys.exit(3)
 
 src_dir = sys.argv[1]
 out_dir = sys.argv[2]
@@ -143,8 +147,9 @@ print(f"DONE:{written}")
             using var proc = new Process { StartInfo = psi };
             proc.Start();
 
+            var otherStderr = new System.Collections.Generic.List<string>();
             var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-            var stderrTask = ConsumeStderrAsync(proc.StandardError, progress, ct);
+            var stderrTask = ConsumeStderrAsync(proc.StandardError, progress, otherStderr, ct);
             await Task.WhenAll(stdoutTask, stderrTask);
             await proc.WaitForExitAsync(ct);
 
@@ -158,8 +163,9 @@ print(f"DONE:{written}")
                 return new DebayerResult(true, $"Debayered {count} file(s).", outDir, count);
             }
 
-            SessionLogService.Write($"[Debayer] ✗  unexpected output: {output}");
-            return new DebayerResult(false, $"Debayering failed — unexpected output: {output}", outDir, 0);
+            var failure = DescribeFailure(pythonExe, proc.ExitCode, output, otherStderr);
+            SessionLogService.Write($"[Debayer] ✗  {failure}");
+            return new DebayerResult(false, $"Debayering failed — {failure}", outDir, 0);
         }
         finally
         {
@@ -167,7 +173,47 @@ print(f"DONE:{written}")
         }
     }
 
-    private static async Task ConsumeStderrAsync(StreamReader stderr, IProgress<Progress>? progress, CancellationToken ct)
+    /// <summary>
+    /// Turns a run that didn't end in DONE into a message that names the cause: a missing
+    /// Python library (with the command that installs it), or else Python's own error text
+    /// and exit code, which used to be thrown away.
+    /// </summary>
+    internal static string DescribeFailure(string pythonExe, int exitCode, string stdout,
+        System.Collections.Generic.IReadOnlyList<string> otherStderr)
+    {
+        var missing = stdout.Split('\n').Select(l => l.Trim())
+            .FirstOrDefault(l => l.StartsWith("MISSING:", StringComparison.Ordinal));
+        if (missing is not null)
+        {
+            var body   = missing[8..];
+            var bar    = body.IndexOf('|');
+            var module = (bar >= 0 ? body[..bar] : body).Trim();
+            var detail = bar >= 0 ? body[(bar + 1)..].Trim() : "";
+            var top    = module.Split('.')[0];
+            var package = top switch
+            {
+                "colour_demosaicing" => "colour-demosaicing",
+                "colour"             => "colour-science",
+                ""                   => "",
+                _                    => top,
+            };
+            if (package.Length == 0)
+                return $"the Python at {pythonExe} could not load a library it needs ({detail}).";
+            return $"the Python at {pythonExe} is missing the \"{package}\" library ({detail}). " +
+                   $"Install it with: \"{pythonExe}\" -m pip install {package}";
+        }
+
+        // Keep the end of Python's error output: a traceback's last lines name the error.
+        var tail = otherStderr.Where(l => !string.IsNullOrWhiteSpace(l)).TakeLast(12).ToList();
+        var parts = new System.Collections.Generic.List<string> { $"Python exited with code {exitCode}" };
+        if (tail.Count > 0) parts.Add("Python reported:\n" + string.Join("\n", tail));
+        if (!string.IsNullOrWhiteSpace(stdout)) parts.Add("output: " + stdout);
+        if (tail.Count == 0 && string.IsNullOrWhiteSpace(stdout)) parts.Add("no output");
+        return string.Join(". ", parts);
+    }
+
+    private static async Task ConsumeStderrAsync(StreamReader stderr, IProgress<Progress>? progress,
+        System.Collections.Generic.List<string> otherLines, CancellationToken ct)
     {
         int total = 0, done = 0;
         string? line;
@@ -184,6 +230,10 @@ print(f"DONE:{written}")
                 done++;
                 progress?.Report(new Progress(done, total, trimmed));
                 SessionLogService.Write($"[Debayer] {trimmed}");
+            }
+            else
+            {
+                otherLines.Add(line.TrimEnd());
             }
         }
     }

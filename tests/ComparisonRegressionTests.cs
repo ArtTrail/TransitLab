@@ -241,6 +241,42 @@ finally
     try { Directory.Delete(dbRoot, true); } catch { }
 }
 
+// ── TransitLab debayering: a failure names its cause ─────────────────────────
+{
+    var describe = typeof(DebayerService).GetMethod("DescribeFailure", BindingFlags.NonPublic | BindingFlags.Static)!;
+    string Describe(string stdout, params string[] stderr) =>
+        (string)describe.Invoke(null, ["/home/u/env/bin/python3", 1, stdout, stderr.ToList()])!;
+    var miss = Describe("MISSING:colour_demosaicing|No module named 'colour_demosaicing'");
+    Check(miss.Contains("\"colour-demosaicing\" library") && miss.Contains("\"/home/u/env/bin/python3\" -m pip install colour-demosaicing"),
+        "Missing colour_demosaicing names the pip package and command");
+    Check(Describe("MISSING:colour.utilities|No module named 'colour'").Contains("pip install colour-science"), "Missing colour maps to colour-science");
+    Check(Describe("MISSING:astropy.io|No module named 'astropy'").Contains("pip install astropy"), "Missing astropy");
+    var crash = Describe("", "Traceback (most recent call last):", "  File \"x.py\", line 9", "PermissionError: [Errno 13] Permission denied: '/media/x/Debayered'");
+    Check(crash.Contains("exited with code 1") && crash.Contains("PermissionError"), "A crash keeps Python's own error text");
+    Check(Describe("").Contains("no output"), "A silent failure says so");
+
+    // End to end: a bare Python with no libraries (a fresh venv in a temp folder).
+    var venv = Path.Combine(Path.GetTempPath(), "tl_debayer_venv_" + Guid.NewGuid().ToString("N"));
+    var src  = Path.Combine(Path.GetTempPath(), "tl_debayer_src_" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        Directory.CreateDirectory(src);
+        var mk = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("py", ["-3.12", "-m", "venv", "--without-pip", venv]) { UseShellExecute = false })!;
+        mk.WaitForExit();
+        var bare = Path.Combine(venv, "Scripts", "python.exe");
+        Check(File.Exists(bare), "Test venv created");
+        var r = await DebayerService.DebayerDirectoryAsync(src, "", bare);
+        Check(!r.Success && r.Message.Contains("missing the \"astropy\" library") && r.Message.Contains("-m pip install astropy"),
+            $"Bare Python reports the missing library: {r.Message}");
+        Console.WriteLine("Debayer failure-message checks passed.");
+    }
+    finally
+    {
+        try { Directory.Delete(venv, true); } catch { }
+        try { Directory.Delete(src, true); } catch { }
+    }
+}
+
 // ── Field Scan (#11) ──────────────────────────────────────────────────────────
 {
     var fs = typeof(FieldScanService);
