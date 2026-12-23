@@ -74,6 +74,8 @@
                 <MenuItem Header="Previous Versions"
                           Click="OnPreviousVersionsClick"/>
                 <Separator/>
+                <MenuItem Header="Support"
+                          Click="OnSupportClick"/>
                 <MenuItem Header="Submit Feedback"
                           Click="OnBugReportClick"/>
                 <Separator/>

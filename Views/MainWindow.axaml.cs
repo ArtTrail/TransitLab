@@ -213,6 +213,22 @@ public partial class MainWindow : Window
         win.Show(this);
     }
 
+    // Issue #93: Help → Support.
+    private void OnSupportClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var win = new Window
+        {
+            Title                 = "Support",
+            Width                 = 500,
+            SizeToContent         = Avalonia.Controls.SizeToContent.Height,
+            MinWidth              = 360,
+            CanResize             = true,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content               = new SupportView(),
+        };
+        win.Show(this);
+    }
+
     private void OnAboutClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         // Content (logo, Acknowledgements, License) has grown long enough that SizeToContent
