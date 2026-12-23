@@ -483,9 +483,7 @@ public partial class ResultsViewModel : ViewModelBase
                 siteId, equipId, obscode, CancellationToken.None);
 
             EwStatus = msg;
-            SessionLogService.Write(ok
-                ? $"[AAVSO Upload] ✓  {msg}"
-                : $"[AAVSO Upload] ✗  {msg}");
+            SessionLogService.Write($"[AAVSO Upload] {msg}");   // msg carries its own ✓/⚠/✗ mark
             if (ok) RecordSubmissionFunc?.Invoke();
         }
         finally

@@ -38,30 +38,80 @@ public sealed class AavsoExositeService : IDisposable
 
     // ── HTTP helpers ──────────────────────────────────────────────────────────
 
-    private static string Redact(string key, string value) =>
-        key.Equals("password", StringComparison.OrdinalIgnoreCase) ? "[REDACTED]" : value;
+    // Issue #99: the diagnostics log is a file users send to other people, so secrets in form
+    // fields are never written: the password at all, CSRF tokens only as present/missing.
+    public static string Redact(string key, string value) =>
+        key.Equals("password", StringComparison.OrdinalIgnoreCase) ? "[REDACTED]"
+        : key.Contains("csrf", StringComparison.OrdinalIgnoreCase) ? (string.IsNullOrEmpty(value) ? "[missing]" : "[present]")
+        : value;
 
-    private static async Task LogResponseAsync(HttpResponseMessage r, bool logBody = false)
+    /// <summary>A Set-Cookie value with the cookie's value hidden and its attributes kept:
+    /// "app1_session=abc; expires=…; Path=/" → "app1_session=[REDACTED]; expires=…; Path=/".</summary>
+    public static string RedactSetCookie(string setCookie)
+    {
+        int semi = setCookie.IndexOf(';');
+        string first = semi < 0 ? setCookie : setCookie[..semi];
+        string rest  = semi < 0 ? "" : setCookie[semi..];
+        int eq = first.IndexOf('=');
+        return eq < 0 ? setCookie : first[..(eq + 1)] + "[REDACTED]" + rest;
+    }
+
+    // Response headers worth a line in the log; the rest (CF-Ray, ETag, Alt-Svc, HSTS, …) is
+    // boilerplate that buried the useful lines.
+    private static readonly HashSet<string> LoggedHeaders = new(StringComparer.OrdinalIgnoreCase)
+        { "Location", "Content-Type", "Content-Length", "Set-Cookie", "Retry-After",
+          "x-ratelimit-remaining", "x-ratelimit-limit", "x-ratelimit-reset" };
+
+    private static async Task LogResponseAsync(HttpResponseMessage r, bool logPageSummary = false)
     {
         try
         {
             SessionLogService.Write($"[AAVSO HTTP] <-- {(int)r.StatusCode} {r.ReasonPhrase}  final-url: {r.RequestMessage?.RequestUri}");
-            foreach (var h in r.Headers)
-                SessionLogService.Write($"[AAVSO HTTP]     header: {h.Key} = {string.Join(", ", h.Value)}");
-            foreach (var h in r.Content.Headers)
-                SessionLogService.Write($"[AAVSO HTTP]     content-header: {h.Key} = {string.Join(", ", h.Value)}");
-            if (logBody)
+            int skipped = 0;
+            foreach (var h in r.Headers.Concat(r.Content.Headers))
             {
-                var body = await r.Content.ReadAsStringAsync();
-                SessionLogService.Write($"[AAVSO HTTP]     body ({body.Length} chars):");
-                SessionLogService.Write(body);
+                if (!LoggedHeaders.Contains(h.Key)) { skipped++; continue; }
+                foreach (var v in h.Value)
+                    SessionLogService.Write($"[AAVSO HTTP]     {h.Key}: " +
+                        (h.Key.Equals("Set-Cookie", StringComparison.OrdinalIgnoreCase) ? RedactSetCookie(v) : v));
             }
+            if (skipped > 0) SessionLogService.Write($"[AAVSO HTTP]     ({skipped} other headers not logged)");
+            if (logPageSummary)
+                SessionLogService.Write($"[AAVSO HTTP]     page: {PageSummary(await r.Content.ReadAsStringAsync())}");
         }
         catch (Exception ex)
         {
             SessionLogService.Write($"[AAVSO HTTP]     (failed to log response: {ex.Message})");
         }
     }
+
+    /// <summary>
+    /// A short, safe description of an HTML page for the log: its title and the visible text of any
+    /// error/alert elements, capped — never the whole page (60 KB, with tokens in hidden inputs).
+    /// </summary>
+    public static string PageSummary(string html, int cap = 400)
+    {
+        try
+        {
+            var doc = new HtmlDocument();
+            doc.LoadHtml(html);
+            var title = HtmlEntity.DeEntitize(doc.DocumentNode.SelectSingleNode("//title")?.InnerText ?? "").Trim();
+            var alerts = (doc.DocumentNode.SelectNodes(
+                    "//*[@role='alert' or contains(@class,'ulp-') and contains(@class,'error') " +
+                    "or contains(concat(' ',normalize-space(@class),' '),' alert ') or contains(@class,'alert-') " +
+                    "or contains(concat(' ',normalize-space(@class),' '),' errorlist ')]")
+                    ?? Enumerable.Empty<HtmlNode>())
+                .Select(n => System.Text.RegularExpressions.Regex.Replace(HtmlEntity.DeEntitize(n.InnerText), @"\s+", " ").Trim())
+                .Where(t => t.Length > 0).Distinct().ToList();
+            var s = $"title=\"{title}\"" + (alerts.Count > 0 ? $", alerts: {string.Join(" | ", alerts)}" : ", no alert text") +
+                    $" ({html.Length} chars)";
+            return s.Length <= cap ? s : s[..cap] + "…";
+        }
+        catch (Exception ex) { return $"(could not read page: {ex.Message})"; }
+    }
+
+    /// <summary>"email" or "username (no @)" — what kind of entry the login used (issue #99).</summary>
+    public static string EntryKind(string entry) => entry.Contains('@') ? "email" : "username (no @)";
 
     private async Task<(string Html, string Url)> GetAsync(string url, CancellationToken ct)
     {
@@ -237,11 +287,15 @@ public sealed class AavsoExositeService : IDisposable
     public async Task<(bool Success, string Message, List<AavsoSiteEquip> Sites, List<AavsoSiteEquip> Equips)>
         LoginAsync(string username, string password, Action<string> status, CancellationToken ct)
     {
+        // Which step is running, for the log when one fails (issue #99): a timeout or a 5xx at
+        // step 1 is a different problem from a credential rejection at step 2.
+        string step = "step 1 (apps.aavso.org)";
         try
         {
             const string loginUrl  = "https://apps.aavso.org/accounts/login/?next=/exosite/submit";
             const string submitUrl = "https://apps.aavso.org/exosite/submit";
 
+            SessionLogService.Write($"[AAVSO Login] Starting login; entry looks like: {EntryKind(username)}");
             status("⟳  Step 1/2: Connecting to AAVSO…");
             var (html, url) = await GetAsync(loginUrl, ct);
 
@@ -256,6 +310,7 @@ public sealed class AavsoExositeService : IDisposable
             // Auth0 login page
             if (url.Contains("auth.aavso.org"))
             {
+                step = "step 2 (auth.aavso.org credentials)";
                 var action = ParseFormAction(html, url) ?? url;
                 var data   = ParseFormInputs(html);
                 data["username"] = username;
@@ -267,8 +322,10 @@ public sealed class AavsoExositeService : IDisposable
                 {
                     var (code, text) = ParseAuth0Error(html);
                     SessionLogService.Write(
-                        $"[AAVSO Login] Auth0 rejected login: HTTP {loginStatus}, " +
-                        $"error-code=\"{code}\", message=\"{text}\"");
+                        $"[AAVSO Login] Rejected by AAVSO at {step}: HTTP {loginStatus}, " +
+                        $"error-code=\"{code}\", message=\"{text}\", entry looks like: {EntryKind(username)}");
+                    if (code.Length == 0 && text.Length == 0)
+                        SessionLogService.Write($"[AAVSO Login]     page: {PageSummary(html)}");
                     return (false, LoginFailureMessage(code, text, username), [], []);
                 }
 
@@ -280,7 +337,10 @@ public sealed class AavsoExositeService : IDisposable
                     {
                         var (code, text) = ParseAuth0Error(html);
                         SessionLogService.Write(
-                            $"[AAVSO Login] Auth0 rejected login: error-code=\"{code}\", message=\"{text}\"");
+                            $"[AAVSO Login] Rejected by AAVSO at {step}: HTTP 200 (login page shown again), " +
+                            $"error-code=\"{code}\", message=\"{text}\", entry looks like: {EntryKind(username)}");
+                        if (code.Length == 0 && text.Length == 0)
+                            SessionLogService.Write($"[AAVSO Login]     page: {PageSummary(html)}");
                         return (false, LoginFailureMessage(code, text, username), [], []);
                     }
 
@@ -293,11 +353,21 @@ public sealed class AavsoExositeService : IDisposable
                 }
             }
 
+            step = "step 3 (submit page)";
             status("⟳  Step 2/2: Fetching site and equipment lists…");
             var (submitHtml, submitUrl2) = await GetAsync(submitUrl, ct);
 
             if (submitUrl2.Contains("auth.aavso.org"))
-                return (false, "✗  Authentication failed — could not access submit page", [], []);
+            {
+                var (code, text) = ParseAuth0Error(submitHtml);
+                SessionLogService.Write(
+                    $"[AAVSO Login] FAILED at {step}: sent back to the AAVSO login page, " +
+                    $"error-code=\"{code}\", message=\"{text}\", entry looks like: {EntryKind(username)}");
+                SessionLogService.Write($"[AAVSO Login]     page: {PageSummary(submitHtml)}");
+                return (false, code.Length > 0 || text.Length > 0
+                    ? LoginFailureMessage(code, text, username)
+                    : "✗  Authentication failed — could not access submit page", [], []);
+            }
 
             var sites  = ParseSelect(submitHtml, "site");
             var equips = ParseSelect(submitHtml, "equipment");
@@ -315,7 +385,7 @@ public sealed class AavsoExositeService : IDisposable
         }
         catch (Exception ex)
         {
-            SessionLogService.Write($"[AAVSO Login] FAILED — {ex.GetType().Name}: {ex.Message}");
+            SessionLogService.Write($"[AAVSO Login] FAILED at {step} — {ex.GetType().Name}: {ex.Message}");
             return (false, $"✗  {ex.GetType().Name}: {ex.Message}", [], []);
         }
     }
@@ -327,11 +397,13 @@ public sealed class AavsoExositeService : IDisposable
         string siteId, string equipId,
         string obscode, CancellationToken ct)
     {
+        string step = "GET submit page";
         try
         {
             const string submitUrl = "https://apps.aavso.org/exosite/submit";
 
             var (html, _) = await GetAsync(submitUrl, ct);
+            step = "multipart POST";
             var inputs    = ParseFormInputs(html);
             var csrf      = inputs.TryGetValue("csrfmiddlewaretoken", out var c) ? c : "";
 
@@ -340,7 +412,7 @@ public sealed class AavsoExositeService : IDisposable
 
             SessionLogService.Write($"[AAVSO HTTP] --> POST {submitUrl}  (multipart upload)");
             SessionLogService.Write($"[AAVSO HTTP]     hidden inputs seen on submit page: {string.Join(", ", inputs.Keys)}");
-            SessionLogService.Write($"[AAVSO HTTP]     csrfmiddlewaretoken={csrf}  site={siteId}  equipment={equipId}  obscode={obscode}");
+            SessionLogService.Write($"[AAVSO HTTP]     csrfmiddlewaretoken={Redact("csrfmiddlewaretoken", csrf)}  site={siteId}  equipment={equipId}  obscode={obscode}");
             SessionLogService.Write($"[AAVSO HTTP]     report={reportName} ({reportBytes.Length} bytes)  image={(string.IsNullOrEmpty(lcPath) || !File.Exists(lcPath) ? "(none)" : Path.GetFileName(lcPath))}");
 
             var form = new MultipartFormDataContent();
@@ -366,7 +438,7 @@ public sealed class AavsoExositeService : IDisposable
             req.Content = form;
 
             var resp = await _http.SendAsync(req, ct);
-            await LogResponseAsync(resp, logBody: true);
+            await LogResponseAsync(resp, logPageSummary: true);
             resp.EnsureSuccessStatusCode();
 
             var finalUrl = resp.RequestMessage?.RequestUri?.ToString() ?? submitUrl;
@@ -398,6 +470,7 @@ public sealed class AavsoExositeService : IDisposable
         }
         catch (Exception ex)
         {
+            SessionLogService.Write($"[AAVSO Upload] FAILED at {step} — {ex.GetType().Name}: {ex.Message}");
             return (false, $"✗  Upload failed: {ex.Message}");
         }
     }

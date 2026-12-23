@@ -492,3 +492,24 @@ finally
           "StarFix server: a 1.2.0 solver is used in server mode");
     Console.WriteLine("StarFix server-mode checks passed.");
 }
+
+// Issue #99: AAVSO diagnostics logging — redaction and page summaries.
+{
+    Check(AavsoExositeService.RedactSetCookie("app1_session=abc123def; expires=Thu, 08 Jan 2027 00:00:00 GMT; HttpOnly; Path=/")
+          == "app1_session=[REDACTED]; expires=Thu, 08 Jan 2027 00:00:00 GMT; HttpOnly; Path=/", "AAVSO log: Set-Cookie value hidden, attributes kept");
+    Check(AavsoExositeService.RedactSetCookie("token=xyz") == "token=[REDACTED]", "AAVSO log: Set-Cookie without attributes");
+    Check(AavsoExositeService.Redact("password", "hunter2") == "[REDACTED]", "AAVSO log: password redacted");
+    Check(AavsoExositeService.Redact("csrfmiddlewaretoken", "tok") == "[present]" && AavsoExositeService.Redact("csrfmiddlewaretoken", "") == "[missing]",
+          "AAVSO log: CSRF token logged as present/missing");
+    Check(AavsoExositeService.Redact("username", "a@b.c") == "a@b.c", "AAVSO log: ordinary fields unchanged");
+    Check(AavsoExositeService.EntryKind("me@example.com") == "email" && AavsoExositeService.EntryKind("ATRA") == "username (no @)", "AAVSO log: entry kind");
+    var page = "<html><head><title>Log in | AAVSO</title></head><body><input type=hidden name=csrfmiddlewaretoken value=SECRETTOKEN>" +
+               "<div role=\"alert\">  Something   went wrong </div><span class=\"ulp-input-error-message\">Wrong email or password</span>" +
+               new string('x', 60000) + "</body></html>";
+    var sum = AavsoExositeService.PageSummary(page);
+    Check(sum.Contains("title=\"Log in | AAVSO\"") && sum.Contains("Something went wrong") && sum.Contains("Wrong email or password"),
+          $"AAVSO log: page summary has title and alerts ({sum})");
+    Check(!sum.Contains("SECRETTOKEN") && sum.Length <= 401, "AAVSO log: page summary is short and carries no hidden-input values");
+    Check(AavsoExositeService.PageSummary("<html><title>x</title></html>").Contains("no alert text"), "AAVSO log: page with no alerts");
+    Console.WriteLine("AAVSO logging checks passed.");
+}
