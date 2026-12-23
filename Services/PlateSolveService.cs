@@ -809,28 +809,88 @@ else:
             .Concat(Directory.GetFiles(dir, "*.fts", SearchOption.TopDirectoryOnly))
             .Concat(Directory.GetFiles(dir, "*.fz",  SearchOption.TopDirectoryOnly))
             .Where(f => excludedSet is null || !excludedSet.Contains(f))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
+            .ToArray();
         if (files.Length == 0) return new Result(false, "No FITS files found in directory.");
+        // Issue #102: time order, so the server can carry each frame's solution into the next.
+        files = files.OrderBy(StarFixServerSession.FrameTime).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
 
         SessionLogService.Write($"[PlateSolve/StarFix] Starting all-frames solve in: {dir}  ({files.Length} files)");
         int solved = 0, failed = 0;
         string firstSolvedPath = "";
-        for (int i = 0; i < files.Length; i++)
+        var radiusDeg = config.SearchRadius / 60.0;
+        var sw = Stopwatch.StartNew();
+
+        // One persistent solve.exe --server process for the run. If it can't be started, or stops
+        // answering (an older StarFix without --server, or a crash), the remaining frames fall back
+        // to one process per frame, as before.
+        // Only with StarFix ≥ 1.2.0: older solvers' server mode gives degraded solutions (see
+        // StarFixServerSession.SupportsTrackModeAsync).
+        var solveExe = StarFixService.SolveExePath(config.StarFixExePath);
+        StarFixServerSession? server = null;
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            progress?.Report($"⟳  Solving {i + 1}/{files.Length}…  ({solved} solved, {failed} failed so far)");
-            var r = await SolveWithStarFixAsync(files[i], config, null, ct);
-            if (r.Success)
+            if (files.Length > 1 && await StarFixServerSession.SupportsTrackModeAsync(solveExe, ct))
             {
-                solved++;
-                if (firstSolvedPath.Length == 0) firstSolvedPath = files[i];
+                server = new StarFixServerSession();
+                try { server.Start(solveExe, StarFixCatalogDir); }
+                catch (Exception ex)
+                {
+                    SessionLogService.Write($"[PlateSolve/StarFix] Could not start the solver in server mode ({ex.Message}) — solving one process per frame.");
+                    await server.DisposeAsync(); server = null;
+                }
             }
-            else
+            else if (files.Length > 1)
             {
-                failed++;
-                SessionLogService.Write($"[PlateSolve/StarFix] ✗  {Path.GetFileName(files[i])} — {r.Message}");
+                SessionLogService.Write("[PlateSolve/StarFix] This StarFix solver predates 1.2.0 — solving one process per frame. " +
+                                        "Updating StarFix makes Solve All Frames several times faster.");
+            }
+
+            for (int i = 0; i < files.Length; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                progress?.Report($"⟳  Solving {i + 1}/{files.Length}…  ({solved} solved, {failed} failed so far)");
+                bool ok; string msg;
+                if (server is not null)
+                {
+                    var fr = await server.SolveAsync(files[i], config.Ra, config.Dec, radiusDeg, ct);
+                    if (!fr.Ok && !server.IsRunning)
+                    {
+                        SessionLogService.Write($"[PlateSolve/StarFix] Solver process stopped ({fr.Message}) — solving the remaining frames one process per frame.");
+                        await server.DisposeAsync(); server = null;
+                        var r1 = await SolveWithStarFixAsync(files[i], config, null, ct);
+                        ok = r1.Success; msg = r1.Message;
+                    }
+                    else
+                    {
+                        ok = fr.Ok;
+                        msg = fr.Message;
+                        if (ok)
+                            SessionLogService.Write($"[PlateSolve/StarFix] ✓  {Path.GetFileName(files[i])} — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px, WCS written.");
+                    }
+                }
+                else
+                {
+                    var r = await SolveWithStarFixAsync(files[i], config, null, ct);
+                    ok = r.Success; msg = r.Message;
+                }
+
+                if (ok)
+                {
+                    solved++;
+                    if (firstSolvedPath.Length == 0) firstSolvedPath = files[i];
+                }
+                else
+                {
+                    failed++;
+                    SessionLogService.Write($"[PlateSolve/StarFix] ✗  {Path.GetFileName(files[i])} — {msg}");
+                }
             }
         }
+        finally
+        {
+            if (server is not null) await server.DisposeAsync();
+        }
+        SessionLogService.Write($"[PlateSolve/StarFix] {files.Length} frames in {sw.Elapsed.TotalSeconds:F1} s ({sw.Elapsed.TotalSeconds / files.Length:F2} s/frame).");
 
         bool partial = solved > 0 && failed > 0;
         string summary = (solved, failed) switch

@@ -476,3 +476,19 @@ finally
     }
     Console.WriteLine("SIP / WCS checks passed.");
 }
+
+// Issue #102: StarFix server mode — reply parsing and the solver-capability test.
+{
+    var ok = StarFixServerSession.ParseResponse("{\"ok\": true, \"num_detected\": 49, \"num_matched\": 48, \"rms_pixels\": 1.81, \"summary\": {\"pixel_scale_arcsec\": 0.2585}}");
+    Check(ok.Ok && ok.Matched == 48 && ok.Detected == 49 && Math.Abs(ok.RmsPixels - 1.81) < 1e-9 && Math.Abs(ok.PixelScaleArcsec - 0.2585) < 1e-9,
+          "StarFix server: a solved reply is read");
+    var bad = StarFixServerSession.ParseResponse("{\"ok\": false, \"error\": \"Too few stars\"}");
+    Check(!bad.Ok && bad.Message == "Too few stars", "StarFix server: a failed reply keeps the solver's error");
+    var junk = StarFixServerSession.ParseResponse("Traceback (most recent call last):");
+    Check(!junk.Ok && junk.Message.StartsWith("unreadable reply"), "StarFix server: a non-JSON line is a failed frame, not a crash");
+    Check(!StarFixServerSession.HelpShowsTrackMode("usage: solve [-h] [--ra RA] [--json] [--server] [file]"),
+          "StarFix server: a pre-1.2.0 solver (no --sip) is not used in server mode");
+    Check(StarFixServerSession.HelpShowsTrackMode("usage: solve [-h] [--json] [--server] [--sip | --no-sip] [file]"),
+          "StarFix server: a 1.2.0 solver is used in server mode");
+    Console.WriteLine("StarFix server-mode checks passed.");
+}
