@@ -64,7 +64,7 @@ public partial class ResultsView : UserControl
 
     private void OnHelpSubmitResults_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("Submit Results",
-            "AAVSO Login — enter your AAVSO username and password and click Login before uploading. 'Save password' stores your credentials locally so you don't need to re-enter them each session.\n\n" +
+            "AAVSO Login — enter your AAVSO email address (the email you log in to aavso.org with) and password and click Login before uploading. 'Save password' stores your credentials locally so you don't need to re-enter them each session.\n\n" +
             "AAVSO Exoplanet (exosite) — uploads your EXOTIC report file and light curve image directly to the AAVSO Exoplanet Watch database.\n\n" +
             "  • Site — select the observatory site registered in your AAVSO account that matches where the observation was made.\n\n" +
             "  • Equipment Package — select the camera/telescope combination registered in your AAVSO account for this observation.\n\n" +

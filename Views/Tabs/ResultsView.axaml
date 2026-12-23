@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TransitLab.ViewModels"
              x:Class="TransitLab.Views.Tabs.ResultsView"
@@ -197,11 +197,12 @@
 
                         <!-- Credentials row -->
                         <WrapPanel Orientation="Horizontal" ItemHeight="36">
-                            <TextBlock Text="AAVSO Username:"
+                            <TextBlock Text="AAVSO Email:"
                                        VerticalAlignment="Center"
                                        Margin="0,0,6,0"/>
                             <TextBox Text="{Binding AavsoUsername}"
-                                     Width="200"
+                                     MinWidth="320"
+                                     Watermark="email address used to log in to aavso.org"
                                      VerticalAlignment="Center"
                                      Margin="0,0,8,0"/>
                             <TextBlock Text="Password:"

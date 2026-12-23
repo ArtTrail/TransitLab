@@ -92,6 +92,84 @@ public sealed class AavsoExositeService : IDisposable
                 r.RequestMessage?.RequestUri?.ToString() ?? url);
     }
 
+    /// <summary>
+    /// Posts the Auth0 login form without throwing on 4xx responses: a rejected login
+    /// answers with HTTP 400 and the login page drawn again with the reason in it.
+    /// </summary>
+    private async Task<(string Html, string Url, HttpStatusCode Status)> PostLoginFormAsync(
+        string url, IEnumerable<KeyValuePair<string, string>> data,
+        string referer, CancellationToken ct)
+    {
+        var dataList = data.ToList();
+        SessionLogService.Write($"[AAVSO HTTP] --> POST {url}  (referer: {referer})");
+        foreach (var kv in dataList)
+            SessionLogService.Write($"[AAVSO HTTP]     {kv.Key} = {Redact(kv.Key, kv.Value)}");
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        req.Headers.Referrer     = new Uri(referer);
+        req.Content              = new FormUrlEncodedContent(dataList);
+        var r = await _http.SendAsync(req, ct);
+        await LogResponseAsync(r);
+        return (await r.Content.ReadAsStringAsync(ct),
+                r.RequestMessage?.RequestUri?.ToString() ?? url,
+                r.StatusCode);
+    }
+
+    // ── Auth0 login error helpers ─────────────────────────────────────────────
+
+    /// <summary>
+    /// Reads the error code and message that Auth0 draws into the login page
+    /// (data-error-code on the error element and the .ulp-input-error-message text).
+    /// </summary>
+    public static (string? ErrorCode, string? Message) ParseAuth0Error(string html)
+    {
+        if (string.IsNullOrEmpty(html)) return (null, null);
+
+        var doc = new HtmlDocument();
+        doc.LoadHtml(html);
+
+        string? errorCode = null;
+        string? message   = null;
+
+        var errorNode = doc.DocumentNode.SelectSingleNode("//*[@data-error-code]");
+        if (errorNode is not null)
+        {
+            errorCode = errorNode.GetAttributeValue("data-error-code", "").Trim();
+            if (errorCode.Length == 0) errorCode = null;
+            var text = HtmlEntity.DeEntitize(errorNode.InnerText).Trim();
+            if (text.Length > 0) message = text;
+        }
+
+        if (message is null)
+        {
+            var msgNode = doc.DocumentNode.SelectSingleNode(
+                "//*[contains(concat(' ', normalize-space(@class), ' '), ' ulp-input-error-message ')]");
+            if (msgNode is not null)
+            {
+                var text = HtmlEntity.DeEntitize(msgNode.InnerText).Trim();
+                if (text.Length > 0) message = text;
+            }
+        }
+
+        return (errorCode, message);
+    }
+
+    /// <summary>
+    /// Builds the status line shown when Auth0 rejects a login, with a hint when
+    /// the entered value is not an email address (AAVSO logins use the email address)
+    /// or when the rejection is a CAPTCHA challenge.
+    /// </summary>
+    public static string BuildLoginErrorMessage(string username, string? errorCode, string? auth0Message)
+    {
+        var message = $"✗  Login failed — AAVSO says: {(auth0Message ?? "incorrect email or password")}";
+        if (!string.IsNullOrWhiteSpace(username) && !username.Contains('@'))
+            message += ". AAVSO logins use your EMAIL ADDRESS, not your username";
+        if (!string.IsNullOrEmpty(errorCode) &&
+            errorCode.Contains("captcha", StringComparison.OrdinalIgnoreCase))
+            message += ". Log in once in a browser to clear the CAPTCHA";
+        return message;
+    }
+
     // ── HTML helpers ──────────────────────────────────────────────────────────
 
     private static Dictionary<string, string> ParseFormInputs(string html)
@@ -191,12 +269,21 @@ public sealed class AavsoExositeService : IDisposable
             {
                 var action = ParseFormAction(html, url) ?? url;
                 var data   = ParseFormInputs(html);
+                HttpStatusCode loginStatus;
                 data["username"] = username;
                 data["password"] = password;
-                (html, url) = await PostFormAsync(action, data, url, ct);
+                (html, url, loginStatus) = await PostLoginFormAsync(action, data, url, ct);
 
                 if (url.Contains("auth.aavso.org"))
                 {
+                    var (errorCode, auth0Message) = ParseAuth0Error(html);
+                    if (errorCode is not null || auth0Message is not null || (int)loginStatus >= 400)
+                    {
+                        SessionLogService.Write(
+                            $"[AAVSO Login] Auth0 rejected the login — status: {(int)loginStatus} {loginStatus}, error-code: {errorCode ?? "(none)"}, message: {auth0Message ?? "(none)"}");
+                        return (false, BuildLoginErrorMessage(username, errorCode, auth0Message), [], []);
+                    }
+
                     var lower = html.ToLowerInvariant();
                     if (url.Contains("error") || lower.Contains("wrong") ||
                         lower.Contains("invalid") || lower.Contains("incorrect"))

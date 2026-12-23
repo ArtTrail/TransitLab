@@ -278,7 +278,7 @@
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="EXOTIC fits the light curve using nested sampling (Ultranest or Dynesty) — a Bayesian method that maps the full probability distribution of each parameter rather than finding a single best-fit value. The result is a range of plausible solutions; EXOTIC reports the median and 1σ credible interval. Tighter, cleaner data produces narrower intervals and more consistent results; noisier data produces wider intervals."/>
             <TextBlock TextWrapping="Wrap" Text="• The lower panel provides direct upload to AAVSO:"/>
             <TextBlock TextWrapping="Wrap" Margin="14,4,0,0" FontWeight="SemiBold" Text="Login"/>
-            <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Enter your AAVSO username and password and click Login. Tick 'Save password' to remember it between sessions."/>
+            <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Enter your AAVSO email address (the email you log in to aavso.org with) and password and click Login. Tick 'Save password' to remember it between sessions."/>
             <TextBlock TextWrapping="Wrap" Margin="14,4,0,0" FontWeight="SemiBold" Text="AAVSO Exoplanet  (exosite)"/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="The report file and light curve image are detected automatically. Select Site and Equipment Package, tick 'I accept the GDPR terms', then click Upload to AAVSO Exoplanet. A confirmed upload is recorded automatically in the History tab."/>
             <TextBlock TextWrapping="Wrap" Margin="14,4,0,0" FontWeight="SemiBold" Text="WebObs AID"/>

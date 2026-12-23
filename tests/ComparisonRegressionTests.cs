@@ -1,4 +1,4 @@
-using System.Collections;
+﻿using System.Collections;
 using System.Reflection;
 using TransitLab.Services;
 using TransitLab.ViewModels;
@@ -146,6 +146,22 @@ var round = new AppConfig { UltranestCpuThreshold = 70 };
 advVm.ApplyTo(round);
 Check(round.UltranestCpuThreshold == 70 && round.MultiprocessLightcurveFits == 4 && round.NextAstroCandidateEstimator == "On" && round.ForceFitInclination, "ApplyTo maps and validates");
 Console.WriteLine("Advanced settings round-trip checks passed.");
+
+// AAVSO login error parsing (#98).
+{
+    const string auth0RejectedPage = "<html><body><form><span id=\"error-element-password\" class=\"ulp-input-error-message\" data-error-code=\"wrong-email-credentials\">Wrong email or password</span></form></body></html>";
+    var (code, msg) = AavsoExositeService.ParseAuth0Error(auth0RejectedPage);
+    Check(code == "wrong-email-credentials" && msg == "Wrong email or password", $"Auth0 error parsed ({code}, {msg})");
+    var (noCode, noMsg) = AavsoExositeService.ParseAuth0Error("<html><body><form></form></body></html>");
+    Check(noCode is null && noMsg is null, "A normal Auth0 page has no error");
+    var hint = AavsoExositeService.BuildLoginErrorMessage("notarealuser_tltest", code, msg);
+    Check(hint.Contains("AAVSO says: Wrong email or password") && hint.Contains("EMAIL ADDRESS"), $"Username entry gets the email hint: {hint}");
+    var email = AavsoExositeService.BuildLoginErrorMessage("nobody.tltest@example.invalid", code, msg);
+    Check(email.Contains("AAVSO says: Wrong email or password") && !email.Contains("EMAIL ADDRESS"), $"Email entry gets no email hint: {email}");
+    var captcha = AavsoExositeService.BuildLoginErrorMessage("a@b.c", "captcha-required", "Please verify you are human");
+    Check(captcha.Contains("CAPTCHA"), $"CAPTCHA rejection gets the CAPTCHA hint: {captcha}");
+    Console.WriteLine("AAVSO login error checks passed.");
+}
 
 config.AllowPartialComparisonEnsemble = false;
 var strictInit = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!;
