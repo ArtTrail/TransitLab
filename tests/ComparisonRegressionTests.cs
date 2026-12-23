@@ -513,3 +513,45 @@ finally
     Check(AavsoExositeService.PageSummary("<html><title>x</title></html>").Contains("no alert text"), "AAVSO log: page with no alerts");
     Console.WriteLine("AAVSO logging checks passed.");
 }
+
+// Issue #94: fallback solver — per-frame retry order, per-solver counts, summaries, settings rules.
+{
+    var calls = new List<string>();
+    var mainS = new FakeFrameSolver("ASTAP", f => !f.Contains("hard") && !f.Contains("blank"), calls);
+    var fbS   = new FakeFrameSolver("StarFix", f => !f.Contains("blank"), calls);
+    var frames = new[] { "f1", "hard2", "f3", "blank4", "hard5" };
+    var run = await PlateSolveService.SolveFramesAsync(frames, mainS, fbS, null, CancellationToken.None);
+    Check(string.Join(",", calls) == "ASTAP:f1,ASTAP:hard2,StarFix:hard2,ASTAP:f3,ASTAP:blank4,StarFix:blank4,ASTAP:hard5,StarFix:hard5",
+          $"fallback: each failed frame is retried at once, no second pass ({string.Join(",", calls)})");
+    Check(run.Solved == 4 && run.Failed == 1 && run.SolvedBy["ASTAP"] == 2 && run.SolvedBy["StarFix"] == 2 && run.FirstSolvedPath == "f1",
+          "fallback: counts per solver");
+    Check(fbS.BeginCalls == 1 && mainS.BeginCalls == 1, "fallback: each solver's run starts once");
+    Check(PlateSolveService.SummarizeRun(run, true).StartsWith("4 solved (ASTAP 2, StarFix 2), 1 failed"),
+          $"fallback: summary splits counts ({PlateSolveService.SummarizeRun(run, true)})");
+
+    calls.Clear();
+    var lazy = new FakeFrameSolver("StarFix", _ => true, calls);
+    var run2 = await PlateSolveService.SolveFramesAsync(new[] { "a", "b" }, new FakeFrameSolver("ASTAP", _ => true, calls), lazy, null, CancellationToken.None);
+    Check(lazy.BeginCalls == 0 && run2.SolvedBy["StarFix"] == 0, "fallback: not started when no frame needs it");
+    Check(PlateSolveService.SummarizeRun(run2, true) == "All 2 frames solved (ASTAP 2, StarFix 0) — no errors.", "fallback: all-solved summary");
+    var run3 = await PlateSolveService.SolveFramesAsync(new[] { "a", "hard" }, new FakeFrameSolver("ASTAP", f => f != "hard", calls), null, null, CancellationToken.None);
+    Check(run3.Solved == 1 && run3.Failed == 1 && PlateSolveService.SummarizeRun(run3, false).StartsWith("1 solved, 1 failed"), "no fallback: as before");
+
+    using var cts = new CancellationTokenSource();
+    var cancelling = new FakeFrameSolver("StarFix", _ => { cts.Cancel(); return false; }, calls);
+    bool cancelled = false;
+    try { await PlateSolveService.SolveFramesAsync(new[] { "x", "y" }, new FakeFrameSolver("ASTAP", _ => false, calls), cancelling, null, cts.Token); }
+    catch (OperationCanceledException) { cancelled = true; }
+    Check(cancelled, "fallback: cancel during the fallback stops the run");
+
+    PlateSolveService.SolverConfig Cfg(string s, string fb) => new(s, "", FallbackSolver: fb);
+    Check(PlateSolveService.EffectiveFallback(Cfg("ASTAP", "StarFix")) == "StarFix", "fallback: ASTAP → StarFix");
+    Check(PlateSolveService.EffectiveFallback(Cfg("StarFix", "StarFix")) is null, "fallback: never the active solver");
+    Check(PlateSolveService.EffectiveFallback(Cfg("ASTAP", "None")) is null && PlateSolveService.EffectiveFallback(Cfg("ASTAP", "AstrometryNet")) is null,
+          "fallback: None, or an online solver, means no fallback");
+    Check(!PlateSolveService.NeedsExotic(Cfg("StarFix", "ASTAP")) && !PlateSolveService.NeedsExotic(Cfg("ASTAP", "None")) &&
+          PlateSolveService.NeedsExotic(Cfg("AstrometryNet", "StarFix")) && PlateSolveService.NeedsExotic(Cfg("NextAstro", "None")),
+          "EXOTIC is needed only for an online active solver");
+    Console.WriteLine("Fallback solver checks passed.");
+}
+

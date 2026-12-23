@@ -656,7 +656,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     public void ApplyPlateSolverSettings(
         string solver, string astapPath, string catalogDir, int searchRadius, int downsample,
-        bool solveAllFrames = false, string starFixPath = "", bool save = true)
+        bool solveAllFrames = false, string starFixPath = "", string fallbackSolver = "None", bool save = true)
     {
         _cfg.PlateSolver        = solver;
         _cfg.AstapExePath       = astapPath;
@@ -665,8 +665,10 @@ public partial class MainWindowViewModel : ViewModelBase
         _cfg.AstapDownsample    = downsample;
         _cfg.AstapSolveAllFrames = solveAllFrames;
         _cfg.StarFixExePath     = starFixPath;
+        _cfg.PlateSolverFallback = fallbackSolver;
 
-        var config = new PlateSolveService.SolverConfig(solver, astapPath, catalogDir, searchRadius, downsample, solveAllFrames, StarFixExePath: starFixPath);
+        var config = new PlateSolveService.SolverConfig(solver, astapPath, catalogDir, searchRadius, downsample, solveAllFrames,
+                                                        StarFixExePath: starFixPath, FallbackSolver: fallbackSolver);
         EquipmentTarget.PlateSolverConfig  = config;
         EquipmentTarget.ActiveSolverLabel  = solver switch
         {
@@ -674,14 +676,14 @@ public partial class MainWindowViewModel : ViewModelBase
             "NextAstro" => "Solver: NextAstro",
             "StarFix"   => "Solver: StarFix",
             _           => "Solver: Astrometry.net",
-        };
+        } + (PlateSolveService.EffectiveFallback(config) is { } fb ? $"  (fallback: {fb})" : "");
 
         if (save) ConfigService.Save(_cfg);
     }
 
     /// <summary>Exposes current solver config for the Plate Solve Setup dialog.</summary>
-    public (string Solver, string AstapPath, string CatalogDir, int SearchRadius, int Downsample, bool SolveAllFrames, string StarFixPath) GetPlateSolverConfig()
-        => (_cfg.PlateSolver, _cfg.AstapExePath, _cfg.AstapCatalogDir, _cfg.AstapSearchRadius, _cfg.AstapDownsample, _cfg.AstapSolveAllFrames, _cfg.StarFixExePath);
+    public (string Solver, string AstapPath, string CatalogDir, int SearchRadius, int Downsample, bool SolveAllFrames, string StarFixPath, string FallbackSolver) GetPlateSolverConfig()
+        => (_cfg.PlateSolver, _cfg.AstapExePath, _cfg.AstapCatalogDir, _cfg.AstapSearchRadius, _cfg.AstapDownsample, _cfg.AstapSolveAllFrames, _cfg.StarFixExePath, _cfg.PlateSolverFallback);
 
     /// <summary>
     /// The python.exe of whichever environment (Stable or Pre-release) is currently active in
@@ -863,7 +865,7 @@ public partial class MainWindowViewModel : ViewModelBase
         Observation.ExoticExePath = cfg.ExoticExePath;
 
         // Plate solver config
-        ApplyPlateSolverSettings(cfg.PlateSolver, cfg.AstapExePath, cfg.AstapCatalogDir, cfg.AstapSearchRadius, cfg.AstapDownsample, cfg.AstapSolveAllFrames, cfg.StarFixExePath, save: false);
+        ApplyPlateSolverSettings(cfg.PlateSolver, cfg.AstapExePath, cfg.AstapCatalogDir, cfg.AstapSearchRadius, cfg.AstapDownsample, cfg.AstapSolveAllFrames, cfg.StarFixExePath, cfg.PlateSolverFallback, save: false);
 
         // Directories
         // SaveDirUserSet intentionally not restored — always start fresh so Save Plots

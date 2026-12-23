@@ -222,6 +222,7 @@ public class AppConfig
     public int    AstapDownsample    { get; set; } = 0;
     public bool   AstapSolveAllFrames { get; set; } = false;
     public string StarFixExePath     { get; set; } = "";  // StarFix install root (contains StarFix.exe + PySolver\solve\solve.exe)
+    public string PlateSolverFallback { get; set; } = "None";  // issue #94: "None" | "ASTAP" | "StarFix"
 
     // Last-used UI values (restored on next launch)
     public LastUi                LastUi          { get; set; } = new();

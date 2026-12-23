@@ -69,8 +69,25 @@
                 </RadioButton>
             </StackPanel>
 
-            <!-- ── StarFix settings (visible when StarFix selected) ────────── -->
-            <Border IsVisible="{Binding UseStarFix}"
+            <!-- ── Fallback solver (issue #94) ─────────────────────────────── -->
+            <StackPanel Spacing="6">
+                <TextBlock Text="Fallback solver" FontWeight="SemiBold" FontSize="13"/>
+                <StackPanel Orientation="Horizontal" Spacing="10" Margin="8,0,0,0">
+                    <ComboBox ItemsSource="{Binding FallbackChoices}"
+                              SelectedItem="{Binding SelectedFallback}"
+                              MinWidth="140"/>
+                    <TextBlock Classes="hint" FontSize="12" VerticalAlignment="Center"
+                               TextWrapping="Wrap" MaxWidth="400"
+                               Text="Tried on any frame the active solver can't solve, before the frame counts as failed."/>
+                </StackPanel>
+                <TextBlock Classes="hint" FontSize="12" Margin="8,0,0,0"
+                           TextWrapping="Wrap" MaxWidth="560"
+                           IsVisible="{Binding FallbackNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                           Text="{Binding FallbackNote}"/>
+            </StackPanel>
+
+            <!-- ── StarFix settings (visible when StarFix is the active or fallback solver) ── -->
+            <Border IsVisible="{Binding ShowStarFixSettings}"
                     BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
                     CornerRadius="4"
@@ -126,8 +143,8 @@
                 </StackPanel>
             </Border>
 
-            <!-- ── ASTAP settings (visible when ASTAP selected) ───────────── -->
-            <Border IsVisible="{Binding UseAstap}"
+            <!-- ── ASTAP settings (visible when ASTAP is the active or fallback solver) ── -->
+            <Border IsVisible="{Binding ShowAstapSettings}"
                     BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
                     CornerRadius="4"

@@ -17,7 +17,7 @@ namespace TransitLab.Services;
 /// NextAstroPlateSolution (NextAstronomy's hosted service — requires the EXOTIC 4.3.2
 /// pre-release dev build, not yet in a stable release), or local ASTAP.
 /// </summary>
-public static class PlateSolveService
+public static partial class PlateSolveService
 {
     public record Result(bool Success, string Message, double WcsPixelScaleArcsec = 0, bool SmallImageWarning = false, string FirstSolvedPath = "", bool IsPartialSuccess = false);
 
@@ -32,7 +32,8 @@ public static class PlateSolveService
         double PixelScaleArcsec = 0.0,   // arcsec/px from user input; 0 = unknown → ASTAP auto-FOV
         double? Ra              = null,  // decimal degrees — hint for AstrometryNet/NextAstro
         double? Dec             = null,  // decimal degrees — hint for AstrometryNet/NextAstro
-        string StarFixExePath   = "");   // StarFix install root
+        string StarFixExePath   = "",    // StarFix install root
+        string FallbackSolver   = "None"); // issue #94: "None" | "ASTAP" | "StarFix" — tried on a frame the main solver fails
 
     // Inline Python script — called by the conda Python that has EXOTIC installed.
     // Shared by both online solvers (AstrometryNet's PlateSolution and NextAstro's
@@ -119,37 +120,28 @@ else:
             ? new HashSet<string>(excludedPaths, StringComparer.OrdinalIgnoreCase)
             : null;
 
-        // Route to ASTAP if selected
-        if (solverConfig?.Solver == "ASTAP")
-        {
-            if (solverConfig.SolveAllFrames)
-                return await SolveAllWithAstapAsync(fitsPath, solverConfig, progress, ct, excludedSet);
-            return await SolveWithAstapAsync(fitsPath, solverConfig, progress, ct);
-        }
+        var config   = solverConfig ?? new SolverConfig("AstrometryNet", "");
+        var fbName   = EffectiveFallback(config);
 
-        // Route to StarFix if selected — guarded explicitly rather than falling through to the
-        // online-solver branch below, which would otherwise silently run Astrometry.net instead.
-        if (solverConfig?.Solver == "StarFix")
+        // Python is needed only for the online solvers (Astrometry.net, NextAstro), which run
+        // through EXOTIC. Derive python.exe from exotic.exe's location (conda: <env>\Scripts\
+        // exotic.exe → <env>\python.exe), falling back to FindPythonAsync for --user pip installs.
+        string? pythonExe = null;
+        if (IsOnlineSolver(config.Solver))
         {
-            if (solverConfig.SolveAllFrames)
-                return await SolveAllWithStarFixAsync(fitsPath, solverConfig, progress, ct, excludedSet);
-            return await SolveWithStarFixAsync(fitsPath, solverConfig, progress, ct);
-        }
-
-        // 1. Derive python.exe from exotic.exe location.
-        //    Works for conda: <env>\Scripts\exotic.exe → <env>\python.exe
-        //    Falls back to FindPythonAsync for --user pip installs where
-        //    exotic.exe and python.exe are in different directory trees.
-        var pythonExe = NormalizePythonExe(pythonExePath)
+            pythonExe = NormalizePythonExe(pythonExePath)
                      ?? DerivePythonExe(exoticExePath)
                      ?? (await ExoticInstallService.FindPythonAsync(ct))?.ExePath;
-        if (pythonExe is null)
-            return new Result(false, "Python not found — install Python and EXOTIC using the EXOTIC Setup tab first.");
+            if (pythonExe is null)
+                return new Result(false, "Python not found — install Python and EXOTIC using the EXOTIC Setup tab first.");
+        }
 
-        if (solverConfig?.SolveAllFrames == true)
-            return await SolveAllWithOnlineSolverAsync(fitsPath, saveDir, solverConfig, pythonExe, progress, ct, excludedSet);
+        await using var main     = CreateFrameSolver(config.Solver, config, saveDir, pythonExe);
+        await using var fallback = fbName is null ? null : CreateFrameSolver(fbName, config, saveDir, null);
 
-        return await SolveOneWithOnlineSolverAsync(fitsPath, saveDir, solverConfig, pythonExe, progress, ct);
+        return config.SolveAllFrames
+            ? await SolveAllFramesAsync(fitsPath, main, fallback, progress, ct, excludedSet)
+            : await SolveOneFrameAsync(fitsPath, main, fallback, progress, ct);
     }
 
     // ── Compressed (.fz) frames ───────────────────────────────────────────────
@@ -349,67 +341,6 @@ else:
         }
     }
 
-    private static async Task<Result> SolveAllWithOnlineSolverAsync(
-        string firstFitsPath,
-        string saveDir,
-        SolverConfig? solverConfig,
-        string pythonExe,
-        IProgress<string>? progress,
-        CancellationToken ct,
-        HashSet<string>? excludedSet = null)
-    {
-        var solverLabel = solverConfig?.Solver == "NextAstro" ? "NextAstro" : "Astrometry.net";
-        var dir = Path.GetDirectoryName(firstFitsPath);
-        if (dir is null || !Directory.Exists(dir))
-        {
-            SessionLogService.Write($"[PlateSolve/{solverLabel}] ERROR — cannot determine FITS directory from: {firstFitsPath}");
-            return new Result(false, "Cannot determine FITS directory.");
-        }
-
-        var files = Directory.GetFiles(dir, "*.fits", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.GetFiles(dir, "*.fit", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fts", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fz",  SearchOption.TopDirectoryOnly))
-            .Where(f => excludedSet is null || !excludedSet.Contains(f))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (files.Length == 0) return new Result(false, "No FITS files found in directory.");
-
-        SessionLogService.Write($"[PlateSolve/{solverLabel}] Starting all-frames solve in: {dir}  ({files.Length} files)");
-        int solved = 0, failed = 0;
-        string firstSolvedPath = "";
-        for (int i = 0; i < files.Length; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            // Each frame is a separate network round-trip to a hosted solver — this can take
-            // a while for a full directory, unlike ASTAP's instant local solve. A live progress
-            // line stays ⟳ (neutral) regardless of how many have failed; only the final verdict
-            // below gets a ✓/⚠/✗ prefix.
-            progress?.Report($"⟳  Solving {i + 1}/{files.Length} via {solverLabel}…  ({solved} solved, {failed} failed so far)");
-            var r = await SolveOneWithOnlineSolverAsync(files[i], saveDir, solverConfig, pythonExe, null, ct);
-            if (r.Success)
-            {
-                solved++;
-                if (firstSolvedPath.Length == 0) firstSolvedPath = files[i];
-            }
-            else
-            {
-                failed++;
-                SessionLogService.Write($"[PlateSolve/{solverLabel}] ✗  {Path.GetFileName(files[i])} — {r.Message}");
-            }
-        }
-
-        bool partial = solved > 0 && failed > 0;
-        string summary = (solved, failed) switch
-        {
-            (_, 0) => $"All {solved} frame{(solved == 1 ? "" : "s")} solved — no errors.",
-            (0, _) => $"Plate solve failed — 0/{files.Length} solved. EXOTIC cannot run without at least one solved frame.",
-            _      => $"{solved} solved, {failed} failed — usable (EXOTIC only needs one solved reference frame), but check the excluded/failed frames.",
-        };
-        SessionLogService.Write($"[PlateSolve/{solverLabel}] All-frames solve complete — {solved} solved, {failed} failed.");
-
-        return new Result(solved > 0, summary, FirstSolvedPath: firstSolvedPath, IsPartialSuccess: partial);
-    }
-
     // ── ASTAP ─────────────────────────────────────────────────────────────────
 
     private static async Task<Result> SolveWithAstapCoreAsync(
@@ -578,11 +509,13 @@ else:
             if (smallImageWarning)
             {
                 detail = $"image too small for ASTAP quad-matching at {config.PixelScaleArcsec}\"/px " +
-                         $"— switch to Astrometry.net";
+                         (EffectiveFallback(config) is null
+                             ? "— switch to StarFix or Astrometry.net, or set StarFix as the fallback solver in Plate Solve Setup"
+                             : "— switch to StarFix or Astrometry.net");
                 SessionLogService.Write(
                     $"[PlateSolve/ASTAP] ⚠  'Small image dimensions' — at {config.PixelScaleArcsec}\"/px " +
                     $"star centroids are sub-pixel precise; quad geometry deviates past ASTAP's " +
-                    $"0.007 tolerance. Astrometry.net is the correct solver for this dataset.");
+                    $"0.007 tolerance. StarFix or Astrometry.net is the solver for this dataset (or StarFix as the fallback solver).");
             }
 
             SessionLogService.Write($"[PlateSolve/ASTAP] ✗  {Path.GetFileName(fitsPath)} — exit code {proc.ExitCode}");
@@ -602,95 +535,6 @@ else:
 
         SessionLogService.Write($"[PlateSolve/ASTAP] ✓  {Path.GetFileName(fitsPath)} — WCS written.");
         return new Result(true, "ASTAP plate solve complete — WCS written to FITS.");
-    }
-
-    private static async Task<Result> SolveAllWithAstapAsync(
-        string firstFitsPath, SolverConfig config,
-        IProgress<string>? progress, CancellationToken ct,
-        HashSet<string>? excludedSet = null)
-    {
-        var dir = Path.GetDirectoryName(firstFitsPath);
-        if (dir is null || !Directory.Exists(dir))
-        {
-            SessionLogService.Write($"[PlateSolve/ASTAP] ERROR — cannot determine FITS directory from: {firstFitsPath}");
-            return new Result(false, "Cannot determine FITS directory.");
-        }
-
-        var files = Directory.GetFiles(dir, "*.fits", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.GetFiles(dir, "*.fit", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fts", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fz",  SearchOption.TopDirectoryOnly))
-            .Where(f => excludedSet is null || !excludedSet.Contains(f))
-            .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
-        if (files.Length == 0) return new Result(false, "No FITS files found in directory.");
-
-        SessionLogService.Write($"[PlateSolve/ASTAP] Starting all-frames solve in: {dir}  ({files.Length} files)");
-        int solved = 0, failed = 0;
-        bool anySmallImageWarning = false;
-        string firstSolvedPath = "";
-        for (int i = 0; i < files.Length; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            // A running counter, not the failing filename — individual frame failures are
-            // routine (especially on MObs data, where ASTAP fails most frames outright due to
-            // its small-image-dimensions limitation) and previously looked identical to a
-            // final "solve failed" result, since both used the same ✗-prefixed status text.
-            // A live progress line stays ⟳ (neutral/in-progress) no matter how many frames
-            // have failed so far — only the true final result below gets a ✓/⚠/✗ verdict.
-            progress?.Report($"⟳  Solving {i + 1}/{files.Length}…  ({solved} solved, {failed} failed so far)");
-            var r = await SolveWithAstapAsync(files[i], config, null, ct);
-            if (r.SmallImageWarning) anySmallImageWarning = true;
-            if (r.Success)
-            {
-                solved++;
-                // Track the first successfully-solved file so callers can use a file that
-                // actually has WCS (the first file in the directory may be a bad/dark frame
-                // that is never solvable and therefore never receives a plate solution).
-                if (firstSolvedPath.Length == 0) firstSolvedPath = files[i];
-            }
-            else
-            {
-                failed++;
-                SessionLogService.Write($"[PlateSolve/ASTAP] ✗  {Path.GetFileName(files[i])} — {r.Message}");
-            }
-        }
-
-        bool partial = solved > 0 && failed > 0;
-        string summary = (solved, failed) switch
-        {
-            (_, 0)      => $"All {solved} frame{(solved == 1 ? "" : "s")} solved — no errors.",
-            (0, _)      => $"Plate solve failed — 0/{files.Length} solved. EXOTIC cannot run without at least one solved frame.",
-            _           => $"{solved} solved, {failed} failed — usable (EXOTIC only needs one solved reference frame), but check the excluded/failed frames.",
-        };
-        SessionLogService.Write($"[PlateSolve/ASTAP] All-frames solve complete — {solved} solved, {failed} failed.");
-
-        if (solved == 0 && anySmallImageWarning)
-        {
-            // All frames failed because of image size — give a specific, actionable summary
-            // rather than the generic diagnostic (which covers BITPIX/catalog/galactic-plane issues).
-            summary = $"ASTAP: image dimensions too small for quad-matching — " +
-                      $"0/{files.Length} solved. Switch to Astrometry.net.";
-            SessionLogService.Write(
-                $"[PlateSolve/ASTAP] ⚠  All frames failed with 'small image dimensions'. " +
-                $"At this pixel scale, star centroids are sub-pixel precise and ASTAP's " +
-                $"quad geometry cannot converge. " +
-                $"Switch to Astrometry.net (Tools → Plate Solve Setup).");
-        }
-        else if (solved == 0)
-        {
-            SessionLogService.Write(
-                $"[PlateSolve/ASTAP] ⚠  Zero frames solved.  " +
-                $"Check the per-frame lines above for BITPIX and NAXIS values.  " +
-                $"If ASTAP produced no output for any frame, likely causes: " +
-                $"BITPIX=-32 (float FITS — not supported by all ASTAP builds); " +
-                $"missing H18 zone for this Dec (H18 only — D80/W08 are all-sky); " +
-                $"or extreme star density near the galactic plane.  " +
-                $"Fallback: switch to Astrometry.net in Tools → Plate Solve Setup.");
-        }
-
-        // Succeed if at least one frame solved; individual frame failures (bad/excluded frames) are expected.
-        return new Result(solved > 0, summary, SmallImageWarning: anySmallImageWarning,
-            FirstSolvedPath: firstSolvedPath, IsPartialSuccess: partial);
     }
 
     // ── StarFix (ArtTrail/StarFix, separate app, invoked headlessly) ──────────
@@ -790,118 +634,6 @@ else:
             SessionLogService.Write($"[PlateSolve/StarFix] ✗  {Path.GetFileName(fitsPath)} — could not parse output: {ex.Message}");
             return new Result(false, $"StarFix returned unparseable output: {ex.Message}");
         }
-    }
-
-    private static async Task<Result> SolveAllWithStarFixAsync(
-        string firstFitsPath, SolverConfig config,
-        IProgress<string>? progress, CancellationToken ct,
-        HashSet<string>? excludedSet = null)
-    {
-        var dir = Path.GetDirectoryName(firstFitsPath);
-        if (dir is null || !Directory.Exists(dir))
-        {
-            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — cannot determine FITS directory from: {firstFitsPath}");
-            return new Result(false, "Cannot determine FITS directory.");
-        }
-
-        var files = Directory.GetFiles(dir, "*.fits", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.GetFiles(dir, "*.fit", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fts", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fz",  SearchOption.TopDirectoryOnly))
-            .Where(f => excludedSet is null || !excludedSet.Contains(f))
-            .ToArray();
-        if (files.Length == 0) return new Result(false, "No FITS files found in directory.");
-        // Issue #102: time order, so the server can carry each frame's solution into the next.
-        files = files.OrderBy(StarFixServerSession.FrameTime).ThenBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray();
-
-        SessionLogService.Write($"[PlateSolve/StarFix] Starting all-frames solve in: {dir}  ({files.Length} files)");
-        int solved = 0, failed = 0;
-        string firstSolvedPath = "";
-        var radiusDeg = config.SearchRadius / 60.0;
-        var sw = Stopwatch.StartNew();
-
-        // One persistent solve.exe --server process for the run. If it can't be started, or stops
-        // answering (an older StarFix without --server, or a crash), the remaining frames fall back
-        // to one process per frame, as before.
-        // Only with StarFix ≥ 1.2.0: older solvers' server mode gives degraded solutions (see
-        // StarFixServerSession.SupportsTrackModeAsync).
-        var solveExe = StarFixService.SolveExePath(config.StarFixExePath);
-        StarFixServerSession? server = null;
-        try
-        {
-            if (files.Length > 1 && await StarFixServerSession.SupportsTrackModeAsync(solveExe, ct))
-            {
-                server = new StarFixServerSession();
-                try { server.Start(solveExe, StarFixCatalogDir); }
-                catch (Exception ex)
-                {
-                    SessionLogService.Write($"[PlateSolve/StarFix] Could not start the solver in server mode ({ex.Message}) — solving one process per frame.");
-                    await server.DisposeAsync(); server = null;
-                }
-            }
-            else if (files.Length > 1)
-            {
-                SessionLogService.Write("[PlateSolve/StarFix] This StarFix solver predates 1.2.0 — solving one process per frame. " +
-                                        "Updating StarFix makes Solve All Frames several times faster.");
-            }
-
-            for (int i = 0; i < files.Length; i++)
-            {
-                ct.ThrowIfCancellationRequested();
-                progress?.Report($"⟳  Solving {i + 1}/{files.Length}…  ({solved} solved, {failed} failed so far)");
-                bool ok; string msg;
-                if (server is not null)
-                {
-                    var fr = await server.SolveAsync(files[i], config.Ra, config.Dec, radiusDeg, ct);
-                    if (!fr.Ok && !server.IsRunning)
-                    {
-                        SessionLogService.Write($"[PlateSolve/StarFix] Solver process stopped ({fr.Message}) — solving the remaining frames one process per frame.");
-                        await server.DisposeAsync(); server = null;
-                        var r1 = await SolveWithStarFixAsync(files[i], config, null, ct);
-                        ok = r1.Success; msg = r1.Message;
-                    }
-                    else
-                    {
-                        ok = fr.Ok;
-                        msg = fr.Message;
-                        if (ok)
-                            SessionLogService.Write($"[PlateSolve/StarFix] ✓  {Path.GetFileName(files[i])} — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px, WCS written.");
-                    }
-                }
-                else
-                {
-                    var r = await SolveWithStarFixAsync(files[i], config, null, ct);
-                    ok = r.Success; msg = r.Message;
-                }
-
-                if (ok)
-                {
-                    solved++;
-                    if (firstSolvedPath.Length == 0) firstSolvedPath = files[i];
-                }
-                else
-                {
-                    failed++;
-                    SessionLogService.Write($"[PlateSolve/StarFix] ✗  {Path.GetFileName(files[i])} — {msg}");
-                }
-            }
-        }
-        finally
-        {
-            if (server is not null) await server.DisposeAsync();
-        }
-        SessionLogService.Write($"[PlateSolve/StarFix] {files.Length} frames in {sw.Elapsed.TotalSeconds:F1} s ({sw.Elapsed.TotalSeconds / files.Length:F2} s/frame).");
-
-        bool partial = solved > 0 && failed > 0;
-        string summary = (solved, failed) switch
-        {
-            (_, 0) => $"All {solved} frame{(solved == 1 ? "" : "s")} solved — no errors.",
-            (0, _) => $"Plate solve failed — 0/{files.Length} solved. EXOTIC cannot run without at least one solved frame.",
-            _      => $"{solved} solved, {failed} failed — usable (EXOTIC only needs one solved reference frame), but check the excluded/failed frames.",
-        };
-        SessionLogService.Write($"[PlateSolve/StarFix] All-frames solve complete — {solved} solved, {failed} failed.");
-
-        return new Result(solved > 0, summary, FirstSolvedPath: firstSolvedPath, IsPartialSuccess: partial);
     }
 
     /// <summary>

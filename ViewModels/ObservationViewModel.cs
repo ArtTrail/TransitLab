@@ -798,10 +798,8 @@ public partial class ObservationViewModel : ViewModelBase
             }
             else
             {
-                var isAstap = EquipmentTarget.PlateSolverConfig?.Solver == "ASTAP";
-
-                // ASTAP doesn't need EXOTIC; astrometry.net does
-                if (!isAstap)
+                // ASTAP and StarFix don't need EXOTIC; Astrometry.net and NextAstro do (#94).
+                if (PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig))
                 {
                     if (!await ResolveExoticRuntimeForPlateSolveAsync())
                     {
@@ -848,8 +846,7 @@ public partial class ObservationViewModel : ViewModelBase
             EquipmentTarget.PlateSolveStatus = "⚠  No FITS file found — set FITS Files Directory first";
             return;
         }
-        var isAstap = EquipmentTarget.PlateSolverConfig?.Solver == "ASTAP";
-        if (!isAstap)
+        if (PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig))
         {
             if (!await ResolveExoticRuntimeForPlateSolveAsync())
             {

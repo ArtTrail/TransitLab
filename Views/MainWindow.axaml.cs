@@ -506,16 +506,16 @@ public partial class MainWindow : Window
     {
         if (DataContext is not MainWindowViewModel vm) return;
 
-        var (solver, astapPath, catalogDir, searchRadius, downsample, solveAllFrames, starFixPath) = vm.GetPlateSolverConfig();
+        var (solver, astapPath, catalogDir, searchRadius, downsample, solveAllFrames, starFixPath, fallbackSolver) = vm.GetPlateSolverConfig();
         var setupVm = new PlateSolveSetupViewModel();
-        setupVm.LoadFromConfig(solver, astapPath, catalogDir, searchRadius, downsample, solveAllFrames, starFixPath);
+        setupVm.LoadFromConfig(solver, astapPath, catalogDir, searchRadius, downsample, solveAllFrames, starFixPath, fallbackSolver);
 
         Window? win = null;
         setupVm.BrowseAstapFunc        = () => BrowseAstapExeAsync();
         setupVm.BrowseCatalogDirFunc   = () => BrowseCatalogDirAsync();
         setupVm.BrowseStarFixFunc      = () => BrowseStarFixFolderAsync();
         setupVm.GetDownloadTempDirFunc = GetDownloadTempDir;
-        setupVm.SaveCallback           = (s, p, c, r, d, a, sf) => vm.ApplyPlateSolverSettings(s, p, c, r, d, a, sf);
+        setupVm.SaveCallback           = (s, p, c, r, d, a, sf, fb) => vm.ApplyPlateSolverSettings(s, p, c, r, d, a, sf, fb);
         setupVm.CloseCallback          = () => win?.Close();
         setupVm.ShowInfoFunc           = ShowInfoAsync;
 

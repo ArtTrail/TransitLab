@@ -68,14 +68,58 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     public Func<Task<string?>>?  BrowseCatalogDirFunc  { get; set; }
     public Func<Task<string?>>?  BrowseStarFixFunc     { get; set; }
     public Func<string>?         GetDownloadTempDirFunc { get; set; }
-    public Action<string, string, string, int, int, bool, string>? SaveCallback { get; set; }
+    public Action<string, string, string, int, int, bool, string, string>? SaveCallback { get; set; }
     public Action? CloseCallback { get; set; }
     public Func<string, string, Task>? ShowInfoFunc { get; set; }
+
+    // ── Fallback solver (issue #94) ───────────────────────────────────────────
+    // Tried on a frame the active solver fails. Only the local solvers, only when installed,
+    // and never the active solver itself.
+    [ObservableProperty] private System.Collections.ObjectModel.ObservableCollection<string> _fallbackChoices = ["None"];
+    [ObservableProperty] private string _selectedFallback = "None";
+    [ObservableProperty] private string _fallbackNote = "";
+    private string _savedFallback = "None";
+
+    public bool ShowAstapSettings   => UseAstap   || SelectedFallback == "ASTAP";
+    public bool ShowStarFixSettings => UseStarFix || SelectedFallback == "StarFix";
+
+    partial void OnSelectedFallbackChanged(string value)
+    {
+        OnPropertyChanged(nameof(ShowAstapSettings));
+        OnPropertyChanged(nameof(ShowStarFixSettings));
+    }
+
+    private string ActiveSolverKey => UseAstap ? "ASTAP" : UseNextAstro ? "NextAstro" : UseStarFix ? "StarFix" : "AstrometryNet";
+
+    /// <summary>Rebuilds the fallback list for the current active solver and install state.</summary>
+    public void RefreshFallbackChoices()
+    {
+        var want = SelectedFallback is { Length: > 0 } s && s != "None" ? s : _savedFallback;
+        var choices = new System.Collections.Generic.List<string> { "None" };
+        var missing = new System.Collections.Generic.List<string>();
+        if (ActiveSolverKey != "StarFix" && StarFixSupported)
+        {
+            if (IsStarFixInstalled || StarFixService.DetectInstalledPath() is not null) choices.Add("StarFix");
+            else missing.Add("StarFix");
+        }
+        if (ActiveSolverKey != "ASTAP")
+        {
+            if (!string.IsNullOrWhiteSpace(AstapExePath) && File.Exists(AstapExePath)) choices.Add("ASTAP");
+            else missing.Add("ASTAP");
+        }
+        FallbackChoices  = new(choices);
+        SelectedFallback = choices.Contains(want) ? want : "None";
+        FallbackNote = missing.Count == 0 ? ""
+            : $"{string.Join(" and ", missing)} can be the fallback once {(missing.Count == 1 ? "it is" : "they are")} set up: select {(missing.Count == 1 ? "it" : "each")} as the active solver once to install or locate {(missing.Count == 1 ? "it" : "them")}.";
+        OnPropertyChanged(nameof(ShowAstapSettings));
+        OnPropertyChanged(nameof(ShowStarFixSettings));
+    }
 
     // ── Radio button change handlers ──────────────────────────────────────────
     partial void OnUseAstapChanged(bool value)
     {
         if (value) { UseAstrometryNet = false; UseNextAstro = false; UseStarFix = false; }
+        RefreshFallbackChoices();
     }
 
     partial void OnUseAstrometryNetChanged(bool value)
@@ -87,6 +131,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             UseStarFix = false;
             CheckOnlineSolveAllWarning();
         }
+        RefreshFallbackChoices();
     }
 
     partial void OnUseNextAstroChanged(bool value)
@@ -98,6 +143,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             UseStarFix = false;
             CheckOnlineSolveAllWarning();
         }
+        RefreshFallbackChoices();
     }
 
     partial void OnUseStarFixChanged(bool value)
@@ -109,6 +155,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             UseNextAstro = false;
             RefreshStarFixDetection();
         }
+        RefreshFallbackChoices();
     }
 
     partial void OnSolveAllFramesChanged(bool value) => CheckOnlineSolveAllWarning();
@@ -131,6 +178,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     partial void OnAstapExePathChanged(string value)
     {
         RefreshCatalogStatus();
+        RefreshFallbackChoices();
         TestAstapCommand.NotifyCanExecuteChanged();
     }
 
@@ -227,14 +275,19 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [RelayCommand]
     private void Save()
     {
-        var solver = UseAstap ? "ASTAP" : UseNextAstro ? "NextAstro" : UseStarFix ? "StarFix" : "AstrometryNet";
-        SaveCallback?.Invoke(solver, AstapExePath, AstapCatalogDir, SearchRadius, Downsample, SolveAllFrames, StarFixExePath);
+        var solver = ActiveSolverKey;
+        SaveCallback?.Invoke(solver, AstapExePath, AstapCatalogDir, SearchRadius, Downsample, SolveAllFrames, StarFixExePath,
+                             SelectedFallback is "ASTAP" or "StarFix" && SelectedFallback != solver ? SelectedFallback : "None");
         CloseCallback?.Invoke();
     }
 
     // ── StarFix ───────────────────────────────────────────────────────────────
 
-    partial void OnStarFixExePathChanged(string value) => IsStarFixInstalled = StarFixService.IsValidInstall(value);
+    partial void OnStarFixExePathChanged(string value)
+    {
+        IsStarFixInstalled = StarFixService.IsValidInstall(value);
+        RefreshFallbackChoices();
+    }
 
     /// <summary>Re-checks StarFix's install state (Windows registry entry; macOS/Linux known locations).</summary>
     private void RefreshStarFixDetection()
@@ -386,8 +439,9 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         CatalogStatus = PlateSolveService.CheckAstapCatalog(dir, isCatalogDir: !string.IsNullOrWhiteSpace(AstapCatalogDir));
     }
 
-    public void LoadFromConfig(string solver, string astapPath, string catalogDir, int searchRadius, int downsample, bool solveAllFrames = false, string starFixPath = "")
+    public void LoadFromConfig(string solver, string astapPath, string catalogDir, int searchRadius, int downsample, bool solveAllFrames = false, string starFixPath = "", string fallbackSolver = "None")
     {
+        _savedFallback   = fallbackSolver;
         StarFixExePath   = starFixPath;   // set before UseStarFix so detection reflects the saved path, not a fresh registry lookup
         UseAstap         = solver == "ASTAP";
         UseNextAstro     = solver == "NextAstro";
@@ -400,6 +454,8 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         SolveAllFrames   = solveAllFrames;
         RefreshCatalogStatus();
         if (UseStarFix && IsStarFixInstalled) StarFixStatus = "✓  StarFix found";
+        SelectedFallback = fallbackSolver;
+        RefreshFallbackChoices();
     }
 
     /// <summary>
