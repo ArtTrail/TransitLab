@@ -152,9 +152,82 @@ else:
         return await SolveOneWithOnlineSolverAsync(fitsPath, saveDir, solverConfig, pythonExe, progress, ct);
     }
 
+    // ── Compressed (.fz) frames ───────────────────────────────────────────────
+
+    private static bool IsCompressedFits(string path)
+    {
+        try { return File.Exists(path) && FitsCompressionService.IsCompressed(path); }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// Issue #97: ASTAP can't read tile-compressed FITS (.fz), and Astrometry.net / NextAstro go
+    /// through EXOTIC's uploader. For a .fz frame TransitLab writes an uncompressed temporary copy
+    /// (exact pixel values, every header card kept), solves that, then copies the WCS into the
+    /// .fz frame's image header — the compressed-image extension, where TransitLab, EXOTIC and
+    /// astropy read it. The temporary copy is deleted afterwards.
+    /// </summary>
+    private static async Task<Result> SolveUncompressedCopyAsync(
+        string fzPath, string solverTag, Func<string, Task<Result>> solve)
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"TransitLab_fz_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var name = Path.GetFileName(fzPath);
+            var baseName = name.EndsWith(".fz", StringComparison.OrdinalIgnoreCase) ? name[..^3] : name;
+            if (!baseName.EndsWith(".fits", StringComparison.OrdinalIgnoreCase) &&
+                !baseName.EndsWith(".fit", StringComparison.OrdinalIgnoreCase) &&
+                !baseName.EndsWith(".fts", StringComparison.OrdinalIgnoreCase))
+                baseName += ".fits";
+            var tmp = Path.Combine(tmpDir, baseName);
+            try
+            {
+                FitsCompressionService.WriteUncompressedCopy(fzPath, tmp);
+            }
+            catch (NotSupportedException ex)
+            {
+                SessionLogService.Write($"[PlateSolve/{solverTag}] ✗  {ex.Message}");
+                return new Result(false, ex.Message);
+            }
+            SessionLogService.Write(
+                $"[PlateSolve/{solverTag}] {name} is compressed " +
+                $"({FitsCompressionService.Describe(FitsCompressionService.CompressionType(fzPath) ?? "")}) — " +
+                $"solving an uncompressed temporary copy, then writing the WCS into the .fz file.");
+
+            var r = await solve(tmp);
+            if (r.Success)
+            {
+                WriteWcsToFits(fzPath, await File.ReadAllBytesAsync(tmp));
+                SessionLogService.Write($"[PlateSolve/{solverTag}] ✓  {name} — WCS written into the compressed file.");
+            }
+            return r;
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, recursive: true); } catch { /* best-effort */ }
+        }
+    }
+
+    private static Task<Result> SolveWithAstapAsync(
+        string fitsPath, SolverConfig config, IProgress<string>? progress, CancellationToken ct) =>
+        IsCompressedFits(fitsPath)
+            ? SolveUncompressedCopyAsync(fitsPath, "ASTAP", tmp => SolveWithAstapCoreAsync(tmp, config, progress, ct))
+            : SolveWithAstapCoreAsync(fitsPath, config, progress, ct);
+
+    private static Task<Result> SolveOneWithOnlineSolverAsync(
+        string fitsPath, string saveDir, SolverConfig? solverConfig, string pythonExe,
+        IProgress<string>? progress, CancellationToken ct) =>
+        IsCompressedFits(fitsPath)
+            ? SolveUncompressedCopyAsync(fitsPath, solverConfig?.Solver == "NextAstro" ? "NextAstro" : "Astrometry.net",
+                tmp => SolveOneWithOnlineSolverCoreAsync(tmp,
+                    string.IsNullOrWhiteSpace(saveDir) ? Path.GetDirectoryName(fitsPath) ?? "." : saveDir,
+                    solverConfig, pythonExe, progress, ct))
+            : SolveOneWithOnlineSolverCoreAsync(fitsPath, saveDir, solverConfig, pythonExe, progress, ct);
+
     // ── Astrometry.net / NextAstro (shared online-solver code path) ───────────
 
-    private static async Task<Result> SolveOneWithOnlineSolverAsync(
+    private static async Task<Result> SolveOneWithOnlineSolverCoreAsync(
         string fitsPath,
         string saveDir,
         SolverConfig? solverConfig,
@@ -339,7 +412,7 @@ else:
 
     // ── ASTAP ─────────────────────────────────────────────────────────────────
 
-    private static async Task<Result> SolveWithAstapAsync(
+    private static async Task<Result> SolveWithAstapCoreAsync(
         string fitsPath,
         SolverConfig config,
         IProgress<string>? progress,
@@ -1094,8 +1167,33 @@ else:
         if (wcsCards.Count == 0) return;
 
         var bytes    = File.ReadAllBytes(fitsPath);
-        var modified = InsertHeaderCards(bytes, wcsCards);
+        // Issue #97: in a tile-compressed (.fz) file the image's header is the compressed-image
+        // extension; the primary header is an empty shell nobody reads the WCS from.
+        var modified = InsertHeaderCards(bytes, wcsCards, ImageHeaderStart(bytes));
         File.WriteAllBytes(fitsPath, modified);
+    }
+
+    /// <summary>
+    /// Byte offset of the header holding the image's own keywords: 0 for an ordinary FITS file,
+    /// the compressed-image extension's header for a tile-compressed (.fz) file.
+    /// </summary>
+    private static int ImageHeaderStart(byte[] bytes)
+    {
+        var primary = ParseFitsHeaderCards(bytes);
+        static string Val(List<FitsCard> cards, string kw) =>
+            cards.FirstOrDefault(c => c.Keyword == kw)?.Raw80 is string raw && raw.Length > 10
+                ? raw[10..].Split('/')[0].Trim().Trim('\'').Trim() : "";
+        if (Val(primary, "NAXIS") != "0") return 0;
+
+        int endPos = -1;
+        for (int i = 0; i + 79 < bytes.Length; i += 80)
+            if (Encoding.ASCII.GetString(bytes, i, 8).TrimEnd() == "END") { endPos = i; break; }
+        if (endPos < 0) return 0;
+        int next = (endPos / 2880 + 1) * 2880;
+        if (next >= bytes.Length) return 0;
+
+        var ext = ParseFitsHeaderCards(bytes, next);
+        return Val(ext, "XTENSION") == "BINTABLE" && Val(ext, "ZIMAGE") == "T" ? next : 0;
     }
 
     /// <summary>
@@ -1103,26 +1201,27 @@ else:
     /// WCS cards from <paramref name="wcsSourceFits"/> (pixel data untouched; neither input is
     /// modified). Used to give EXOTIC raw color frames that keep the plate solution TransitLab
     /// wrote into the debayered copies, which share the same pixel grid. With no WCS in the
-    /// source, or a compressed (.fz) file, it is a plain copy.
+    /// source it is a plain copy. Either file may be tile-compressed (.fz): the WCS is read from
+    /// and written to the image's own header (issue #97; before 3.0.0 a .fz was copied plain).
     /// </summary>
     internal static void CopyWithWcsFrom(string wcsSourceFits, string dataFits, string destFits)
     {
-        List<FitsCard> wcsCards = [];
-        if (!dataFits.EndsWith(".fz", StringComparison.OrdinalIgnoreCase))
-            wcsCards = ParseFitsHeaderCards(File.ReadAllBytes(wcsSourceFits))
-                .Where(c => WcsPrefixes.Any(p => c.Keyword.StartsWith(p, StringComparison.Ordinal)))
-                .ToList();
+        var src = File.ReadAllBytes(wcsSourceFits);
+        var wcsCards = ParseFitsHeaderCards(src, ImageHeaderStart(src))
+            .Where(c => WcsPrefixes.Any(p => c.Keyword.StartsWith(p, StringComparison.Ordinal)))
+            .ToList();
 
         if (wcsCards.Count == 0) { File.Copy(dataFits, destFits, overwrite: true); return; }
-        File.WriteAllBytes(destFits, InsertHeaderCards(File.ReadAllBytes(dataFits), wcsCards));
+        var data = File.ReadAllBytes(dataFits);
+        File.WriteAllBytes(destFits, InsertHeaderCards(data, wcsCards, ImageHeaderStart(data)));
     }
 
     private record FitsCard(string Keyword, string Raw80);
 
-    private static List<FitsCard> ParseFitsHeaderCards(byte[] fitsBytes)
+    private static List<FitsCard> ParseFitsHeaderCards(byte[] fitsBytes, int start = 0)
     {
         var cards = new List<FitsCard>();
-        int pos = 0;
+        int pos = start;
         while (pos + 79 < fitsBytes.Length)
         {
             var record = Encoding.ASCII.GetString(fitsBytes, pos, 80);
@@ -1130,7 +1229,7 @@ else:
             if (kw == "END") break;
             if (kw.Length > 0) cards.Add(new FitsCard(kw, record));
             pos += 80;
-            if (pos % 2880 == 0 && pos > 0)
+            if (pos % 2880 == 0 && pos > start)
             {
                 bool allSpace = true;
                 for (int i = pos; i < Math.Min(pos + 2880, fitsBytes.Length); i++)
@@ -1141,10 +1240,10 @@ else:
         return cards;
     }
 
-    private static byte[] InsertHeaderCards(byte[] original, List<FitsCard> newCards)
+    private static byte[] InsertHeaderCards(byte[] original, List<FitsCard> newCards, int headerStart = 0)
     {
         int endPos = -1;
-        for (int i = 0; i + 79 < original.Length; i += 80)
+        for (int i = headerStart; i + 79 < original.Length; i += 80)
         {
             var kw = Encoding.ASCII.GetString(original, i, 8).TrimEnd();
             if (kw == "END") { endPos = i; break; }
@@ -1152,7 +1251,7 @@ else:
         if (endPos < 0) return original;
 
         var existingRecords = new List<byte[]>();
-        for (int i = 0; i < endPos; i += 80)
+        for (int i = headerStart; i < endPos; i += 80)
         {
             var kw = Encoding.ASCII.GetString(original, i, 8).TrimEnd();
             if (!WcsPrefixes.Any(p => kw.StartsWith(p, StringComparison.Ordinal)))
@@ -1166,6 +1265,7 @@ else:
         }).ToList();
 
         using var ms = new MemoryStream();
+        ms.Write(original, 0, headerStart);          // HDUs before this header, unchanged
         foreach (var rec in existingRecords) ms.Write(rec);
         foreach (var rec in newCardBytes)    ms.Write(rec);
 
@@ -1181,8 +1281,8 @@ else:
             for (int i = 0; i < padLen; i++) ms.WriteByte(0x20);
         }
 
-        int origHeaderBlocks = (endPos / 2880) + 1;
-        int origDataStart    = origHeaderBlocks * 2880;
+        int origHeaderBlocks = ((endPos - headerStart) / 2880) + 1;
+        int origDataStart    = headerStart + origHeaderBlocks * 2880;
         if (origDataStart < original.Length)
             ms.Write(original, origDataStart, original.Length - origDataStart);
 

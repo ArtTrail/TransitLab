@@ -352,3 +352,79 @@ finally
     Check(zst["r"].Faint5 == 1 && Math.Abs(zp.First(p => p.Mjd == 59005).DMag - 0.5) < 0.02, "ZTF faint point counted, relative to the median");
     Console.WriteLine("Field Scan checks passed.");
 }
+
+// Issue #97: tile-compressed FITS (.fz). Each fixture was compressed by astropy (CFITSIO) and its
+// .f32 is astropy's own decode (tests/fixtures/fz/make_fz_fixtures.py). Every pixel must match.
+{
+    var fzDir = Path.Combine(AppContext.BaseDirectory, "fixtures", "fz");
+    var expectedFiles = Directory.GetFiles(fzDir, "*.f32");
+    Check(expectedFiles.Length >= 14, $"Found the .fz fixtures ({expectedFiles.Length})");
+    foreach (var f32 in expectedFiles)
+    {
+        var fz = Path.ChangeExtension(f32, ".fits.fz");
+        var raw = File.ReadAllBytes(f32);
+        var expected = new float[raw.Length / 4];
+        Buffer.BlockCopy(raw, 0, expected, 0, raw.Length);
+
+        Check(FitsCompressionService.IsCompressed(fz), $"{Path.GetFileName(fz)} is recognized as compressed");
+        var img = FitsImageService.Load(fz);
+        Check(img.Width == 64 && img.Height == 40, $"{Path.GetFileName(fz)} size {img.Width}x{img.Height}");
+        int bad = 0;
+        for (int i = 0; i < expected.Length; i++)
+        {
+            float e = expected[i], a = img.Pixels[i];
+            bool same = float.IsNaN(e) ? float.IsNaN(a) : a == e;
+            if (!same && bad++ < 3) Console.WriteLine($"  {Path.GetFileName(fz)} pixel {i}: TransitLab {a}, astropy {e}");
+        }
+        Check(bad == 0, $"{Path.GetFileName(fz)} decodes pixel-identical to astropy ({bad} differ)");
+    }
+
+    foreach (var (name, says) in new[] { ("u16_hcompress", "HCOMPRESS compression is not supported"),
+                                         ("u16_plio",      "PLIO compression is not supported") })
+    {
+        var fz = Path.Combine(fzDir, name + ".fits.fz");
+        string msg = "";
+        try { FitsImageService.Load(fz); } catch (NotSupportedException ex) { msg = ex.Message; }
+        Check(msg.Contains(says) && msg.Contains("RICE_1 (NASA-preferred"), $"{name} is refused in plain words: \"{msg}\"");
+        Check(PsfService.ReadFitsPixels(fz) is null, $"{name} gives no pixels to photometry");
+    }
+    Check(FitsCompressionService.CompressionType(Path.Combine(fzDir, "u16_gzip2.fits.fz")) == "GZIP_2", "Read ZCMPTYPE");
+
+    // Plate solving a .fz: the uncompressed copy given to ASTAP / Astrometry.net / NextAstro has
+    // exactly the decoded pixels and the image's header cards; the WCS goes into the .fz image header.
+    var tmpDir = Path.Combine(Path.GetTempPath(), $"TransitLab_fztest_{Guid.NewGuid():N}");
+    Directory.CreateDirectory(tmpDir);
+    try
+    {
+        foreach (var f32 in expectedFiles)
+        {
+            var fz = Path.ChangeExtension(f32, ".fits.fz");
+            var copy = Path.Combine(tmpDir, Path.GetFileNameWithoutExtension(f32) + ".fits");
+            FitsCompressionService.WriteUncompressedCopy(fz, copy);
+            Check(!FitsCompressionService.IsCompressed(copy), $"{Path.GetFileName(copy)} is uncompressed");
+            var a = FitsImageService.Load(fz).Pixels; var b = FitsImageService.Load(copy).Pixels;
+            Check(a.Length == b.Length && a.Zip(b).All(p => p.First == p.Second || (float.IsNaN(p.First) && float.IsNaN(p.Second))),
+                  $"{Path.GetFileName(copy)} holds exactly the decoded pixels");
+            Check(FitsHeaderService.Read(copy).Get("OBJECT") == "fixture", $"{Path.GetFileName(copy)} keeps the image's header cards");
+        }
+
+        var target = Path.Combine(tmpDir, "solved.fits.fz");
+        File.Copy(Path.Combine(fzDir, "u16_gzip2.fits.fz"), target);
+        var before = FitsImageService.Load(target).Pixels;
+        string C(string kw, string v) => $"{kw,-8}= {v,20}".PadRight(80);
+        var wcsHeader = System.Text.Encoding.ASCII.GetBytes(string.Concat(
+            C("SIMPLE", "T"), C("CTYPE1", "'RA---TAN'"), C("CTYPE2", "'DEC--TAN'"), C("CRVAL1", "61.5"), C("CRVAL2", "20.25"),
+            C("CRPIX1", "32.5"), C("CRPIX2", "20.5"), C("CD1_1", "-7.2E-05"), C("CD1_2", "0.0"), C("CD2_1", "0.0"), C("CD2_2", "7.2E-05"),
+            "END".PadRight(80)).PadRight(2880));
+        typeof(PlateSolveService).GetMethod("WriteWcsToFits", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [target, wcsHeader]);
+        var hdr = FitsHeaderService.Read(target);
+        Check(hdr.Get("CTYPE1") == "RA---TAN" && hdr.GetDouble("CRVAL1") == 61.5 && hdr.Get("OBJECT") == "fixture",
+              "WCS written into the .fz image header (where TransitLab and EXOTIC read it)");
+        Check(FitsImageService.Load(target).Pixels.SequenceEqual(before), "Writing the WCS leaves a .fz frame's pixels unchanged");
+        var primaryHasWcs = System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(target), 0, 2880).Contains("CTYPE1");
+        Check(!primaryHasWcs, "The .fz empty primary header gets no WCS");
+    }
+    finally { try { Directory.Delete(tmpDir, true); } catch { } }
+    Check(FitsCompressionService.Describe("RICE_1").StartsWith("RICE_1 (NASA-preferred: HEASARC's recommended standard"), "RICE_1 carries the NASA-preferred label");
+    Console.WriteLine($".fz decoding checks passed ({expectedFiles.Length} types identical to astropy; HCOMPRESS/PLIO refused).");
+}

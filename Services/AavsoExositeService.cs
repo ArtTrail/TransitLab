@@ -92,6 +92,73 @@ public sealed class AavsoExositeService : IDisposable
                 r.RequestMessage?.RequestUri?.ToString() ?? url);
     }
 
+    /// <summary>
+    /// POST of the Auth0 credentials form. Unlike PostFormAsync, a 4xx answer
+    /// does not throw: Auth0 Universal Login replies 400 with the login page
+    /// re-rendered and the reason in an error element (e.g. "Wrong email or
+    /// password"), and the caller needs that page to tell the user why.
+    /// </summary>
+    private async Task<(string Html, string Url, int Status)> PostLoginFormAsync(
+        string url, IEnumerable<KeyValuePair<string, string>> data,
+        string referer, CancellationToken ct)
+    {
+        var dataList = data.ToList();
+        SessionLogService.Write($"[AAVSO HTTP] --> POST {url}  (referer: {referer})");
+        foreach (var kv in dataList)
+            SessionLogService.Write($"[AAVSO HTTP]     {kv.Key} = {Redact(kv.Key, kv.Value)}");
+
+        using var req = new HttpRequestMessage(HttpMethod.Post, url);
+        req.Headers.Referrer = new Uri(referer);
+        req.Content          = new FormUrlEncodedContent(dataList);
+        var r = await _http.SendAsync(req, ct);
+        await LogResponseAsync(r);
+        var status = (int)r.StatusCode;
+        if (status < 400 || status >= 500) r.EnsureSuccessStatusCode();
+        return (await r.Content.ReadAsStringAsync(ct),
+                r.RequestMessage?.RequestUri?.ToString() ?? url, status);
+    }
+
+    /// <summary>
+    /// Reads Auth0's error from a re-rendered login page: the first
+    /// span.ulp-input-error-message / [data-error-code] element with text.
+    /// Returns (code, text); either may be empty.
+    /// </summary>
+    private static (string Code, string Text) ParseAuth0Error(string html)
+    {
+        var doc = new HtmlDocument();
+        doc.LoadHtml(html);
+        var nodes = doc.DocumentNode.SelectNodes("//*[@data-error-code]")
+                    ?? Enumerable.Empty<HtmlNode>();
+        string code = "", text = "";
+        foreach (var n in nodes)
+        {
+            if (code.Length == 0) code = n.GetAttributeValue("data-error-code", "").Trim();
+            var t = HtmlEntity.DeEntitize(n.InnerText).Trim();
+            if (t.Length > 0) { text = t; code = n.GetAttributeValue("data-error-code", code).Trim(); break; }
+        }
+        if (text.Length == 0)
+        {
+            var alt = doc.DocumentNode.SelectSingleNode(
+                "//*[contains(concat(' ',normalize-space(@class),' '),' ulp-input-error-message ') or " +
+                "contains(concat(' ',normalize-space(@class),' '),' ulp-error-info ')]");
+            if (alt is not null) text = HtmlEntity.DeEntitize(alt.InnerText).Trim();
+        }
+        return (code, text);
+    }
+
+    private static string LoginFailureMessage(string code, string text, string username)
+    {
+        var reason = text.Length > 0 ? text
+                   : code.Length > 0 ? code
+                   : "AAVSO rejected the login";
+        var msg = $"✗  Login failed — AAVSO says: {reason}";
+        if (code.Contains("captcha", StringComparison.OrdinalIgnoreCase))
+            msg += ". AAVSO wants a CAPTCHA: log in once at apps.aavso.org in a web browser, then try again here";
+        else if (!username.Contains('@'))
+            msg += ". AAVSO logins use your EMAIL ADDRESS, not your username";
+        return msg;
+    }
+
     // ── HTML helpers ──────────────────────────────────────────────────────────
 
     private static Dictionary<string, string> ParseFormInputs(string html)
@@ -193,14 +260,29 @@ public sealed class AavsoExositeService : IDisposable
                 var data   = ParseFormInputs(html);
                 data["username"] = username;
                 data["password"] = password;
-                (html, url) = await PostFormAsync(action, data, url, ct);
+                int loginStatus;
+                (html, url, loginStatus) = await PostLoginFormAsync(action, data, url, ct);
+
+                if (loginStatus >= 400)
+                {
+                    var (code, text) = ParseAuth0Error(html);
+                    SessionLogService.Write(
+                        $"[AAVSO Login] Auth0 rejected login: HTTP {loginStatus}, " +
+                        $"error-code=\"{code}\", message=\"{text}\"");
+                    return (false, LoginFailureMessage(code, text, username), [], []);
+                }
 
                 if (url.Contains("auth.aavso.org"))
                 {
                     var lower = html.ToLowerInvariant();
                     if (url.Contains("error") || lower.Contains("wrong") ||
                         lower.Contains("invalid") || lower.Contains("incorrect"))
-                        return (false, "✗  Login failed — incorrect username or password", [], []);
+                    {
+                        var (code, text) = ParseAuth0Error(html);
+                        SessionLogService.Write(
+                            $"[AAVSO Login] Auth0 rejected login: error-code=\"{code}\", message=\"{text}\"");
+                        return (false, LoginFailureMessage(code, text, username), [], []);
+                    }
 
                     if (HasRelayForm(html))
                     {

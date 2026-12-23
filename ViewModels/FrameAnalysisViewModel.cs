@@ -470,6 +470,10 @@ public partial class FrameAnalysisViewModel : ViewModelBase
             }
 
             var backgrounds = new double[files.Count];
+            // Issue #97: a .fz compressed with a type TransitLab doesn't read (HCOMPRESS, PLIO)
+            // is shown as an Error row, and the reason is given in plain words in the status line.
+            string? unsupportedMsg = null;
+            int unsupportedCount = 0;
             for (int i = 0; i < files.Count; i++)
             {
                 if (ct.IsCancellationRequested) return;
@@ -487,6 +491,13 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                     {
                         backgrounds[i] = FitsImageService.EstimateBackground(files[i]);
                     }
+                }
+                catch (FitsCompressionService.UnsupportedCompressionException ex)
+                {
+                    backgrounds[i] = double.NaN;
+                    unsupportedMsg ??= ex.ShortMessage;
+                    unsupportedCount++;
+                    Services.SessionLogService.Write($"[Scan] ✗  {ex.Message}");
                 }
                 catch { backgrounds[i] = double.NaN; }
                 int idx = i;
@@ -538,7 +549,9 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                     });
                     if (isFlagged) flagged++;
                 }
-                ScanStatus    = $"✓  {files.Count} files";
+                ScanStatus    = unsupportedMsg is null
+                    ? $"✓  {files.Count} files"
+                    : $"⚠  {files.Count} files — {unsupportedCount} can't be read: {unsupportedMsg}";
                 FlaggedStatus = flagged == 0
                     ? "0 images flagged"
                     : $"⚠  {flagged} image{(flagged == 1 ? "" : "s")} flagged";
@@ -1118,10 +1131,12 @@ public partial class FrameAnalysisViewModel : ViewModelBase
         if (darkFiles.Length == 0) return;
 
         ScanStatus = "⟳  Loading master dark…";
+        string? darksUnsupported = null;
         await Task.Run(() =>
         {
             float[]? sum   = null;
             int      count = 0;
+            string?  unsupported = null;
             int      w = 0, h = 0;
             foreach (var f in darkFiles)
             {
@@ -1134,6 +1149,11 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                     { for (int i = 0; i < sum.Length; i++) sum[i] += img.Pixels[i]; }
                     count++;
                 }
+                catch (FitsCompressionService.UnsupportedCompressionException ex)
+                {
+                    unsupported ??= ex.ShortMessage; // issue #97: say why, don't just skip
+                    Services.SessionLogService.Write($"[Darks] ✗  {ex.Message}");
+                }
                 catch { /* skip bad frames */ }
             }
             if (sum is not null && count > 0)
@@ -1144,8 +1164,13 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                 _masterDarkW = w;
                 _masterDarkH = h;
             }
+            darksUnsupported = unsupported;
         });
-        ScanStatus = _masterDark is null ? "⚠  No usable dark frames found" : $"✓  Master dark loaded ({darkFiles.Length} frames)";
+        ScanStatus = _masterDark is null
+            ? (darksUnsupported is null ? "⚠  No usable dark frames found" : $"⚠  No usable dark frames found: {darksUnsupported}")
+            : darksUnsupported is null
+                ? $"✓  Master dark loaded ({darkFiles.Length} frames)"
+                : $"⚠  Master dark loaded, some darks skipped: {darksUnsupported}";
     }
 
     // ── FOV computation ───────────────────────────────────────────────────────

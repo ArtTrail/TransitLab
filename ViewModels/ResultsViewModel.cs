@@ -404,7 +404,7 @@ public partial class ResultsViewModel : ViewModelBase
         var password = AavsoPassword;
         if (string.IsNullOrEmpty(username) || string.IsNullOrEmpty(password))
         {
-            LoginStatus = "Enter username and password first.";
+            LoginStatus = "Enter your AAVSO email address and password first.";
             return;
         }
 

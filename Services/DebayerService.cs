@@ -78,8 +78,12 @@ for f in files:
     name = os.path.basename(f)
     try:
         with fits.open(f) as hdul:
-            hdr = hdul[0].header
-            data = hdul[0].data
+            # Issue #97: a tile-compressed .fz keeps its image in the first extension (the
+            # primary HDU is an empty shell), so use the first HDU that has pixels, as EXOTIC does.
+            hdu = next((h for h in hdul if h.data is not None), hdul[0])
+            hdr = hdu.header
+            data = hdu.data
+            compressed = isinstance(hdu, fits.CompImageHDU)
             bayerpat = str(hdr.get("BAYERPAT", "")).strip()
             if not bayerpat:
                 print(f"SKIP: {name} (no BAYERPAT)", file=sys.stderr)
@@ -94,7 +98,18 @@ for f in files:
             new_hdr["HISTORY"] = "Debayered by TransitLab (green channel, bilinear)"
 
             out_path = os.path.join(out_dir, name)
-            fits.PrimaryHDU(data=green, header=new_hdr).writeto(out_path, overwrite=True)
+            if compressed:
+                # Same file name as the raw frame (TransitLab pairs them by name), so it must
+                # stay a real .fz: integer data keeps the input's compression (lossless);
+                # float data is written as lossless GZIP_2 (no quantization).
+                ctype = str(getattr(hdu, "compression_type", None) or "RICE_1")
+                if green.dtype.kind == "f":
+                    out_hdu = fits.CompImageHDU(data=green, header=new_hdr, compression_type="GZIP_2", quantize_level=0.0)
+                else:
+                    out_hdu = fits.CompImageHDU(data=green, header=new_hdr, compression_type=ctype)
+                fits.HDUList([fits.PrimaryHDU(), out_hdu]).writeto(out_path, overwrite=True)
+            else:
+                fits.PrimaryHDU(data=green, header=new_hdr).writeto(out_path, overwrite=True)
             written += 1
             print(f"OK: {name}", file=sys.stderr)
     except Exception as e:

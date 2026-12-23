@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\TransitLab.csproj" />
   </ItemGroup>
 </Project>

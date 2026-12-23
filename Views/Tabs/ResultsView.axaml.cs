@@ -15,6 +15,27 @@ public partial class ResultsView : UserControl
     {
         InitializeComponent();
         DataContextChanged += OnDataContextChanged;
+        AavsoEmailBox.AttachedToVisualTree += (_, _) => SizeAavsoEmailBox();
+    }
+
+    /// <summary>
+    /// Issue #98: the AAVSO email box must show 25 characters in full. The width is measured
+    /// from the box's own font (so it follows the theme and font size) using the widest
+    /// characters an email address can contain, plus the box's padding and border.
+    /// </summary>
+    private void SizeAavsoEmailBox()
+    {
+        var box = AavsoEmailBox;
+        var typeface = new Typeface(box.FontFamily, box.FontStyle, box.FontWeight);
+        double widest = 0;
+        foreach (var ch in "@MWmw")
+        {
+            var ft = new FormattedText(new string(ch, 25), System.Globalization.CultureInfo.CurrentCulture,
+                FlowDirection.LeftToRight, typeface, box.FontSize, null);
+            widest = System.Math.Max(widest, ft.WidthIncludingTrailingWhitespace);
+        }
+        box.MinWidth = System.Math.Ceiling(widest + box.Padding.Left + box.Padding.Right +
+                                           box.BorderThickness.Left + box.BorderThickness.Right + 6);
     }
 
     private void OnDataContextChanged(object? sender, System.EventArgs e)
@@ -64,7 +85,7 @@ public partial class ResultsView : UserControl
 
     private void OnHelpSubmitResults_Click(object? sender, RoutedEventArgs e) =>
         ShowHelpPopup("Submit Results",
-            "AAVSO Login — enter your AAVSO username and password and click Login before uploading. 'Save password' stores your credentials locally so you don't need to re-enter them each session.\n\n" +
+            "AAVSO Login — enter the email address and password you use to log in to aavso.org (not your AAVSO username) and click Login before uploading. 'Save password' stores your credentials locally so you don't need to re-enter them each session.\n\n" +
             "AAVSO Exoplanet (exosite) — uploads your EXOTIC report file and light curve image directly to the AAVSO Exoplanet Watch database.\n\n" +
             "  • Site — select the observatory site registered in your AAVSO account that matches where the observation was made.\n\n" +
             "  • Equipment Package — select the camera/telescope combination registered in your AAVSO account for this observation.\n\n" +
