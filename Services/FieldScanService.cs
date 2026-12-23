@@ -1634,20 +1634,9 @@ public static class FieldScanService
     private static bool HasCelestialWcs(FitsHeaderService.FitsHeader hdr) =>
         hdr.Get("CTYPE1").StartsWith("RA", StringComparison.OrdinalIgnoreCase);
 
-    private static (double X, double Y) SkyToPix(WcsService.WcsInfo wcs, double ra, double dec)
-    {
-        double a0 = wcs.Crval1 * Math.PI / 180, d0 = wcs.Crval2 * Math.PI / 180;
-        double a = ra * Math.PI / 180, d = dec * Math.PI / 180;
-        double den = Math.Sin(d0) * Math.Sin(d) + Math.Cos(d0) * Math.Cos(d) * Math.Cos(a - a0);
-        if (Math.Abs(den) < 1e-10) return (double.NaN, double.NaN);
-        double xi  = 180 / Math.PI * Math.Cos(d) * Math.Sin(a - a0) / den;
-        double eta = 180 / Math.PI * (Math.Cos(d0) * Math.Sin(d) - Math.Sin(d0) * Math.Cos(d) * Math.Cos(a - a0)) / den;
-        double det = wcs.Cd11 * wcs.Cd22 - wcs.Cd12 * wcs.Cd21;
-        if (Math.Abs(det) < 1e-20) return (double.NaN, double.NaN);
-        double dx = (wcs.Cd22 * xi - wcs.Cd12 * eta) / det;
-        double dy = (-wcs.Cd21 * xi + wcs.Cd11 * eta) / det;
-        return (dx + wcs.Crpix1, dy + wcs.Crpix2);
-    }
+    // Issue #101: goes through WcsService so SIP distortion terms are applied.
+    private static (double X, double Y) SkyToPix(WcsService.WcsInfo wcs, double ra, double dec) =>
+        WcsService.SkyToPixelExact(wcs, ra, dec) ?? (double.NaN, double.NaN);
 
     internal static double SepDeg(double ra1, double dec1, double ra2, double dec2)
     {

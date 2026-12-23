@@ -428,3 +428,51 @@ finally
     Check(FitsCompressionService.Describe("RICE_1").StartsWith("RICE_1 (NASA-preferred: HEASARC's recommended standard"), "RICE_1 carries the NASA-preferred label");
     Console.WriteLine($".fz decoding checks passed ({expectedFiles.Length} types identical to astropy; HCOMPRESS/PLIO refused).");
 }
+
+// Issue #101: SIP distortion. Expected values are astropy's (tests/fixtures/wcs/make_wcs_fixtures.py):
+// pixel -> sky and sky -> pixel must agree to 0.01 px over the whole frame, corners included.
+{
+    var wcsDir = Path.Combine(AppContext.BaseDirectory, "fixtures", "wcs");
+    FitsHeaderService.FitsHeader ReadHdr(string path)
+    {
+        var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var card in File.ReadAllLines(path))
+        {
+            if (card.Length < 10 || card[8] != '=') continue;
+            var val = card[9..].Split('/')[0].Trim();
+            if (val.StartsWith('\'')) val = val.Trim('\'').Trim();
+            kv[card[..8].TrimEnd()] = val;
+        }
+        return new FitsHeaderService.FitsHeader(kv);
+    }
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
+    static double SepDeg(double r1, double d1, double r2, double d2)
+    {
+        double r = Math.PI / 180, a = Math.Sin((d2 - d1) * r / 2), b = Math.Sin((r2 - r1) * r / 2);
+        return 2 * Math.Asin(Math.Min(1, Math.Sqrt(a * a + Math.Cos(d1 * r) * Math.Cos(d2 * r) * b * b))) / r;
+    }
+    foreach (var name in new[] { "sip3_inverse", "sip3_forward_only", "sip2_fluxlab", "linear_pc_and_cd" })
+    {
+        var wcs = WcsService.ReadWcs(ReadHdr(Path.Combine(wcsDir, name + ".hdr")));
+        Check(wcs is not null, $"{name}: WCS read");
+        if (wcs is null) continue;
+        Check((wcs.Sip is not null) == name.StartsWith("sip"), $"{name}: SIP terms {(wcs.Sip is null ? "absent" : "present")}");
+        double scaleDeg = Math.Sqrt(Math.Abs(wcs.Cd11 * wcs.Cd22 - wcs.Cd12 * wcs.Cd21));
+        double worstFwd = 0, worstInv = 0, worstLinearOnly = 0;
+        foreach (var line in File.ReadAllLines(Path.Combine(wcsDir, name + ".csv")).Skip(1))
+        {
+            var f = line.Split(',').Select(s => double.Parse(s, inv)).ToArray();
+            var (ra, dec) = WcsService.PixelToSky(wcs, f[0], f[1]);
+            double sepDeg = SepDeg(ra, dec, f[2], f[3]);
+            worstFwd = Math.Max(worstFwd, sepDeg / scaleDeg);
+            var p = WcsService.SkyToPixelExact(wcs, f[2], f[3])!.Value;
+            worstInv = Math.Max(worstInv, Math.Sqrt((p.X - f[0]) * (p.X - f[0]) + (p.Y - f[1]) * (p.Y - f[1])));
+            var lin = WcsService.SkyToPixelExact(wcs with { Sip = null }, f[2], f[3])!.Value;
+            worstLinearOnly = Math.Max(worstLinearOnly, Math.Sqrt((lin.X - f[0]) * (lin.X - f[0]) + (lin.Y - f[1]) * (lin.Y - f[1])));
+        }
+        Check(worstFwd < 0.01, $"{name}: pixel->sky within 0.01 px of astropy (worst {worstFwd:F4} px)");
+        Check(worstInv < 0.01, $"{name}: sky->pixel within 0.01 px of astropy (worst {worstInv:F4} px)");
+        Console.WriteLine($"  {name}: worst {worstFwd:F5} / {worstInv:F5} px vs astropy; reading it without SIP would be off by up to {worstLinearOnly:F2} px");
+    }
+    Console.WriteLine("SIP / WCS checks passed.");
+}
