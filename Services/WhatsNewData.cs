@@ -24,7 +24,7 @@ public static class WhatsNewData
             "Help → Support: email and the Exoplanet Watch Slack",
             "Fallback plate solver: if one solver fails, the other tries",
             "Automatic update check for the EXOTIC 4.3.2 pre-release (dev)",
-            "Archive tab: zip a night's frames, verify, then tidy up",
+            "Archive tab: zip a target's frames, verify, then tidy up",
         ],
         [
             "AAVSO login now uses your email address",

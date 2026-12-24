@@ -67,7 +67,7 @@ public partial class ArchiveViewModel : ObservableObject
     [ObservableProperty] private string _pattern = ArchiveService.DefaultPattern;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(CanEdit))] private bool _isRunning;
     [ObservableProperty] private double _progressValue;
-    [ObservableProperty] private string _status = "Add a row for each night to archive, then Run.";
+    [ObservableProperty] private string _status = "Add a row for each target to archive, then Run.";
     [ObservableProperty] private string _log = "";
     public bool CanEdit => !IsRunning;
     public string TokensHint => "Tokens: " + string.Join("  ", ArchiveService.Tokens);
@@ -235,14 +235,14 @@ public partial class ArchiveViewModel : ObservableObject
     {
         if (r is null || PickFolderFunc is null || IsRunning) return;
         var start = r.Source.Trim().Length > 0 ? Path.GetDirectoryName(r.Source.Trim().TrimEnd('\\')) : Rows.Select(x => x.Source).LastOrDefault(x => x.Trim().Length > 0);
-        if (await PickFolderFunc("The night's folder to archive (frames and results)", start) is { } p) r.Source = p;
+        if (await PickFolderFunc("The target's folder to archive (frames and results)", start) is { } p) r.Source = p;
     }
 
     [RelayCommand]
     private async Task BrowseArchive(ArchiveRow? r)
     {
         if (r is null || PickFolderFunc is null || IsRunning) return;
-        if (await PickFolderFunc("Archive folder (each night gets its own folder inside it)", r.ArchiveFolder.Trim().Length > 0 ? r.ArchiveFolder : null) is { } p) r.ArchiveFolder = p;
+        if (await PickFolderFunc("Archive folder (each target gets its own folder inside it)", r.ArchiveFolder.Trim().Length > 0 ? r.ArchiveFolder : null) is { } p) r.ArchiveFolder = p;
     }
 
     // ── run ──────────────────────────────────────────────────────────────────────
@@ -262,7 +262,7 @@ public partial class ArchiveViewModel : ObservableObject
         var used = ticked.Where(r => !done.Contains(r)).ToList();
         if (used.Count == 0)
         {
-            Status = done.Count > 0 ? "✓  The ticked night(s) are already archived: nothing to do." : "⚠  Tick at least one row with a source folder.";
+            Status = done.Count > 0 ? "✓  The ticked target(s) are already archived: nothing to do." : "⚠  Tick at least one row with a source folder.";
             return;
         }
         // checks before anything is written
@@ -402,7 +402,7 @@ public partial class ArchiveViewModel : ObservableObject
             IsRunning = false;
             _cts?.Dispose(); _cts = null;
             AppendLog("\n══ Summary ══\n" + string.Join("\n", summary));
-            Status = $"{(good == used.Count ? "✓" : "⚠")}  {good} of {used.Count} night(s) archived; see the summary in the log.";
+            Status = $"{(good == used.Count ? "✓" : "⚠")}  {good} of {used.Count} target(s) archived; see the summary in the log.";
             SessionLogService.Write($"[Archive] {Status}");
         }
 

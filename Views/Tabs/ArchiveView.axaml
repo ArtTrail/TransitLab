@@ -20,7 +20,7 @@
                     <Button Content="[?]" FontSize="12" Padding="3,0" Margin="8,0,0,0" VerticalAlignment="Center" Click="OnHelp_Click"
                             ToolTip.Tip="How the Archive tab works"/>
                 </StackPanel>
-                <TextBlock Text="One row per night: its frames are zipped and checked, its results are copied beside the zip, then you decide whether to delete the originals."
+                <TextBlock Text="One row per target: its frames are zipped and checked, its results are copied beside the zip, then you decide whether to delete the originals."
                            TextWrapping="Wrap" Classes="hint"/>
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
 
@@ -37,7 +37,7 @@
                         <ColumnDefinition Width="Auto" SharedSizeGroup="ArcNight"/><ColumnDefinition Width="4*"/><ColumnDefinition Width="Auto" SharedSizeGroup="ArcButtons"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="Use" Classes="hint" HorizontalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Text="Night's folder (frames and results)" Classes="hint"/>
+                    <TextBlock Grid.Column="2" Text="Target's folder (frames and results)" Classes="hint"/>
                     <TextBlock Grid.Column="3" Text="Target" Classes="hint" Margin="6,0,0,0" ToolTip.Tip="From the frames' OBJECT header (the most common one), else the parent folder's name. Editable."/>
                     <TextBlock Grid.Column="4" Text="Night (evening)" Classes="hint" Margin="6,0,0,0" MinWidth="112"
                                ToolTip.Tip="The evening date, yyyy-MM-dd, from the frames' DATE-OBS (UT minus 12 h). Editable."/>
@@ -53,7 +53,7 @@
                                             <ColumnDefinition Width="44"/><ColumnDefinition Width="26"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="2*" MinWidth="130"/>
                                             <ColumnDefinition Width="Auto" SharedSizeGroup="ArcNight"/><ColumnDefinition Width="4*"/><ColumnDefinition Width="Auto" SharedSizeGroup="ArcButtons"/>
                                         </Grid.ColumnDefinitions>
-                                        <CheckBox Grid.Column="0" IsChecked="{Binding Use}" HorizontalAlignment="Center" ToolTip.Tip="Archive this night (untick to skip it without deleting the row)."/>
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding Use}" HorizontalAlignment="Center" ToolTip.Tip="Archive this target (untick to skip it without deleting the row)."/>
                                         <TextBlock Grid.Column="1" Text="{Binding StatusIcon}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    ToolTip.Tip="{Binding StatusText}"
                                                    Classes.ok="{Binding IsStatusOk}" Classes.warn="{Binding IsStatusWarn}" Classes.err="{Binding IsStatusFail}" Classes.run="{Binding IsStatusRun}"/>
@@ -90,11 +90,11 @@
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <TextBlock Text="Originals, after a verified archive" VerticalAlignment="Center"/>
                     <ComboBox ItemsSource="{Binding OriginalsChoices}" SelectedIndex="{Binding OriginalsMode}" IsEnabled="{Binding CanEdit}" MinWidth="250"
-                              ToolTip.Tip="What happens to the night's original files once its archive is checked. Ticking &quot;Don't ask again&quot; in the Delete the originals? window sets this; set it back to Ask me each time here."/>
+                              ToolTip.Tip="What happens to the target's original files once its archive is checked. Ticking &quot;Don't ask again&quot; in the Delete the originals? window sets this; set it back to Ask me each time here."/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button Classes="toolbar" Content="Add Row" Command="{Binding AddRowCommand}" IsEnabled="{Binding CanEdit}"
-                            ToolTip.Tip="Adds a night (with the previous row's archive folder)."/>
+                            ToolTip.Tip="Adds a target (with the previous row's archive folder)."/>
                     <Button Classes="toolbar" Content="Clear All Rows" Command="{Binding ClearRowsCommand}" IsEnabled="{Binding CanEdit}"
                             ToolTip.Tip="Removes every row (asks first). Nothing on disk is touched."/>
                 </StackPanel>

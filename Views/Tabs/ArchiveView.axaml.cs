@@ -17,9 +17,9 @@ namespace TransitLab.Views.Tabs;
 public partial class ArchiveView : UserControl
 {
     private const string HelpText =
-        "Archives observing nights, one row per night.\n\n" +
+        "Archives your frames, one row per target.\n\n" +
         "FOR EACH TICKED ROW, Run:\n" +
-        "1. Zips every FITS frame in the night's folder (.fits, .fit, .fts, .fz) into one file, Name_frames.zip, keeping its subfolders " +
+        "1. Zips every FITS frame in the target's folder (.fits, .fit, .fts, .fz) into one file, Name_frames.zip, keeping its subfolders " +
         "(Debayered, calibration folders, ...). .fz frames are already compressed, so they are stored as they are (fast); uncompressed FITS frames are compressed.\n" +
         "2. Checks the zip: every frame's size and checksum (SHA-256) against the original.\n" +
         "3. Copies everything else (EXOTIC output, TransitLab results, AAVSO reports, plots, CSV files) beside the zip as plain files, each checked " +
@@ -34,7 +34,7 @@ public partial class ArchiveView : UserControl
         "FILENAME STANDARD: a pattern for the archive's name, from {Target}, {Night} (yyyy-MM-dd), {Filters} (e.g. V-SR-SI), {Frames} " +
         "(number of frames), {Folder} (the source folder's name) and {Today}. The preview under each row shows the result.\n\n" +
         "If an archive of that name already exists you choose: Replace, Save as _2, or Skip.\n\n" +
-        "VariLab has the same tab, so a night archived by either app looks the same.";
+        "VariLab has the same tab, so a target archived by either app looks the same.";
 
     public ArchiveView()
     {
