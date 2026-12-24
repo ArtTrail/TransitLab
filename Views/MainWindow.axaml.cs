@@ -534,8 +534,8 @@ public partial class MainWindow : Window
         {
             Title                 = "Plate Solve Setup",
             Width                 = 680,
-            SizeToContent         = Avalonia.Controls.SizeToContent.Height,
-            MinHeight             = 200,
+            Height                = 560,   // shorter than its content: the settings scroll, Save/Close stay below
+            MinHeight             = 300,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content               = new PlateSolveSetupView { DataContext = setupVm },
         };

@@ -4,10 +4,23 @@
              x:DataType="vm:PlateSolveSetupViewModel"
              x:Class="TransitLab.Views.PlateSolveSetupView">
 
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled"
-                  VerticalScrollBarVisibility="Auto">
+    <DockPanel>
 
-        <StackPanel Spacing="18" Margin="32,24,32,28">
+        <!-- ── Save / Close: outside the scrolling area, always visible ── -->
+        <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BrushSep}" BorderThickness="0,1,0,0">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="32,10,32,12">
+                <Button Classes="primary" Content="Save"
+                        Command="{Binding SaveCommand}"/>
+                <Button Classes="toolbar" Content="Close"
+                        Command="{Binding CloseCommand}"/>
+            </StackPanel>
+        </Border>
+
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled"
+                  VerticalScrollBarVisibility="Visible"
+                  AllowAutoHide="False">
+
+        <StackPanel Spacing="18" Margin="32,24,32,20">
 
             <!-- ── Solver choice ──────────────────────────────────────────── -->
             <TextBlock Text="Active solver" FontWeight="SemiBold" FontSize="13"/>
@@ -264,15 +277,9 @@
                 </StackPanel>
             </Border>
 
-            <!-- ── Save / Close ──────────────────────────────────────────── -->
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="0,4,0,0">
-                <Button Classes="primary" Content="Save"
-                        Command="{Binding SaveCommand}"/>
-                <Button Classes="toolbar" Content="Close"
-                        Command="{Binding CloseCommand}"/>
-            </StackPanel>
-
         </StackPanel>
     </ScrollViewer>
+
+    </DockPanel>
 
 </UserControl>
