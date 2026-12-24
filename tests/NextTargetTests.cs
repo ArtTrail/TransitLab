@@ -20,6 +20,7 @@ static partial class PlateSolveTests
         await Run("So are typed values whose folder is left without a run", TypedAndLeft);
         await Run("A Save Plots folder that can't be made is a message", NoPlotsFolder);
         await Run("The run says why it stops or leaves calibration frames out", RunMessages);
+        await Run("A run is active from the click, even before EXOTIC starts", RunStarting);
         await Run("A run isn't started with another folder than the one it was started for", NextWhileStarting);
         await Run("Frames that were excluded stay out when their debayered ones are used", ExcludedRawFrames);
         await Run("Another night's frames in the same folder have their own list and darks", NextNightInSameFolder);
@@ -161,6 +162,37 @@ static partial class PlateSolveTests
         app.Main.ShowErrorFunc = (title, text) => { said += $"{title}: {text}\n"; return Task.CompletedTask; };
         await CheckFolderFailure(app.Main.SaveAndRunCommand.ExecuteAsync(null), "Save Plots");
         Check(!python.Did("ARGS -u -m exotic.exotic") && said.StartsWith("Cannot Run EXOTIC") && said.Contains("Save Plots"), $"\"{said}\"");
+    });
+
+    private static Task RunStarting() => UiThread.Run(async () =>
+    {
+        var python = new StandIn("python", "*=nothing exotic=4.3.2.dev55");
+        var app = await ArmedFor(Tonight(Site), python);
+        var vm = app.Main;
+        vm.IsPrereleaseActive = true;
+        vm.ShowConfirmFunc = (_, _) => Task.FromResult(true);
+        var hold = new TaskCompletionSource<bool>();
+        var before = (Task)app.Call("OneRunAsync", (Func<Task>)(() => hold.Task))!;
+        Check(!vm.IsExoticRunning && vm.Archive.InUseFunc!(app.Observation.FitsDir) == "EXOTIC", "Archive waits during preparation");
+        int starts = 0;
+        vm.SelectTabFunc = tab => { if (tab == 3) starts++; };
+        await vm.SaveAndRunCommand.ExecuteAsync(null);
+        await vm.QuickLookCommand.ExecuteAsync(null);
+        Check(starts == 0 && !python.Did("ARGS -u -m exotic.exotic"), "A second Save & Run or Quick Look started during preparation");
+        var run = vm.RunAutomationSequenceAsync();
+        await app.Until(() => run.IsCompleted || vm.Automation.AutomationStatus.Contains("waiting for the EXOTIC run"), "automation to reach Save & Run");
+        Check(!run.IsCompleted && !python.Did("ARGS -u -m exotic.exotic"), "Automation waits for the run being prepared");
+        hold.SetResult(true);
+        await before;
+        await run;
+        Check(python.Did("ARGS -u -m exotic.exotic -red"), "Automation continues when preparation ends");
+
+        var staged = Path.Combine(NewFolder(), "TransitLab_RawForExotic");
+        Directory.CreateDirectory(staged);
+        var plan = typeof(MainWindowViewModel).GetField("_exoticDebayerPlan", Private)!;
+        plan.SetValue(vm, new ExoticDebayerService.Plan(staged, app.Observation.FitsDir, null, null, null, "RGGB"));
+        app.Call("PutBackAfterRun");
+        Check(plan.GetValue(vm) is null && !Directory.Exists(staged), "An ordinary run inherits no staged frames");
     });
 
     private static Task RunMessages() => UiThread.Run(async () =>

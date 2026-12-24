@@ -3,10 +3,14 @@ using System.Reflection;
 using TransitLab.Services;
 using TransitLab.ViewModels;
 
-// A copy of this program with a plan.txt beside it is StarFix or ASTAP, and with
+// This program also plays the programs TransitLab starts, so the tests need none of them installed. The run
+// tests give TransitLab this program in place of Python, so it is started as EXOTIC, and again as EXOTIC's
+// processes (the lines below). A copy with a plan.txt beside it is StarFix or ASTAP, and with
 // TL_SOLVER_TEST_APP set it is the app that is closed while it solves: PlateSolveTests.PlayStandIn sees to
 // those two before anything in this file runs.
-
+if (args is ["-u", "-m", "exotic.exotic", _, var initsPath, ..]) { PlayExotic(initsPath); return; }
+if (args is ["real-python", var launcherPid]) { PlayRealPython(int.Parse(launcherPid)); return; }
+if (args is ["worker"]) { Thread.Sleep(60_000); return; }
 if (args is ["-c", var code]) { if (code.Contains("__version__")) Console.Write(Environment.GetEnvironmentVariable("TL_TEST_EXOTIC_VERSION")); return; }
 
 // A failed check ends the program with its message and exit code 1, not as a crash that Windows reports.
@@ -40,6 +44,28 @@ static void Finish(Task task, Action? meanwhile = null, string what = "It", Main
     Check(task.IsCompletedSuccessfully, $"{what} ends ({task.Exception?.InnerException})");
 }
 
+// Prints what EXOTIC prints on Windows; the inits file's name, or TL_TEST_EXOTIC_RUN, says which run to play.
+static void PlayExotic(string inits)
+{
+    switch (Environment.GetEnvironmentVariable("TL_TEST_EXOTIC_RUN") ?? Path.GetFileNameWithoutExtension(inits))
+    {
+        case "workers":   // like a virtual environment's python.exe: only a launcher for the real Python
+            using (var python = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, $"real-python {Environment.ProcessId}") { UseShellExecute = false })!)
+                python.WaitForExit();
+            break;
+    }
+}
+
+// Ends the moment its launcher does, and leaves its worker behind.
+static void PlayRealPython(int launcherPid)
+{
+    using var launcher = System.Diagnostics.Process.GetProcessById(launcherPid);
+    using var worker = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "worker") { UseShellExecute = false })!;
+    Console.WriteLine($"worker {worker.Id}");
+    launcher.WaitForExit();
+    System.Diagnostics.Process.GetCurrentProcess().Kill();
+}
+
 static void Check(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
@@ -48,12 +74,13 @@ static void Check(bool condition, string message)
 static FitsHeaderService.FitsHeader Header(params (string Key, string Value)[] cards) =>
     new(cards.ToDictionary(card => card.Key, card => card.Value));
 
-// No test touches the user's own settings and logs: they are in a folder of this run's own, unless the harness
-// has already set TRANSITLAB_DATA_DIR.
+// No test touches the user's own settings and logs, nor ldtk's files: they are in a folder of this run's own,
+// unless the harness has already set TRANSITLAB_DATA_DIR for the settings.
 var testData = Path.Combine(Path.GetTempPath(), "tl_test_data_" + Guid.NewGuid().ToString("N"));
 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(testData, true); } catch { } };
 if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR")))
     Environment.SetEnvironmentVariable("TRANSITLAB_DATA_DIR", Path.Combine(testData, "settings"));
+Environment.SetEnvironmentVariable("LDTK_ROOT", Path.Combine(testData, "ldtk"));
 CannedWeb.NoNetwork();
 
 Check(PsfService.EstimateSaturation(Header(("SATURATE", "12000"))) == 12000, "Read detector saturation from SATURATE");
@@ -709,6 +736,178 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
     Console.WriteLine("EXOTIC 4.3.2 run and setup checks passed.");
 }
 
+// ── While EXOTIC runs: its output, questions, failures, Cancel ───────────────────────────────
+{
+    var launch = vmType.GetMethod("LaunchExoticAsync", fields)!;
+    var self = Path.Combine(AppContext.BaseDirectory, "TransitLab.RegressionTests" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+    var work = Path.Combine(Path.GetTempPath(), "tl-run-test-" + Guid.NewGuid().ToString("N"));
+    string Dir(params string[] parts) => Directory.CreateDirectory(Path.Combine([work, .. parts])).FullName;
+    var sessionLog = typeof(SessionLogService).GetField("_logPath", BindingFlags.NonPublic | BindingFlags.Static)!;
+    var dialogs = new List<string>();
+    vmType.GetField("<Observation>k__BackingField", fields)!.SetValue(mainVm, new ObservationViewModel());
+    vmType.GetField("<EquipmentTarget>k__BackingField", fields)!.SetValue(mainVm, new EquipmentTargetViewModel { TargetXY = "[445, 232]" });
+    vmType.GetField("_runStopwatch", fields)!.SetValue(mainVm, new System.Diagnostics.Stopwatch());
+    mainVm.ShowErrorFunc = (title, _) => { dialogs.Add(title); return Task.CompletedTask; };
+
+    // One run with PlayExotic (top of this file) in EXOTIC's place. Returns the Results tab's log.
+    string Run(string what, Action<ResultsViewModel>? meanwhile = null, string exotic = "4.3.2.dev266", params string[] steps)
+    {
+        var dir = Dir(what);
+        var inits = Path.Combine(dir, what + ".json");
+        File.WriteAllLines(inits, steps);
+        var view = new ResultsViewModel();
+        vmType.GetField("<Results>k__BackingField", fields)!.SetValue(mainVm, view);
+        sessionLog.SetValue(null, Path.Combine(dir, "session.log"));
+        Finish((Task)launch.Invoke(mainVm, [inits, false, "-ql", new ExoticRuntime(self, null, exotic)])!, () => meanwhile?.Invoke(view), what, mainVm);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Check(!mainVm.IsExoticRunning && !view.IsExoticRunning && mainVm.ExoticStatusText.Length == 0, $"{what}: nothing is shown as running afterwards");
+        return view.GetLogText();
+    }
+    void Cancel() => vmType.GetMethod("CancelExotic", fields)!.Invoke(mainVm, null);
+    bool passed = false;
+
+    try
+    {
+        int worker = 0;
+        System.Diagnostics.Process? launcher = null;
+        var log = Run("workers", view =>
+        {
+            if (worker != 0 || System.Text.RegularExpressions.Regex.Match(view.GetLogText(), @"worker (\d+)") is not { Success: true } m) return;
+            worker = int.Parse(m.Groups[1].Value);
+            var process = (System.Diagnostics.Process)vmType.GetField("_exoticProcess", fields)!.GetValue(mainVm)!;
+            launcher = System.Diagnostics.Process.GetProcessById(process.Id);
+            Cancel();
+        });
+        using (launcher) Check(launcher?.HasExited == true, "Cancel waits for the EXOTIC launcher to exit");
+        Check(log.Contains("EXOTIC run cancelled.") && !log.Contains("exited with code"), "Cancel is reported as cancelled:\n" + log);
+        bool Alive()
+        {
+            try { using var p = System.Diagnostics.Process.GetProcessById(worker); return !p.HasExited; }
+            // gone; or Windows has given its number to a program that this one may not look at
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
+        }
+        for (int i = 0; i < 50 && Alive(); i++) Thread.Sleep(100);
+        Check(!Alive(), "Cancel ends EXOTIC's worker processes too");
+
+        var lights = Dir("lights");
+        var saved = Dir("save");
+        File.WriteAllText(Path.Combine(lights, "light_1.fits"), "");
+
+        var prompt = mainVm.Results.RequestPromptAsync("Your answer: ");
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Check(mainVm.Results.IsPromptActive, "A manual question is pending");
+        Cancel();
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Check(!mainVm.Results.IsPromptActive, "Cancel releases the pending question");
+        Finish(prompt);
+
+        // Closing TransitLab during a run, or during the import of a report, ends EXOTIC and leaves the user's folders
+        // and frames as they were. From the click on, nothing else starts EXOTIC or takes its files away.
+        var asked = new List<string>(); var goOn = false;
+        mainVm.ShowInfoFunc = (title, _) => { asked.Add(title); return Task.CompletedTask; };
+        mainVm.ShowConfirmFunc = (title, _) => { asked.Add(title); return Task.FromResult(goOn && title == "Excluded Frames"); };
+        var frames = new FrameAnalysisViewModel(); var excluded = Path.Combine(lights, "light_2.fits");
+        File.WriteAllText(excluded, "");
+        frames.Frames.Add(new TransitLab.Models.FrameEntry { Path = excluded, Filename = "light_2.fits", IsExcluded = true });
+        foreach (var (property, value) in new (string, object)[] { ("FrameAnalysis", frames), ("MObs", new MObsViewModel()), ("Automation", new AutomationViewModel()),
+                                                                   ("RecentSessions", new System.Collections.ObjectModel.ObservableCollection<SessionRecord>()) })
+            vmType.GetField($"<{property}>k__BackingField", fields)!.SetValue(mainVm, value);
+        var report = Path.Combine(Dir("a report"), "AAVSO_WASP-43b.txt");
+        File.WriteAllLines(report, ["#TYPE=EXOPLANET", "#EXOPLANET_NAME=WASP-43 b", "#STAR_NAME=WASP-43", "#FILTER=V", "#OBSLAT=+31.68", "#OBSLON=-110.88", "#OBSELEV=1268.0",
+            "#PRIORS-XC={\"Period\":{\"value\":\"0.813\"},\"Rp/R*\":{\"value\":\"0.159\"},\"a/R*\":{\"value\":\"4.867\"},\"inc\":{\"value\":\"82.11\"},\"ecc\":{\"value\":\"0.0\"}}",
+            "#RESULTS-XC={\"Tc\":{\"value\":\"2461389.94992\"}}"]);
+        mainVm.OpenAavsoFilePickerFunc = _ => Task.FromResult<string?>(report);
+        new CannedWeb(_ => """[{"pl_name":"WASP-43 b","pl_orbper":0.8135,"pl_tranmid":2457650.409087}]""").InPlaceOf(typeof(NeaService));
+        config.PythonExePath = self;
+        Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_VERSION", "4.3.2.dev266+g139833d6b.d20261223");
+        var ob = mainVm.Observation; var et = mainVm.EquipmentTarget;
+        ob.FitsDir = lights; ob.SaveDir = saved; ob.ObsDate = "23-December-2026"; ob.Latitude = "+31.68"; ob.Longitude = "-110.88";
+        et.PlanetName = "WASP-43 b"; et.HostStarName = "WASP-43"; et.TargetRa = "154.9"; et.TargetDec = "-9.8"; et.OrbitalPeriod = "0.8135"; et.MidTransitTime = "2457650.409"; et.RpRs = "0.159"; et.ARs = "4.867"; et.Inclination = "82.11";
+        et.CameraType = "CCD"; et.Binning = "1x1"; et.Filter = "V"; et.FilterMin = "502.8"; et.FilterMax = "586.8"; et.PixelScale = "5.2"; et.TargetXY = "[445, 232]"; et.CompXY = "[[1, 2]]";
+        Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_RUN", "steps");   // the inits file as it is: nothing in it is a step
+        Finish(mainVm.SaveAndRunCommand.ExecuteAsync(null), what: "Decline excluded frames", run: mainVm);
+        Check(asked is ["Excluded Frames"] && ob.SaveDir == saved, $"Called off when asked about the excluded frame: {string.Join(", ", asked)}; {ob.SaveDir}");
+        goOn = true;
+        Finish(mainVm.SaveAndRunCommand.ExecuteAsync(null), () => { if (ob.SaveDir != saved) ob.SaveDir = lights; }, "Load another night", mainVm);
+        Check(ob.SaveDir == lights, "A night loaded during the run keeps its own folder: " + ob.SaveDir);
+        Check(frames.ScanStatus.StartsWith("✓  Excluded files restored to"), "Say that excluded frames are back: " + frames.ScanStatus);
+        ob.SaveDir = saved;
+        Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_RUN", "workers");
+        foreach (var (what, command, runs) in new (string, CommunityToolkit.Mvvm.Input.IAsyncRelayCommand, string)[]
+                 { ("Save & Run", mainVm.SaveAndRunCommand, saved), ("Import AAVSO Report", mainVm.ImportAavsoReportCommand, Path.GetDirectoryName(report)!) })
+        {
+            var view = new ResultsViewModel();
+            vmType.GetField("<Results>k__BackingField", fields)!.SetValue(mainVm, view);
+            worker = 0; var during = "";
+            asked.Clear(); dialogs.Clear();
+            mainVm.ShowErrorFunc = (title, text) => { dialogs.Add($"{title}: {text}"); return Task.CompletedTask; };
+            bool blocked = true;
+            var run = command.ExecuteAsync(null);
+            Check(!mainVm.IsExoticRunning, $"{what}: EXOTIC isn't running yet");
+            Finish(mainVm.ClearLdtkCacheCommand.ExecuteAsync(null));
+            Check(asked is ["EXOTIC Is Running", ..], $"{what}: the cache has to wait from the click on: {string.Join(", ", asked)}");
+            Finish(run, () =>
+            {
+                if (worker != 0 || System.Text.RegularExpressions.Regex.Match(view.GetLogText(), @"worker (\d+)") is not { Success: true } m) return;
+                worker = int.Parse(m.Groups[1].Value);
+                during = $"{Path.GetDirectoryName(ob.SaveDir)}, {File.Exists(excluded)}";
+                if (what == "Save & Run")
+                {
+                    mainVm.IsPrereleaseActive = true;
+                    int starts = 0;
+                    // Stop an unexpected second launch before it can start another worker.
+                    mainVm.SelectTabFunc = tab =>
+                    {
+                        if (tab != 3) return;
+                        starts++;
+                        throw new InvalidOperationException("Second launch");
+                    };
+                    var second = mainVm.SaveAndRunCommand.ExecuteAsync(null);
+                    var quick = mainVm.QuickLookCommand.ExecuteAsync(null);
+                    blocked = second.IsCompletedSuccessfully && quick.IsCompletedSuccessfully && starts == 0;
+                    mainVm.SelectTabFunc = null;
+                }
+                bool logged = false;
+                void RecordClose(string line) { if (line.Contains("TransitLab closed during an EXOTIC run")) logged = true; }
+                SessionLogService.LineWritten += RecordClose;
+                try { mainVm.SaveOnExit(); }
+                finally { SessionLogService.LineWritten -= RecordClose; }
+                Check(ob.SaveDir == saved && File.Exists(excluded), $"{what}: SaveOnExit itself restores the folder and frames");
+                Check(vmType.GetField("_activeExclSession", fields)!.GetValue(mainVm) is null, "No excluded frames still set aside");
+                Check(vmType.GetField("_saveDirs", fields)!.GetValue(mainVm) is null, "No temporary Save Plots folder");
+                Check(logged, "Log the interrupted run");
+                Check(SpinWait.SpinUntil(() => !Alive(), TimeSpan.FromSeconds(5)), $"{what}: closing ends EXOTIC");
+            }, $"{what}: closing during a run", mainVm);
+            Check(blocked, "No second launch while EXOTIC runs");
+            Check(during == $"{runs}, {what[0] == 'I'}", $"{what}: during the run its own folder, and no excluded frame: {during} {string.Join(", ", dialogs)}\n{view.GetLogText()}");
+            Check(ob.SaveDir == saved && config.LastUi.SaveDir == saved && File.Exists(excluded), $"{what}: afterwards the user's: {ob.SaveDir}, saved as {config.LastUi.SaveDir}, the excluded frame: {File.Exists(excluded)}");
+        }
+        Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_RUN", null);
+
+        mainVm.OpenAavsoFilePickerFunc = _ => { asked.Add("which report"); return Task.FromResult<string?>(null); };
+        mainVm.ShowConfirmFunc = (_, _) => { asked.Add("clear"); return Task.FromResult(false); };
+        foreach (var isRunning in new[] { true, false })
+        {
+            asked.Clear();
+            vmType.GetField("isExoticRunning", fields)!.SetValue(mainVm, isRunning);
+            Finish(mainVm.ImportAavsoReportCommand.ExecuteAsync(null));
+            Finish(mainVm.ClearLdtkCacheCommand.ExecuteAsync(null));
+            Check(asked.SequenceEqual(isRunning ? ["EXOTIC Is Running", "EXOTIC Is Running"] : ["which report", "clear"]), $"Import a report and clear the cache {(isRunning ? "during" : "without")} a run: {string.Join(", ", asked)}");
+        }
+        sessionLog.SetValue(null, Path.Combine(work, "idle-exit.log"));
+        mainVm.SaveOnExit();
+        Check(!SessionLogService.ReadAll().Contains("closed during an EXOTIC run"), "An idle close interrupts no run");
+        passed = true;
+    }
+    finally
+    {
+        sessionLog.SetValue(null, "");
+        try { Directory.Delete(work, true); }
+        catch (IOException) when (!passed) { }   // a worker holding a file mustn't hide the failed check
+    }
+    Console.WriteLine("EXOTIC run handling checks passed.");
+}
+
 // "Debayer color-camera frames with: EXOTIC" — staging, fallback and inits (temp dirs only).
 static void WriteFits(string path, params (string Key, string Value)[] extra)
 {
@@ -1124,6 +1323,74 @@ finally
     var behind = new ExoticPrereleaseCheckService.CheckResult(ExoticPrereleaseCheckService.State.Behind, "a1b2c3d4e5", new DateTime(2026, 12, 20), 7);
     Check(ExoticPrereleaseCheckService.Describe(behind) == "Your EXOTIC pre-release is 7 commits behind the latest dev branch (latest: 2026-12-20).",
           "pre-release check: behind message");
+
+    // Update waits for a run to end.
+    void Set(string field, object? value) => vmType.GetField(field, fields)!.SetValue(mainVm, value);
+    Set("_cfg", new AppConfig());
+    mainVm.IsExoticPrereleaseNoticeVisible = true;
+
+    var updated = false;
+    var told = new List<string>();
+    mainVm.UpdateExoticPrereleaseFunc = () => { updated = true; return Task.CompletedTask; };
+    mainVm.ShowInfoFunc = (title, _) => { told.Add(title); return Task.CompletedTask; };
+    mainVm.IsExoticRunning = true;
+    mainVm.UpdateExoticPrereleaseCommand.Execute(null);
+    Check(!updated && told.SequenceEqual(["EXOTIC Is Running"]) && mainVm.IsExoticPrereleaseNoticeVisible, "pre-release notice: no update under a running EXOTIC");
+    mainVm.IsExoticRunning = false;
+    mainVm.UpdateExoticPrereleaseCommand.Execute(null);
+    Check(updated && !mainVm.IsExoticPrereleaseNoticeVisible, "pre-release notice: Update works once the run has ended");
+
+    // TransitLab's own update closes it, so it waits as well, for the Archive tab too.
+    Set("<Archive>k__BackingField", new ArchiveViewModel());
+    Set("_pendingInstallerUpdate", new UpdateInfo("99.0.0", "setup.exe", "http://localhost:1/setup.exe"));
+    mainVm.IsUpdateAvailable = true;
+    foreach (var (exotic, archive) in new[] { (true, false), (false, true) })
+    {
+        told.Clear();
+        mainVm.IsExoticRunning = exotic; mainVm.Archive.IsRunning = archive;
+        mainVm.SelfUpdateNowCommand.Execute(null);
+        Check(told is [var title] && title.Contains(exotic ? "EXOTIC" : "Archive") && mainVm is { IsUpdateAvailable: true, IsUpdateDownloading: false },
+              $"update of TransitLab: no download during {(exotic ? "an EXOTIC run" : "an archive")}: {string.Join(", ", told)}");
+    }
+    mainVm.Archive.IsRunning = false;
+    mainVm.IsExoticRunning = true;
+    mainVm.IsUpdateAvailable = false;
+    mainVm.IsUpdateDownloading = true;
+    told.Clear();
+    var install = (Task<bool>)vmType.GetMethod("CanInstallUpdateAsync", fields)!.Invoke(mainVm, null)!;
+    Finish(install);
+    Check(!install.Result && told is ["EXOTIC Is Running"] && mainVm is { IsUpdateAvailable: true, IsUpdateDownloading: false },
+          "A run started during the download: leave Update Now available without installing");
+    mainVm.IsExoticRunning = false; mainVm.IsUpdateAvailable = false;
+    told.Clear();
+    install = (Task<bool>)vmType.GetMethod("CanInstallUpdateAsync", fields)!.Invoke(mainVm, null)!;
+    Finish(install);
+    Check(install.Result && told.Count == 0, "An idle app can install a verified download");
+
+    // Python & EXOTIC Setup leaves the installs alone while EXOTIC runs.
+    var environment = Directory.CreateTempSubdirectory("tl-setup-test-").FullName;
+    var running = true;
+    var asked = 0;
+    var setup = new ExoticSetupViewModel { IsExoticRunningFunc = () => running, ShowConfirmAsync = (_, _) => { asked++; return Task.FromResult(false); }, BranchUrl = "x" };
+    foreach (var name in new[] { "_pythonExe", "_prereleasePythonBaseExe", "_stableVenvPath", "_prereleaseVenvPath" })
+        typeof(ExoticSetupViewModel).GetField(name, fields)!.SetValue(setup, environment);
+    foreach (var name in new[] { "_stablePythonExe", "_prereleasePythonExe" })
+        typeof(ExoticSetupViewModel).GetField(name, fields)!.SetValue(setup, Path.Combine(environment, "missing.exe"));
+    foreach (var command in new[] { setup.UninstallStableCommand, setup.UninstallPrereleaseCommand })
+    {
+        setup.HeadlineText = "";
+        Finish(command.ExecuteAsync(null));
+        Check(setup.HeadlineText.StartsWith("EXOTIC is running."), "Uninstall during a run: " + setup.HeadlineText);
+    }
+    setup.InstallStableCommand.Execute(null);
+    setup.InstallBranchCommand.Execute(null);
+    setup.RemoveStableCommand.Execute(null);
+    setup.RemovePrereleaseCommand.Execute(null);
+    Check(asked == 0 && Directory.Exists(environment) && setup.HeadlineText.StartsWith("EXOTIC is running."), "Setup during a run: nothing is installed or removed");
+    running = false;
+    setup.InstallStableCommand.Execute(null);
+    setup.RemovePrereleaseCommand.Execute(null);
+    Check(asked == 1 && !Directory.Exists(environment), "Setup without a run: works as before");
     Console.WriteLine("EXOTIC pre-release check checks passed.");
 }
 

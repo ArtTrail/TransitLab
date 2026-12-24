@@ -74,7 +74,7 @@ public partial class MainWindow : Window
             // Signing out, shutting down and an installer close the app as well, and a question would hold
             // them up. A Mac's Quit comes in the same way.
             bool mustClose = e.CloseReason == WindowCloseReason.OSShutdown || e.CloseReason == WindowCloseReason.ApplicationShutdown && !OperatingSystem.IsMacOS();
-            if (vm.Archive.IsRunning && !mustClose)
+            if ((vm.Archive.IsRunning || vm.IsRunActive && !_closeDuringRun) && !mustClose)
             {
                 e.Cancel = true;
                 if (!_closeDuringRun) ConfirmCloseDuringRun(vm);   // else the archive is cleaning up, and the window closes after that
@@ -89,8 +89,22 @@ public partial class MainWindow : Window
     private async void ConfirmCloseDuringRun(MainWindowViewModel vm)
     {
         if (_askingToClose) return;
-        const string title = "An Archive Is Still Running";
-        const string text = "Closing TransitLab stops the archive. A folder that isn't archived completely stays as it was.";
+        string title, text;
+        if (vm.IsRunActive && vm.Archive.IsRunning)
+        {
+            title = "EXOTIC and an Archive Are Still Running";
+            text = "Closing TransitLab stops both. What EXOTIC has worked out so far is lost, and a folder that isn't archived completely stays as it was.";
+        }
+        else if (vm.Archive.IsRunning)
+        {
+            title = "An Archive Is Still Running";
+            text = "Closing TransitLab stops the archive. A folder that isn't archived completely stays as it was.";
+        }
+        else
+        {
+            title = "EXOTIC Is Still Running";
+            text = "Closing TransitLab stops this run, and what it has worked out so far is lost.";
+        }
         _askingToClose = true;
         try { _closeDuringRun = await ShowConfirmAsync(title, text + "\n\nChoose Cancel to let it finish."); }
         finally { _askingToClose = false; }
