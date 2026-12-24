@@ -54,7 +54,7 @@ public static class DebayerService
     // Original raw files are never modified or deleted. Prints TOTAL:<n> up front so the
     // caller can drive a determinate progress bar rather than an indeterminate spinner.
     private const string PythonScript = """
-import sys, glob, os
+import sys, os
 from pathlib import Path
 try:
     from astropy.io import fits
@@ -71,8 +71,9 @@ forced = sys.argv[3].strip().upper() if len(sys.argv) > 3 else ""
 
 Path(out_dir).mkdir(parents=True, exist_ok=True)
 
-patterns = ("*.fits", "*.fit", "*.fts", "*.fz")
-files = sorted({f for p in patterns for f in glob.glob(os.path.join(src_dir, p))})
+# Upper or lower case, as in EXOTIC: Linux tells .FITS and .fits apart. (A name that starts with a dot is a Mac's side file.)
+files = sorted(os.path.join(src_dir, n) for n in os.listdir(src_dir)
+               if n.lower().endswith((".fits", ".fit", ".fts", ".fz")) and not n.startswith("."))
 
 print(f"TOTAL:{len(files)}", file=sys.stderr)
 

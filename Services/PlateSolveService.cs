@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -19,7 +20,9 @@ namespace TransitLab.Services;
 /// </summary>
 public static partial class PlateSolveService
 {
-    public record Result(bool Success, string Message, double WcsPixelScaleArcsec = 0, bool SmallImageWarning = false, string FirstSolvedPath = "", bool IsPartialSuccess = false);
+    public record Result(bool Success, string Message, double WcsPixelScaleArcsec = 0, bool SmallImageWarning = false, string FirstSolvedPath = "", bool IsPartialSuccess = false,
+        bool SolverUnavailable = false,    // the solver itself can't be started, so it would fail on every frame
+        string Details = "");              // about the solution, for the session log: "48/49 matched, RMS 1.81px"
 
     /// <summary>Solver selection and ASTAP parameters.</summary>
     public record SolverConfig(
@@ -30,8 +33,8 @@ public static partial class PlateSolveService
         int    Downsample       = 0,
         bool   SolveAllFrames   = false,
         double PixelScaleArcsec = 0.0,   // arcsec/px from user input; 0 = unknown → ASTAP auto-FOV
-        double? Ra              = null,  // decimal degrees — hint for AstrometryNet/NextAstro
-        double? Dec             = null,  // decimal degrees — hint for AstrometryNet/NextAstro
+        double? Ra              = null,  // decimal degrees — hint for every solver (ASTAP: when the frame's header has no position)
+        double? Dec             = null,  // decimal degrees
         string StarFixExePath   = "",    // StarFix install root
         string FallbackSolver   = "None"); // issue #94: "None" | "ASTAP" | "StarFix" — tried on a frame the main solver fails
 
@@ -86,7 +89,7 @@ except ImportError as e:
              "see Tools -> Python & EXOTIC Setup -> Pre-release / Development Build)"
              if solver_name == "nextastro" else "")
     print(f"FAILED: {e}{extra}  (Python: {sys.executable})")
-    sys.exit(1)
+    sys.exit(2)  # no frame can be solved without it
 except Exception as e:
     sys.stdout = _real_stdout
     print(f"FAILED: {e}")
@@ -99,11 +102,22 @@ else:
     print("FAILED: plate solver returned no file")
 """;
 
+    // One solve at a time, so that two solves never write into the same frame.
+    private static readonly SemaphoreSlim OneSolve = new(1, 1);
+
+    // Temporary copies that are still to be deleted. Only the solve that has OneSolve uses this list.
+    private static readonly List<string> TemporaryCopies = [];
+
+    // Closing the app ends a solve like Cancel does.
+    private static readonly CancellationTokenSource AppClosing = new();
+    static PlateSolveService() =>
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { AppClosing.Cancel(); OneSolve.Wait(3000); };
+
     /// <summary>
     /// Full plate-solve pipeline.  Routes to ASTAP, Astrometry.net, or NextAstro
-    /// based on <paramref name="solverConfig"/>.
+    /// based on <paramref name="solverConfig"/>.  Waits for an earlier solve that is still finishing.
     /// </summary>
-    public static async Task<Result> SolveAsync(
+    public static Task<Result> SolveAsync(
         string fitsPath,
         string saveDir,
         string exoticExePath,
@@ -111,7 +125,37 @@ else:
         IProgress<string>? progress = null,
         CancellationToken ct = default,
         string pythonExePath = "",
-        IReadOnlyCollection<string>? excludedPaths = null)
+        IReadOnlyCollection<string>? excludedPaths = null) =>
+        Task.Run(async () =>   // off the UI thread: copying and rewriting a large frame takes a while
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, AppClosing.Token);
+            if (!OneSolve.Wait(0))
+            {
+                progress?.Report("⟳  Waiting for the previous plate solve to finish…");
+                await OneSolve.WaitAsync(stop.Token);
+            }
+            try
+            {
+                DeleteForgottenCopies();
+                return await SolveNowAsync(fitsPath, saveDir, exoticExePath, solverConfig, progress, stop.Token, pythonExePath, excludedPaths);
+            }
+            finally
+            {
+                // A solver that was just stopped, or a virus scanner, can hold a copy for a moment.
+                for (int i = 0; !DeleteTemporaryCopies() && i < 20; i++) await Task.Delay(100);
+                OneSolve.Release();
+            }
+        });
+
+    private static async Task<Result> SolveNowAsync(
+        string fitsPath,
+        string saveDir,
+        string exoticExePath,
+        SolverConfig? solverConfig,
+        IProgress<string>? progress,
+        CancellationToken ct,
+        string pythonExePath,
+        IReadOnlyCollection<string>? excludedPaths)
     {
         // Built once and threaded through to every "solve all frames" path so excluded
         // frames (checked in Image Analysis) never get attempted — those solvers otherwise
@@ -132,8 +176,6 @@ else:
             pythonExe = NormalizePythonExe(pythonExePath)
                      ?? DerivePythonExe(exoticExePath)
                      ?? (await ExoticInstallService.FindPythonAsync(ct))?.ExePath;
-            if (pythonExe is null)
-                return new Result(false, "Python not found — install Python and EXOTIC using the EXOTIC Setup tab first.");
         }
 
         await using var main     = CreateFrameSolver(config.Solver, config, saveDir, pythonExe);
@@ -144,7 +186,7 @@ else:
             : await SolveOneFrameAsync(fitsPath, main, fallback, progress, ct);
     }
 
-    // ── Compressed (.fz) frames ───────────────────────────────────────────────
+    // ── Solving a temporary copy ──────────────────────────────────────────────
 
     private static bool IsCompressedFits(string path)
     {
@@ -153,69 +195,156 @@ else:
     }
 
     /// <summary>
+    /// Solves a temporary copy of the frame, and writes the WCS into the frame itself only when there is
+    /// a solution. ASTAP and StarFix write into the file they are given, so this way a failed, rejected or
+    /// cancelled attempt leaves the frame as it was, and stopping them can't leave half a frame.
     /// Issue #97: ASTAP can't read tile-compressed FITS (.fz), and Astrometry.net / NextAstro go
-    /// through EXOTIC's uploader. For a .fz frame TransitLab writes an uncompressed temporary copy
-    /// (exact pixel values, every header card kept), solves that, then copies the WCS into the
+    /// through EXOTIC's uploader. Unless the solver <paramref name="readsCompressed"/>, the copy of a .fz
+    /// frame is therefore uncompressed (exact pixel values, every header card kept). The WCS goes into the
     /// .fz frame's image header — the compressed-image extension, where TransitLab, EXOTIC and
     /// astropy read it. The temporary copy is deleted afterwards.
     /// </summary>
-    private static async Task<Result> SolveUncompressedCopyAsync(
-        string fzPath, string solverTag, Func<string, Task<Result>> solve)
+    private static async Task<Result> SolveTemporaryCopyAsync(
+        string fitsPath, string solverTag, Func<string, Task<Result>> solve, CancellationToken ct, bool readsCompressed = false)
     {
-        var tmpDir = Path.Combine(Path.GetTempPath(), $"TransitLab_fz_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tmpDir);
+        var tmpDir = Path.Combine(Path.GetTempPath(), CopyFolder + Guid.NewGuid().ToString("N"));
+        TemporaryCopies.Add(tmpDir);
         try
         {
-            var name = Path.GetFileName(fzPath);
-            var baseName = name.EndsWith(".fz", StringComparison.OrdinalIgnoreCase) ? name[..^3] : name;
-            if (!baseName.EndsWith(".fits", StringComparison.OrdinalIgnoreCase) &&
-                !baseName.EndsWith(".fit", StringComparison.OrdinalIgnoreCase) &&
-                !baseName.EndsWith(".fts", StringComparison.OrdinalIgnoreCase))
-                baseName += ".fits";
-            var tmp = Path.Combine(tmpDir, baseName);
+            var name = Path.GetFileName(fitsPath);
+            bool compressed = IsCompressedFits(fitsPath);
+            string tmp;
+            (long Length, DateTime Written) version;
             try
             {
-                FitsCompressionService.WriteUncompressedCopy(fzPath, tmp);
+                version = FileVersion(fitsPath);
+                tmp = MakeTemporaryCopy(fitsPath, tmpDir, uncompress: compressed && !readsCompressed);
             }
             catch (NotSupportedException ex)
             {
                 SessionLogService.Write($"[PlateSolve/{solverTag}] ✗  {ex.Message}");
                 return new Result(false, ex.Message);
             }
-            SessionLogService.Write(
-                $"[PlateSolve/{solverTag}] {name} is compressed " +
-                $"({FitsCompressionService.Describe(FitsCompressionService.CompressionType(fzPath) ?? "")}) — " +
-                $"solving an uncompressed temporary copy, then writing the WCS into the .fz file.");
+            catch (EndOfStreamException)
+            {
+                return new Result(false, $"{name} is cut off, so it was probably copied only in part — copy it again");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return new Result(false, $"No temporary copy of {name} could be made in {Path.GetTempPath()} ({ex.Message.TrimEnd('.')})");
+            }
+            if (compressed && !readsCompressed)
+                SessionLogService.Write(
+                    $"[PlateSolve/{solverTag}] {name} is compressed " +
+                    $"({FitsCompressionService.Describe(FitsCompressionService.CompressionType(fitsPath) ?? "")}) — " +
+                    $"solving an uncompressed temporary copy, then writing the WCS into the .fz file.");
 
             var r = await solve(tmp);
             if (r.Success)
             {
-                WriteWcsToFits(fzPath, await File.ReadAllBytesAsync(tmp));
-                SessionLogService.Write($"[PlateSolve/{solverTag}] ✓  {name} — WCS written into the compressed file.");
+                ct.ThrowIfCancellationRequested();
+                WriteWcsToFits(fitsPath, await File.ReadAllBytesAsync(tmp, ct), version);
+                SessionLogService.Write($"[PlateSolve/{solverTag}] ✓  {name} — WCS written{(compressed ? " into the compressed file" : "")}" +
+                                        $"{(r.Details.Length > 0 ? ": " + r.Details : "")}.");
             }
             return r;
         }
-        finally
+        finally { DeleteTemporaryCopies(); }
+    }
+
+    private static string MakeTemporaryCopy(string fitsPath, string directory, bool uncompress)
+    {
+        var name = Path.GetFileName(fitsPath);
+        if (uncompress)
         {
-            try { Directory.Delete(tmpDir, recursive: true); } catch { /* best-effort */ }
+            if (name.EndsWith(".fz", StringComparison.OrdinalIgnoreCase)) name = name[..^3];
+            if (!name.EndsWith(".fits", StringComparison.OrdinalIgnoreCase) &&
+                !name.EndsWith(".fit", StringComparison.OrdinalIgnoreCase) &&
+                !name.EndsWith(".fts", StringComparison.OrdinalIgnoreCase))
+                name += ".fits";
         }
+        var copy = Path.Combine(directory, name);
+        Directory.CreateDirectory(directory);
+        if (uncompress) FitsCompressionService.WriteUncompressedCopy(fitsPath, copy);
+        else            File.Copy(fitsPath, copy);
+        return copy;
+    }
+
+    private const string CopyFolder = "TransitLab_solve_";
+
+    /// <summary>Deletes temporary copies from a TransitLab that crashed or was ended by force. A newer one
+    /// can be another window's.</summary>
+    private static void DeleteForgottenCopies()
+    {
+        try
+        {
+            foreach (var dir in Directory.GetDirectories(Path.GetTempPath(), CopyFolder + "*"))
+                if (Directory.GetLastWriteTimeUtc(dir) < DateTime.UtcNow.AddDays(-1))
+                    try { Directory.Delete(dir, recursive: true); } catch { /* the next solve tries again */ }
+        }
+        catch { /* the temp folder can't be listed */ }
+    }
+
+    /// <summary>Deletes the temporary copies that no program holds any more. True when none is left.</summary>
+    private static bool DeleteTemporaryCopies()
+    {
+        TemporaryCopies.RemoveAll(dir =>
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { /* the next call tries again */ }
+            return !Directory.Exists(dir);
+        });
+        return TemporaryCopies.Count == 0;
     }
 
     private static Task<Result> SolveWithAstapAsync(
-        string fitsPath, SolverConfig config, IProgress<string>? progress, CancellationToken ct) =>
-        IsCompressedFits(fitsPath)
-            ? SolveUncompressedCopyAsync(fitsPath, "ASTAP", tmp => SolveWithAstapCoreAsync(tmp, config, progress, ct))
-            : SolveWithAstapCoreAsync(fitsPath, config, progress, ct);
+        string fitsPath, SolverConfig config, IProgress<string>? progress, CancellationToken ct)
+    {
+        if (!File.Exists(config.AstapExePath))
+        {
+            SessionLogService.Write($"[PlateSolve/ASTAP] ERROR — executable not found: {config.AstapExePath}");
+            return Task.FromResult(new Result(false, $"ASTAP executable not found: {config.AstapExePath}", SolverUnavailable: true));
+        }
+
+        if (!File.Exists(fitsPath))
+        {
+            SessionLogService.Write($"[PlateSolve/ASTAP] ERROR — FITS file not found: {fitsPath}");
+            return Task.FromResult(new Result(false, $"FITS file not found: {fitsPath}"));
+        }
+
+        return SolveTemporaryCopyAsync(fitsPath, "ASTAP", tmp =>
+        {
+            RemoveOldWcs(tmp);
+            return SolveWithAstapCoreAsync(tmp, config, progress, ct);
+        }, ct);
+    }
 
     private static Task<Result> SolveOneWithOnlineSolverAsync(
         string fitsPath, string saveDir, SolverConfig? solverConfig, string pythonExe,
         IProgress<string>? progress, CancellationToken ct) =>
         IsCompressedFits(fitsPath)
-            ? SolveUncompressedCopyAsync(fitsPath, solverConfig?.Solver == "NextAstro" ? "NextAstro" : "Astrometry.net",
+            ? SolveTemporaryCopyAsync(fitsPath, solverConfig?.Solver == "NextAstro" ? "NextAstro" : "Astrometry.net",
                 tmp => SolveOneWithOnlineSolverCoreAsync(tmp,
                     string.IsNullOrWhiteSpace(saveDir) ? Path.GetDirectoryName(fitsPath) ?? "." : saveDir,
-                    solverConfig, pythonExe, progress, ct))
+                    solverConfig, pythonExe, progress, ct), ct)
             : SolveOneWithOnlineSolverCoreAsync(fitsPath, saveDir, solverConfig, pythonExe, progress, ct);
+
+    /// <summary>
+    /// Ends a solver and its child processes at once. None of them has the user's file: ASTAP and StarFix
+    /// work on a copy, and the online solvers save their answer in a file of its own.
+    /// </summary>
+    internal static async Task KillAsync(Process proc)
+    {
+        try
+        {
+            proc.Kill(entireProcessTree: true);
+            await proc.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch { /* best-effort: it may have just ended */ }
+    }
+
+    /// <summary>Why a program couldn't be started, without the paths .NET puts in front of it.</summary>
+    private static string StartError(Exception ex) =>
+        (ex is Win32Exception w ? new Win32Exception(w.NativeErrorCode).Message : ex.Message).Replace("%1", "the program").TrimEnd('.');
 
     // ── Astrometry.net / NextAstro (shared online-solver code path) ───────────
 
@@ -230,12 +359,16 @@ else:
         var isNextAstro = solverConfig?.Solver == "NextAstro";
         var solverLabel = isNextAstro ? "NextAstro" : "Astrometry.net";
 
+        if (pythonExe.Length == 0)
+            return new Result(false, "Python not found — install Python and EXOTIC using the EXOTIC Setup tab first.", SolverUnavailable: true);
+
         progress?.Report($"Python: {pythonExe}");
         SessionLogService.Write($"[PlateSolve] Starting {solverLabel} solve: {Path.GetFileName(fitsPath)}");
         SessionLogService.Write($"[PlateSolve] Python: {pythonExe}");
 
         if (!File.Exists(fitsPath))
             return new Result(false, $"FITS file not found: {fitsPath}");
+        var version = FileVersion(fitsPath);
 
         if (string.IsNullOrWhiteSpace(saveDir))
             saveDir = Path.GetDirectoryName(fitsPath) ?? ".";
@@ -259,7 +392,10 @@ else:
                 RedirectStandardError  = true,
                 UseShellExecute        = false,
                 CreateNoWindow         = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding  = Encoding.UTF8,
             };
+            psi.Environment["PYTHONIOENCODING"] = "utf-8";   // the save folder's path may have any letters
             // ArgumentList handles quoting properly — no manual escaping needed,
             // so paths with spaces or trailing backslashes are passed verbatim.
             psi.ArgumentList.Add(scriptPath);
@@ -278,16 +414,31 @@ else:
 
             using var proc = new Process { StartInfo = psi };
 
-            proc.Start();
+            try
+            {
+                proc.Start();
+            }
+            catch (Exception ex)
+            {
+                SessionLogService.Write($"[PlateSolve] ERROR — failed to launch {pythonExe}: {ex.Message}");
+                return new Result(false, $"Python couldn't be started ({StartError(ex)}) — check it in Tools → Python & EXOTIC Setup.", SolverUnavailable: true);
+            }
 
             // Stream stderr as progress updates; capture stdout for the result
-            var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = ConsumeStderrAsync(proc.StandardError, progress, ct);
+            try
+            {
+                await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(ct);
 
-            await Task.WhenAll(stdoutTask, stderrTask);
-
-            // Give the process a moment to exit cleanly
-            await proc.WaitForExitAsync(ct);
+                // Give the process a moment to exit cleanly
+                await proc.WaitForExitAsync(ct);
+            }
+            catch
+            {
+                await KillAsync(proc);
+                throw;
+            }
 
             var output = stdoutTask.Result.Trim();
 
@@ -295,7 +446,7 @@ else:
             {
                 var reason = output.Length > 7 ? output[8..].Trim() : "unknown error";
                 SessionLogService.Write($"[PlateSolve] ✗  {Path.GetFileName(fitsPath)} — {reason}");
-                return new Result(false, $"Plate solve failed — {reason}");
+                return new Result(false, $"Plate solve failed — {reason}", SolverUnavailable: proc.ExitCode == 2);
             }
 
             // output is the wcs.fits path
@@ -306,7 +457,8 @@ else:
             // 3. Write WCS back into the original FITS
             progress?.Report("Writing WCS to FITS file…");
             var wcsBytes = await File.ReadAllBytesAsync(wcsPath, ct);
-            WriteWcsToFits(fitsPath, wcsBytes);
+            ct.ThrowIfCancellationRequested();
+            WriteWcsToFits(fitsPath, wcsBytes, version);
 
             // 4. Report the actual pixel scale derived from the WCS, for diagnostics —
             //    useful context if the user later tries ASTAP, which uses the configured
@@ -349,18 +501,6 @@ else:
         IProgress<string>? progress,
         CancellationToken ct)
     {
-        if (!File.Exists(config.AstapExePath))
-        {
-            SessionLogService.Write($"[PlateSolve/ASTAP] ERROR — executable not found: {config.AstapExePath}");
-            return new Result(false, $"ASTAP executable not found: {config.AstapExePath}");
-        }
-
-        if (!File.Exists(fitsPath))
-        {
-            SessionLogService.Write($"[PlateSolve/ASTAP] ERROR — FITS file not found: {fitsPath}");
-            return new Result(false, $"FITS file not found: {fitsPath}");
-        }
-
         EnsureExecutableOnUnix(config.AstapExePath);
 
         progress?.Report($"Starting ASTAP plate solve for {Path.GetFileName(fitsPath)}…");
@@ -422,6 +562,15 @@ else:
             psi.ArgumentList.Add(config.CatalogDir);
         }
 
+        // ASTAP searches around the position in the frame's header, and where it finds none, around RA 0, Dec 0.
+        // Then it gets StarFix's: -ra in hours, -spd (south pole distance) because it takes no negative numbers.
+        if (!AstapFindsPosition(FitsHeaderService.Read(fitsPath)) && StarFixHint(fitsPath, config) is { Ra: double ra, Dec: double dec } start)
+        {
+            psi.ArgumentList.Add("-ra");  psi.ArgumentList.Add((ra / 15).ToString("F6", CultureInfo.InvariantCulture));
+            psi.ArgumentList.Add("-spd"); psi.ArgumentList.Add((dec + 90).ToString("F6", CultureInfo.InvariantCulture));
+            SessionLogService.Write($"[PlateSolve/ASTAP] ASTAP finds no position in the frame's header — search starts at: {start.Text}.");
+        }
+
         using var proc = new Process { StartInfo = psi };
         try
         {
@@ -437,13 +586,21 @@ else:
             var hint = !OperatingSystem.IsWindows()
                 ? " — on Linux/macOS, make sure the file is executable (chmod +x)"
                 : "";
-            return new Result(false, $"Could not launch ASTAP: {ex.Message}{hint}");
+            return new Result(false, $"Could not launch ASTAP: {StartError(ex)}{hint}", SolverUnavailable: true);
         }
 
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        await Task.WhenAll(stdoutTask, stderrTask);
-        await proc.WaitForExitAsync(ct);
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(ct);
+            await proc.WaitForExitAsync(ct);
+        }
+        catch
+        {
+            await KillAsync(proc);
+            throw;
+        }
 
         var allOutput = (stdoutTask.Result + "\n" + stderrTask.Result).Trim();
         var outputLines = allOutput.Split('\n')
@@ -474,7 +631,7 @@ else:
                 {
                     var iniLines = File.ReadAllLines(iniPath);
                     var relevant = iniLines
-                        .Where(l => l.StartsWith("PLTSOLVF", StringComparison.OrdinalIgnoreCase)
+                        .Where(l => l.StartsWith("PLTSOLVD", StringComparison.OrdinalIgnoreCase)
                                  || l.Contains("WARNING", StringComparison.OrdinalIgnoreCase)
                                  || l.Contains("ERROR",   StringComparison.OrdinalIgnoreCase)
                                  || l.Contains("stars",   StringComparison.OrdinalIgnoreCase))
@@ -533,8 +690,17 @@ else:
             return new Result(false, $"ASTAP plate solve failed — {quadMsg}");
         }
 
-        SessionLogService.Write($"[PlateSolve/ASTAP] ✓  {Path.GetFileName(fitsPath)} — WCS written.");
         return new Result(true, "ASTAP plate solve complete — WCS written to FITS.");
+    }
+
+    /// <summary>Whether ASTAP itself finds where the telescope pointed: it reads RA and DEC as degrees only
+    /// ("165.0", not "11 00 00").</summary>
+    private static bool AstapFindsPosition(FitsHeaderService.FitsHeader header)
+    {
+        bool Degrees(string ra, string dec) => Number(ra) is { } r && Number(dec) is { } d && (r != 0 || d != 0);   // 0, 0 is no position
+        double? Number(string key) => double.TryParse(header.Get(key), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
+        return Degrees("CRVAL1", "CRVAL2") || Degrees("RA", "DEC")
+            || HeaderPosition(key => key.StartsWith("OBJCT", StringComparison.Ordinal) ? header.Get(key) : "") is not null;
     }
 
     // ── StarFix (ArtTrail/StarFix, separate app, invoked headlessly) ──────────
@@ -547,25 +713,43 @@ else:
     private static string StarFixCatalogDir =>
         Path.Combine(StarFixService.StarFixDataDir, "gaia_catalog");
 
-    private static async Task<Result> SolveWithStarFixAsync(
+    /// <summary>Gives <paramref name="solve"/> a temporary copy of the frame. StarFix reads compressed
+    /// frames itself.</summary>
+    private static Task<Result> SolveWithStarFixAsync(string fitsPath, SolverConfig config, Func<string, Task<Result>> solve, CancellationToken ct)
+    {
+        var solveExe = StarFixService.SolveExePath(config.StarFixExePath);
+        if (!File.Exists(solveExe))
+        {
+            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — StarFix solver not found: {solveExe}");
+            return Task.FromResult(new Result(false, $"StarFix not found — install it in Tools → Plate Solve Setup.", SolverUnavailable: true));
+        }
+
+        if (!File.Exists(fitsPath))
+        {
+            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — FITS file not found: {fitsPath}");
+            return Task.FromResult(new Result(false, $"FITS file not found: {fitsPath}"));
+        }
+
+        return SolveTemporaryCopyAsync(fitsPath, "StarFix", tmp =>
+        {
+            RemoveOldWcs(tmp);
+            return solve(tmp);
+        }, ct, readsCompressed: true);
+    }
+
+    private static Result StarFixSolved(int matched, int detected, double rmsPixels, double pixelScale, string start = "")
+    {
+        var quality = $"{matched}/{detected} matched, RMS {rmsPixels:F2}px";
+        return new Result(true, $"StarFix plate solve complete — {quality}.", WcsPixelScaleArcsec: pixelScale, Details: quality + start);
+    }
+
+    private static async Task<Result> SolveWithStarFixCoreAsync(
         string fitsPath,
         SolverConfig config,
         IProgress<string>? progress,
         CancellationToken ct)
     {
         var solveExe = StarFixService.SolveExePath(config.StarFixExePath);
-        if (!File.Exists(solveExe))
-        {
-            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — StarFix solver not found: {solveExe}");
-            return new Result(false, $"StarFix not found — install it in Tools → Plate Solve Setup.");
-        }
-
-        if (!File.Exists(fitsPath))
-        {
-            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — FITS file not found: {fitsPath}");
-            return new Result(false, $"FITS file not found: {fitsPath}");
-        }
-
         progress?.Report($"Starting StarFix plate solve for {Path.GetFileName(fitsPath)}…");
         var hint = StarFixHint(fitsPath, config);
         SessionLogService.Write($"[PlateSolve/StarFix] Starting solve: {Path.GetFileName(fitsPath)}  (search starts at: {hint.Text})");
@@ -601,12 +785,28 @@ else:
             psi.Environment["STARFIX_GAIA_CATALOG_DIR"] = StarFixCatalogDir;
 
         using var proc = new Process { StartInfo = psi };
-        proc.Start();
+        try
+        {
+            proc.Start();
+        }
+        catch (Exception ex)
+        {
+            SessionLogService.Write($"[PlateSolve/StarFix] ERROR — failed to launch {solveExe}: {ex.Message}");
+            return new Result(false, $"StarFix couldn't be started ({StartError(ex)}) — reinstall it in Tools → Plate Solve Setup.", SolverUnavailable: true);
+        }
 
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
-        var stderrTask = proc.StandardError.ReadToEndAsync(ct);
-        await Task.WhenAll(stdoutTask, stderrTask);
-        await proc.WaitForExitAsync(ct);
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync();
+        var stderrTask = proc.StandardError.ReadToEndAsync();
+        try
+        {
+            await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(ct);
+            await proc.WaitForExitAsync(ct);
+        }
+        catch
+        {
+            await KillAsync(proc);
+            throw;
+        }
 
         var stdout = stdoutTask.Result.Trim();
         var stderr = stderrTask.Result.Trim();
@@ -630,12 +830,7 @@ else:
             var rmsPixels   = json?["rms_pixels"]?.GetValue<double>() ?? 0;
             var pixelScale  = summary?["pixel_scale_arcsec"]?.GetValue<double>() ?? 0;
 
-            SessionLogService.Write(
-                $"[PlateSolve/StarFix] ✓  {Path.GetFileName(fitsPath)} — {numMatched}/{numDetected} matched, " +
-                $"RMS {rmsPixels:F2}px, WCS written.");
-            return new Result(true,
-                $"StarFix plate solve complete — {numMatched}/{numDetected} matched, RMS {rmsPixels:F2}px.",
-                WcsPixelScaleArcsec: pixelScale);
+            return StarFixSolved(numMatched, numDetected, rmsPixels, pixelScale);
         }
         catch (Exception ex)
         {
@@ -947,30 +1142,125 @@ else:
         }
     }
 
-    // ── WCS writeback (unchanged) ─────────────────────────────────────────────
+    // ── WCS writeback ─────────────────────────────────────────────────────────
 
-    private static readonly string[] WcsPrefixes =
-    [
-        "WCSAXES","CTYPE","CRPIX","CRVAL","CDELT",
-        "CD1_","CD2_","PC1_","PC2_",
-        "LONPOLE","LATPOLE","RADESYS","EQUINOX",
-        "A_ORDER","B_ORDER","AP_ORDER","BP_ORDER",
-        "A_","B_","AP_","BP_",
-    ];
+    // The cards a solution consists of. A new solution replaces all of them, so nothing of an older
+    // one (its PC matrix, CROTA angles, SIP or PV terms) is left to be mixed with it.
+    // Whole keywords, because a camera's own cards can begin the same way (B_V, CTYPE3).
+    private static readonly System.Text.RegularExpressions.Regex WcsKeyword = new(
+        @"^(WCSAXES|(CTYPE|CUNIT|CRPIX|CRVAL|CDELT|CROTA)[12]|(CD|PC)[12]_[12]|PV[12]_\d+|LONPOLE|LATPOLE|RADE(C)?SYS|EQUINOX|PLTSOLVD|[AB]P?_(ORDER|DMAX|\d+_\d+))$");
 
-    private static void WriteWcsToFits(string fitsPath, byte[] wcsBytes)
+    /// <summary>Writes a solution into a frame, unless another program has changed the frame since
+    /// <paramref name="version"/>, when the solver got it.</summary>
+    private static void WriteWcsToFits(string fitsPath, byte[] wcsBytes, (long Length, DateTime Written) version)
     {
-        var wcsCards = ParseFitsHeaderCards(wcsBytes)
-            .Where(c => WcsPrefixes.Any(p => c.Keyword.StartsWith(p, StringComparison.Ordinal)))
-            .ToList();
-
-        if (wcsCards.Count == 0) return;
-
-        var bytes    = File.ReadAllBytes(fitsPath);
         // Issue #97: in a tile-compressed (.fz) file the image's header is the compressed-image
         // extension; the primary header is an empty shell nobody reads the WCS from.
-        var modified = InsertHeaderCards(bytes, wcsCards, ImageHeaderStart(bytes));
-        File.WriteAllBytes(fitsPath, modified);
+        var wcsCards = ParseFitsHeaderCards(wcsBytes, ImageHeaderStart(wcsBytes))
+            .Where(c => WcsKeyword.IsMatch(c.Keyword))
+            .ToList();
+
+        if (!wcsCards.Any(c => c.Keyword == "CTYPE1"))
+            throw new InvalidDataException("The solver reported a solution, but its answer holds none");
+
+        fitsPath = LinkTarget(fitsPath);
+        var bytes = File.ReadAllBytes(fitsPath);
+        int header = ImageHeaderStart(bytes);
+        if (EndCard(bytes, header) < 0) throw new InvalidDataException($"The header of {Path.GetFileName(fitsPath)} has no END, so no plate solution can be saved in it");
+        ReplaceFrame(fitsPath, InsertHeaderCards(bytes, wcsCards, header), version);
+    }
+
+    /// <summary>The file itself, when the path is a link to it.</summary>
+    private static string LinkTarget(string path) => File.ResolveLinkTarget(path, returnFinalTarget: true)?.FullName ?? path;
+
+    private static (long Length, DateTime Written) FileVersion(string path)
+    {
+        var file = new FileInfo(LinkTarget(path));
+        return (file.Length, file.LastWriteTimeUtc);
+    }
+
+    /// <summary>
+    /// Gives a frame its new content in one step: a new file is written next to it and then moved into
+    /// its place, so that a crash, a full disk or a cancel never leaves half a frame. It isn't replaced
+    /// when another program has changed it since <paramref name="version"/> was read.
+    /// </summary>
+    private static void ReplaceFrame(string path, byte[] content, (long Length, DateTime Written) version)
+    {
+        if (ReadOnlyMessage(path) is { } readOnly) throw new IOException(readOnly);
+        // Not a FITS name, so nothing takes it for a frame. Always the same one, so that one left
+        // by a crash doesn't stay.
+        var tmp = path + ".transitlab.tmp";
+        try
+        {
+            File.Delete(tmp);
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
+            {
+                fs.Write(content);
+                fs.Flush(flushToDisk: true);
+            }
+            KeepFileProperties(path, tmp);
+            for (int i = 0; ; i++)
+            {
+                try
+                {
+                    // The move would also replace a frame that this user may not write, so ask first.
+                    File.Open(path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete).Dispose();
+                    if (FileVersion(path) != version)
+                        throw new InvalidOperationException("another program has changed the file meanwhile, so solve it again");
+                    File.Move(tmp, path, overwrite: true);
+                    return;
+                }
+                catch (Exception ex) when (i < 20 && ex is (IOException or UnauthorizedAccessException))
+                {
+                    Thread.Sleep(100);   // the image display or a virus scanner may have it open for a moment
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            try { File.Delete(tmp); } catch { /* best-effort */ }
+            throw new IOException($"The plate solution couldn't be saved in {Path.GetFileName(path)} ({ex.Message.TrimEnd('.')})" +
+                                  (ex is InvalidOperationException ? "" : " — check that no other program has the file open and that the disk isn't full"), ex);
+        }
+    }
+
+    /// <summary>Gives the new file what writing into the old one would have kept: its creation time
+    /// and attributes.</summary>
+    private static void KeepFileProperties(string oldPath, string newPath)
+    {
+        try
+        {
+            if (!OperatingSystem.IsLinux())   // which has no way to set a creation time
+                File.SetCreationTimeUtc(newPath, File.GetCreationTimeUtc(oldPath));
+            if (OperatingSystem.IsWindows())
+                File.SetAttributes(newPath, FileAttributes.Archive | (File.GetAttributes(oldPath) &
+                    (FileAttributes.Hidden | FileAttributes.System | FileAttributes.NotContentIndexed)));
+            else
+                File.SetUnixFileMode(newPath, File.GetUnixFileMode(oldPath));
+        }
+        catch { /* best-effort: the solution matters more */ }
+    }
+
+    /// <summary>What to tell the user about a frame no solution can be saved in, or null when it
+    /// isn't read-only.</summary>
+    private static string? ReadOnlyMessage(string path) =>
+        File.Exists(path) && new FileInfo(path).IsReadOnly
+            ? $"{Path.GetFileName(path)} is read-only, so no plate solution can be saved in it — clear its read-only setting and solve again"
+            : null;
+
+    /// <summary>
+    /// Takes an earlier solution out of a solver's temporary copy, so that all that is there afterwards is
+    /// the solver's own. The position and its equinox stay: that is where ASTAP starts to search.
+    /// </summary>
+    private static void RemoveOldWcs(string tmpPath)
+    {
+        var bytes = File.ReadAllBytes(tmpPath);
+        int header = ImageHeaderStart(bytes);
+        var old = ParseFitsHeaderCards(bytes, header)
+            .Where(c => WcsKeyword.IsMatch(c.Keyword))
+            .ToList();
+        if (old.Count > 0)
+            File.WriteAllBytes(tmpPath, InsertHeaderCards(bytes, old.Where(c => c.Keyword is "CRVAL1" or "CRVAL2" or "EQUINOX").ToList(), header));
     }
 
     /// <summary>
@@ -985,9 +1275,7 @@ else:
                 ? raw[10..].Split('/')[0].Trim().Trim('\'').Trim() : "";
         if (Val(primary, "NAXIS") != "0") return 0;
 
-        int endPos = -1;
-        for (int i = 0; i + 79 < bytes.Length; i += 80)
-            if (Encoding.ASCII.GetString(bytes, i, 8).TrimEnd() == "END") { endPos = i; break; }
+        int endPos = EndCard(bytes, 0);
         if (endPos < 0) return 0;
         int next = (endPos / 2880 + 1) * 2880;
         if (next >= bytes.Length) return 0;
@@ -1008,7 +1296,7 @@ else:
     {
         var src = File.ReadAllBytes(wcsSourceFits);
         var wcsCards = ParseFitsHeaderCards(src, ImageHeaderStart(src))
-            .Where(c => WcsPrefixes.Any(p => c.Keyword.StartsWith(p, StringComparison.Ordinal)))
+            .Where(c => WcsKeyword.IsMatch(c.Keyword))
             .ToList();
 
         if (wcsCards.Count == 0) { File.Copy(dataFits, destFits, overwrite: true); return; }
@@ -1018,10 +1306,19 @@ else:
 
     private record FitsCard(string Keyword, string Raw80);
 
+    /// <summary>Byte offset of the END card of the header that begins at <paramref name="start"/>, or -1.</summary>
+    private static int EndCard(byte[] bytes, int start)
+    {
+        for (int i = start; i + 79 < bytes.Length; i += 80)
+            if (Encoding.ASCII.GetString(bytes, i, 8).TrimEnd() == "END") return i;
+        return -1;
+    }
+
     private static List<FitsCard> ParseFitsHeaderCards(byte[] fitsBytes, int start = 0)
     {
         var cards = new List<FitsCard>();
         int pos = start;
+        bool hasEnd = EndCard(fitsBytes, start) >= 0;
         while (pos + 79 < fitsBytes.Length)
         {
             var record = Encoding.ASCII.GetString(fitsBytes, pos, 80);
@@ -1029,7 +1326,7 @@ else:
             if (kw == "END") break;
             if (kw.Length > 0) cards.Add(new FitsCard(kw, record));
             pos += 80;
-            if (pos % 2880 == 0 && pos > start)
+            if (!hasEnd && pos % 2880 == 0 && pos > start)   // with an END, empty blocks before it are reserved space
             {
                 bool allSpace = true;
                 for (int i = pos; i < Math.Min(pos + 2880, fitsBytes.Length); i++)
@@ -1042,19 +1339,14 @@ else:
 
     private static byte[] InsertHeaderCards(byte[] original, List<FitsCard> newCards, int headerStart = 0)
     {
-        int endPos = -1;
-        for (int i = headerStart; i + 79 < original.Length; i += 80)
-        {
-            var kw = Encoding.ASCII.GetString(original, i, 8).TrimEnd();
-            if (kw == "END") { endPos = i; break; }
-        }
+        int endPos = EndCard(original, headerStart);
         if (endPos < 0) return original;
 
         var existingRecords = new List<byte[]>();
         for (int i = headerStart; i < endPos; i += 80)
         {
             var kw = Encoding.ASCII.GetString(original, i, 8).TrimEnd();
-            if (!WcsPrefixes.Any(p => kw.StartsWith(p, StringComparison.Ordinal)))
+            if (!WcsKeyword.IsMatch(kw))
                 existingRecords.Add(original[i..(i + 80)]);
         }
 

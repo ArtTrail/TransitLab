@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace TransitLab.Services;
@@ -81,7 +82,8 @@ public static class FitsHeaderService
     /// </summary>
     public static FitsHeader Read(string path)
     {
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        // A solver that has just written its WCS may still have the frame open.
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         var kv = ReadHeaderBlock(fs);
 
         bool looksCompressedContainer =
@@ -107,15 +109,26 @@ public static class FitsHeaderService
     }
 
     /// <summary>Find the first FITS file in a directory (alphabetically, case-insensitive).</summary>
-    public static string? FindFirstFits(string directory)
+    public static string? FindFirstFits(string directory) =>
+        Directory.Exists(directory) ? ListFits(directory).FirstOrDefault() : null;
+
+    private static readonly string[] FitsExtensions = [".fits", ".fit", ".fts", ".fz"];
+
+    /// <summary>
+    /// The FITS files in a directory: .fits first, then .fit, .fts and .fz, each by name. The extension
+    /// may be in any letter case: a search pattern like "*.fits" misses MicroObservatory's .FITS on Linux.
+    /// </summary>
+    public static string[] ListFits(string directory)
     {
-        if (!Directory.Exists(directory)) return null;
-        foreach (var ext in new[] { "*.fits", "*.fit", "*.fts", "*.fz" })
-        {
-            var files = Directory.GetFiles(directory, ext);
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-            if (files.Length > 0) return files[0];
-        }
-        return null;
+        var files = Directory.GetFiles(directory);
+        return FitsExtensions
+            .SelectMany(ext => files.Where(f => f.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+            .ToArray();
     }
+
+    /// <summary>True when the file lies in this folder itself, however the two paths are written.</summary>
+    public static bool IsIn(string file, string folder) => !string.IsNullOrWhiteSpace(file) && !string.IsNullOrWhiteSpace(folder) &&
+        string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
+                      StringComparison.OrdinalIgnoreCase);
 }

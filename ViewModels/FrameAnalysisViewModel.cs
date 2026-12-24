@@ -1123,11 +1123,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
         var dir = DarksDirFunc?.Invoke() ?? "";
         if (!Directory.Exists(dir)) return;
 
-        var darkFiles = Directory.GetFiles(dir, "*.fits", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.GetFiles(dir, "*.fit", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fts", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fz",  SearchOption.TopDirectoryOnly))
-            .ToArray();
+        var darkFiles = FitsHeaderService.ListFits(dir);
         if (darkFiles.Length == 0) return;
 
         ScanStatus = "⟳  Loading master dark…";

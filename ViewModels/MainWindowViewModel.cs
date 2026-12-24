@@ -892,10 +892,12 @@ public partial class MainWindowViewModel : ViewModelBase
         Automation.AutomationStatus = "Running sequence: waiting for plate solve + NEA…";
         SessionLogService.Write("[Automation] Waiting for plate solve and NEA to complete…");
 
-        const int plateSolveTimeoutSec = 300;  // 5-minute ceiling for slow solvers
-        var psDeadline = DateTime.Now.AddSeconds(plateSolveTimeoutSec);
-        while (!EquipmentTarget.IsAutoTargetEnabled && DateTime.Now < psDeadline)
+        const int plateSolveTimeoutSec = 300;  // without any progress: solving all frames of a night can take longer than that
+        var progress = "";
+        var since    = DateTime.Now;
+        while (!EquipmentTarget.IsAutoTargetEnabled && DateTime.Now < since.AddSeconds(plateSolveTimeoutSec))
         {
+            if (EquipmentTarget.PlateSolveStatus != progress) { progress = EquipmentTarget.PlateSolveStatus; since = DateTime.Now; }
             SessionLogService.Write($"[Automation] … plate solve/NEA still running — PS: {EquipmentTarget.PlateSolveStatus}  |  target: {EquipmentTarget.AutoTargetStatus}");
             Automation.AutomationStatus = $"Running sequence: {EquipmentTarget.PlateSolveStatus}";
             await Task.Delay(2000);
@@ -903,7 +905,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (!EquipmentTarget.IsAutoTargetEnabled)
         {
-            Automation.AutomationStatus = $"⚠  Sequence aborted — plate solve or NEA did not complete in {plateSolveTimeoutSec / 60} min  ({EquipmentTarget.AutoTargetStatus})";
+            Automation.AutomationStatus = $"⚠  Sequence aborted — plate solve or NEA made no progress for {plateSolveTimeoutSec / 60} min  ({EquipmentTarget.AutoTargetStatus})";
             SessionLogService.Write($"[Automation] Sequence aborted — timeout waiting for IsAutoTargetEnabled. PS: {EquipmentTarget.PlateSolveStatus}  NEA: {EquipmentTarget.AutoTargetStatus}");
             return;
         }

@@ -8,10 +8,11 @@ namespace TransitLab.Services;
 public static partial class PlateSolveService
 {
     /// <summary>
-    /// The starting position StarFix searches around for one frame: the frame's own header
-    /// position when it has one, else the Target RA/Dec, else none (StarFix then fails with its
-    /// own "no hint" message). The header comes first because it belongs to that exact frame;
-    /// the Target fields can still hold the previous target's position while a new one loads.
+    /// The starting position StarFix (and ASTAP, when it finds none in the header itself)
+    /// searches around for one frame: the frame's own header position when it has one, else the
+    /// Target RA/Dec, else none (StarFix then fails with its own "no hint" message). The header
+    /// comes first because it belongs to that exact frame; the Target fields can still hold the
+    /// previous target's position while a new one loads.
     /// </summary>
     public static (double? Ra, double? Dec, string Text) StarFixHint(string fitsPath, SolverConfig config)
     {
@@ -33,15 +34,16 @@ public static partial class PlateSolveService
 
     /// <summary>
     /// RA/DEC first: degrees as numbers (NINA, MicroObservatory) or sexagesimal text (RA in
-    /// hours). Then OBJCTRA/OBJCTDEC, which are always sexagesimal with RA in hours.
+    /// hours). Then OBJCTRA/OBJCTDEC, which are always sexagesimal with RA in hours. Exactly 0, 0
+    /// isn't taken for a position: the Target RA/Dec is as good if it is right, and better if it isn't.
     /// </summary>
     public static (double Ra, double Dec, string Keywords)? HeaderPosition(Func<string, string> get)
     {
         if (ParseCoord(get("RA"), isRa: true, numericIsDegrees: true) is double ra &&
-            ParseCoord(get("DEC"), isRa: false, numericIsDegrees: true) is double dec)
+            ParseCoord(get("DEC"), isRa: false, numericIsDegrees: true) is double dec && (ra != 0 || dec != 0))
             return (ra, dec, "RA/DEC");
         if (ParseCoord(get("OBJCTRA"), isRa: true, numericIsDegrees: false) is double ra2 &&
-            ParseCoord(get("OBJCTDEC"), isRa: false, numericIsDegrees: false) is double dec2)
+            ParseCoord(get("OBJCTDEC"), isRa: false, numericIsDegrees: false) is double dec2 && (ra2 != 0 || dec2 != 0))
             return (ra2, dec2, "OBJCTRA/OBJCTDEC");
         return null;
     }
