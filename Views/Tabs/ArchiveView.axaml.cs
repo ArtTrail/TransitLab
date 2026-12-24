@@ -25,20 +25,32 @@ public partial class ArchiveView : UserControl
         "3. Copies everything else (EXOTIC output, TransitLab results, AAVSO reports, plots, CSV files) beside the zip as plain files, each checked " +
         "the same way, so old results can be found and opened without unzipping.\n" +
         "4. Writes archive_manifest.txt listing every file with its size and checksum.\n" +
-        "5. Only then asks whether to delete the originals. Only files that were archived are deleted.\n" +
-        "A row that fails or is cancelled removes what it wrote and never touches the originals.\n\n" +
+        "5. Only then asks whether to delete the originals. Only files that were archived and haven't changed since are deleted.\n" +
+        "All of it is made in a working folder, Name.partial, which gets its final name when everything is checked. " +
+        "A row that fails or is cancelled never touches the originals, and removes what it wrote. Only a complete archive that couldn't get its name, " +
+        "because another program kept a file in it open, stays: the row says where it is.\n\n" +
         "THE ARCHIVE: Archive folder \\ Name \\ (the zip, the results, the manifest).\n\n" +
-        "TARGET AND DATE are filled in from the frames when you choose the folder: Target from their OBJECT header (the most common one; " +
-        "otherwise the parent folder's name), Date from their DATE-OBS as the evening date (a folder named 12_20_2026 usually holds the " +
-        "night of 12/19). Both can be edited.\n\n" +
+        "TARGET AND DATE are filled in from the light frames when you choose the folder, and again when you press Run: Target from their OBJECT header " +
+        "(the most common one; otherwise the parent folder's name), Date from their DATE-OBS as the evening date where the telescope is (a folder named " +
+        "12_20_2026 usually holds the night of 12/19). Without the site's longitude in the headers, it is the date in UT minus 12 hours. " +
+        "What you type yourself stays; the line under the row says when the frames differ from it.\n\n" +
         "FILENAME STANDARD: a pattern for the archive's name, from {Target}, {Date} (yyyy-MM-dd), {Filters} (e.g. V-SR-SI), {Frames} " +
         "(number of frames), {Folder} (the source folder's name) and {Today}. The preview under each row shows the result.\n\n" +
-        "If an archive of that name already exists you choose: Replace, Save as _2, or Skip.\n\n" +
-        "VariLab has the same tab, so a target archived by either app looks the same.";
+        "If an archive of that name already exists you choose: Replace, Save as _2, or Skip. The question says how many files are only in that archive " +
+        "and no longer in the source folder: Replace deletes those for good. It makes and checks the new archive first (there has to be room for both), " +
+        "then deletes the old one, which is called Name.replaced meanwhile. " +
+        "A folder without archive_manifest.txt isn't an archive, and can't be replaced.\n\n" +
+        "LEFT ALONE: links (such as one to a shared dark library) are neither archived nor emptied. A folder that EXOTIC " +
+        "is working with is left out: press Run again afterwards.\n\n" +
+        "TWO ARCHIVES of one folder (this PC and a NAS, for example): give it two rows. The question about the originals comes after the last one.\n\n" +
+        "VariLab has the same tab, and its archives have the same layout.";
+
+    private Window? _window;   // remembered for the questions: while another tab is open, this one isn't in any window
 
     public ArchiveView()
     {
         InitializeComponent();
+        AttachedToVisualTree += (_, _) => _window = TopLevel.GetTopLevel(this) as Window ?? _window;
         RootGrid.SizeChanged += (_, _) => FitSettings();
         ActionBar.SizeChanged += (_, _) => FitSettings();
         DataContextChanged += (_, _) =>
@@ -86,7 +98,7 @@ public partial class ArchiveView : UserControl
     /// (the "Don't ask again" box). Returns the index of the button clicked, or -1 when the window is closed.</summary>
     private async Task<int> ChooseAsync(string title, string message, string[] buttons, Control? extra)
     {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return -1;
+        if (_window is not { } owner) return -1;
         int result = -1;
         var text = new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap };
         var scroll = new ScrollViewer { Content = text, MaxHeight = 420, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -99,7 +111,8 @@ public partial class ArchiveView : UserControl
         for (int i = 0; i < buttons.Length; i++)
         {
             int k = i;
-            var b = new Button { Content = buttons[i], MinWidth = 90, Margin = new Thickness(10, 0, 0, 0) };
+            // a single _ marks a shortcut key
+            var b = new Button { Content = buttons[i].Replace("_", "__"), MinWidth = 90, Margin = new Thickness(10, 0, 0, 0) };
             b.Classes.Add(i == 0 ? "primary" : "toolbar");
             b.Click += (_, _) => { result = k; dialog.Close(); };
             row.Children.Add(b);
