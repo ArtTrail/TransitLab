@@ -8,7 +8,7 @@
 
         <!-- ── Save / Close: outside the scrolling area, always visible ── -->
         <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BrushSep}" BorderThickness="0,1,0,0">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10" Margin="32,10,32,12">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="16,8,16,10">
                 <Button Classes="primary" Content="Save"
                         Command="{Binding SaveCommand}"/>
                 <Button Classes="toolbar" Content="Close"
@@ -20,41 +20,38 @@
                   VerticalScrollBarVisibility="Visible"
                   AllowAutoHide="False">
 
-        <StackPanel Spacing="18" Margin="32,24,32,20">
+        <StackPanel Spacing="10" Margin="16,12,16,12">
 
             <!-- ── Solver choice ──────────────────────────────────────────── -->
-            <TextBlock Text="Active solver" FontWeight="SemiBold" FontSize="13"/>
+            <TextBlock Classes="h2" Text="Active solver"/>
 
-            <StackPanel Spacing="10" Margin="8,0,0,0">
+            <StackPanel Spacing="3" Margin="4,0,0,0">
                 <RadioButton IsChecked="{Binding UseStarFix}"
-                             IsEnabled="{Binding StarFixSupported}"
-                             FontSize="13">
+                             IsEnabled="{Binding StarFixSupported}">
                     <TextBlock Text="StarFix  (local, first-party — Gaia DR3 catalog, no internet required)"
                                TextWrapping="Wrap"
                                MaxWidth="560"/>
                 </RadioButton>
-                <TextBlock Classes="hint" FontSize="12" Margin="28,0,0,0"
+                <TextBlock Classes="hint" Margin="26,0,0,0"
                            TextWrapping="Wrap" MaxWidth="560"
                            IsVisible="{Binding !StarFixSupported}"
                            Text="{Binding StarFixUnsupportedReason}"/>
-                <StackPanel Orientation="Horizontal" Spacing="6" Margin="28,0,0,0"
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="26,0,0,0"
                             IsVisible="{Binding StarFixSupported}">
-                    <TextBlock Classes="hint" FontSize="12" Text="StarFix:"/>
+                    <TextBlock Classes="hint" Text="StarFix:"/>
                     <Button Classes="toolbar"
                             FontSize="12"
                             Padding="4,1"
                             Content="github.com/ArtTrail/StarFix (latest release)"
                             Command="{Binding OpenStarFixWebsiteCommand}"/>
                 </StackPanel>
-                <RadioButton IsChecked="{Binding UseAstap}"
-                             FontSize="13">
+                <RadioButton IsChecked="{Binding UseAstap}">
                     <TextBlock Text="ASTAP  (local, fast, no internet required)"
                                TextWrapping="Wrap"
                                MaxWidth="560"/>
                 </RadioButton>
                 <RadioButton IsChecked="{Binding UseNextAstro}"
-                             IsEnabled="{Binding IsNextAstroSupported}"
-                             FontSize="13">
+                             IsEnabled="{Binding IsNextAstroSupported}">
                     <TextBlock Text="NextAstro  (online, via NextAstronomy — requires EXOTIC 4.3.2 pre-release dev build)"
                                TextWrapping="Wrap"
                                MaxWidth="560"/>
@@ -63,19 +60,18 @@
                            IsVisible="{Binding !IsNextAstroSupported}"
                            TextWrapping="Wrap"
                            MaxWidth="560"
-                           Margin="28,0,0,0"
-                           FontSize="12"
+                           Margin="26,0,0,0"
+                           FontSize="12.5"
                            Foreground="{StaticResource BrushWarn}"/>
-                <StackPanel Orientation="Horizontal" Spacing="6" Margin="28,0,0,0">
-                    <TextBlock Classes="hint" FontSize="12" Text="NextAstro:"/>
+                <StackPanel Orientation="Horizontal" Spacing="6" Margin="26,0,0,0">
+                    <TextBlock Classes="hint" Text="NextAstro:"/>
                     <Button Classes="toolbar"
                             FontSize="12"
                             Padding="4,1"
                             Content="nextastro.org"
                             Command="{Binding OpenNextAstroWebsiteCommand}"/>
                 </StackPanel>
-                <RadioButton IsChecked="{Binding UseAstrometryNet}"
-                             FontSize="13">
+                <RadioButton IsChecked="{Binding UseAstrometryNet}">
                     <TextBlock Text="Astrometry.net  (via EXOTIC, requires internet)"
                                TextWrapping="Wrap"
                                MaxWidth="560"/>
@@ -83,17 +79,17 @@
             </StackPanel>
 
             <!-- ── Fallback solver (issue #94) ─────────────────────────────── -->
-            <StackPanel Spacing="6">
-                <TextBlock Text="Fallback solver" FontWeight="SemiBold" FontSize="13"/>
-                <StackPanel Orientation="Horizontal" Spacing="10" Margin="8,0,0,0">
+            <StackPanel Spacing="4">
+                <TextBlock Classes="h2" Text="Fallback solver"/>
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="4,0,0,0">
                     <ComboBox ItemsSource="{Binding FallbackChoices}"
                               SelectedItem="{Binding SelectedFallback}"
                               MinWidth="140"/>
-                    <TextBlock Classes="hint" FontSize="12" VerticalAlignment="Center"
+                    <TextBlock Classes="hint" VerticalAlignment="Center"
                                TextWrapping="Wrap" MaxWidth="400"
                                Text="Tried on any frame the active solver can't solve, before the frame counts as failed."/>
                 </StackPanel>
-                <TextBlock Classes="hint" FontSize="12" Margin="8,0,0,0"
+                <TextBlock Classes="hint" Margin="4,0,0,0"
                            TextWrapping="Wrap" MaxWidth="560"
                            IsVisible="{Binding FallbackNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                            Text="{Binding FallbackNote}"/>
@@ -103,22 +99,21 @@
             <Border IsVisible="{Binding ShowStarFixSettings}"
                     BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
-                    CornerRadius="4"
-                    Padding="16,14,16,16">
+                    CornerRadius="2"
+                    Padding="10,8,10,10">
 
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="6">
 
-                    <TextBlock Classes="h2" Text="StarFix Settings" FontSize="13"/>
-                    <TextBlock Classes="hint" FontSize="12" TextWrapping="Wrap"
+                    <TextBlock Classes="h2" Text="StarFix Settings"/>
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
                                Text="StarFix is a separate, standalone plate-solving app (ArtTrail/StarFix) with its own offline Gaia DR3 catalog. TransitLab calls it headlessly to solve — the catalog itself is downloaded and managed entirely inside StarFix's own app, not here."/>
 
                     <!-- StarFix install path row -->
                     <TextBlock Text="StarFix install folder" FontWeight="SemiBold"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBox Text="{Binding StarFixExePath}"
                                  Width="400"
                                  FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
-                                 FontSize="13"
                                  Background="{StaticResource BrushField}"
                                  Watermark="Path to StarFix install folder…"/>
                         <Button Classes="toolbar" Content="Browse"
@@ -126,7 +121,7 @@
                     </StackPanel>
 
                     <!-- Action buttons -->
-                    <StackPanel Orientation="Horizontal" Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
                         <Button Classes="toolbar" Content="Auto-detect"
                                 Command="{Binding AutoDetectStarFixCommand}"/>
                         <Button Classes="primary" Content="Download &amp; Install StarFix"
@@ -150,7 +145,7 @@
                                TextWrapping="Wrap"
                                IsVisible="{Binding StarFixStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
-                    <TextBlock Classes="hint" FontSize="12" TextWrapping="Wrap"
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
                                Text="{Binding StarFixInstallHint}"/>
 
                 </StackPanel>
@@ -160,20 +155,19 @@
             <Border IsVisible="{Binding ShowAstapSettings}"
                     BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
-                    CornerRadius="4"
-                    Padding="16,14,16,16">
+                    CornerRadius="2"
+                    Padding="10,8,10,10">
 
-                <StackPanel Spacing="12">
+                <StackPanel Spacing="6">
 
-                    <TextBlock Classes="h2" Text="ASTAP Settings" FontSize="13"/>
+                    <TextBlock Classes="h2" Text="ASTAP Settings"/>
 
                     <!-- ASTAP exe row -->
                     <TextBlock Text="ASTAP executable" FontWeight="SemiBold"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBox Text="{Binding AstapExePath}"
                                  Width="400"
                                  FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
-                                 FontSize="13"
                                  Background="{StaticResource BrushField}"
                                  Watermark="{Binding AstapPathWatermark}"/>
                         <Button Classes="toolbar" Content="Browse"
@@ -181,7 +175,7 @@
                     </StackPanel>
 
                     <!-- Action buttons -->
-                    <StackPanel Orientation="Horizontal" Spacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
                         <Button Classes="toolbar" Content="Auto-detect"
                                 Command="{Binding AutoDetectCommand}"/>
                         <Button Classes="toolbar" Content="Test"
@@ -192,11 +186,10 @@
                     <!-- Catalog dir row -->
                     <TextBlock Text="Catalog folder  (leave blank if catalogs are in the same folder as the exe)"
                                FontWeight="SemiBold" TextWrapping="Wrap"/>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBox Text="{Binding AstapCatalogDir}"
                                  Width="400"
                                  FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
-                                 FontSize="13"
                                  Background="{StaticResource BrushField}"
                                  Watermark="Optional — folder containing catalog files…"/>
                         <Button Classes="toolbar" Content="Browse"
@@ -219,7 +212,7 @@
 
                     <!-- ASTAP website link -->
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <TextBlock Classes="hint" FontSize="12"
+                        <TextBlock Classes="hint"
                                    Text="Download ASTAP and catalogs:"/>
                         <Button Classes="toolbar"
                                 FontSize="12"
@@ -229,11 +222,11 @@
                     </StackPanel>
 
                     <!-- Separator -->
-                    <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,4"/>
+                    <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,2"/>
 
                     <!-- Parameters -->
                     <TextBlock Text="Solve parameters" FontWeight="SemiBold"/>
-                    <Grid ColumnDefinitions="220,130" RowDefinitions="Auto,12,Auto">
+                    <Grid ColumnDefinitions="220,130" RowDefinitions="Auto,6,Auto">
 
                         <!-- Search radius -->
                         <TextBlock Grid.Row="0" Grid.Column="0"
@@ -243,7 +236,7 @@
                                        Value="{Binding SearchRadius}"
                                        Minimum="10" Maximum="600" Increment="10"
                                        FormatString="0"
-                                       FontSize="13"/>
+/>
 
                         <!-- Downsample -->
                         <TextBlock Grid.Row="2" Grid.Column="0"
@@ -253,11 +246,11 @@
                                        Value="{Binding Downsample}"
                                        Minimum="0" Maximum="8" Increment="1"
                                        FormatString="0"
-                                       FontSize="13"/>
+/>
                     </Grid>
 
                     <!-- Parameter hints -->
-                    <TextBlock Classes="hint" FontSize="12" TextWrapping="Wrap"
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
                                Text="Search radius: arcminutes of sky to search around the image center (10ʹ–600ʹ). Typical values: 30–60ʹ for known fields, 120–300ʹ for blind solves. Downsample: reduce image resolution before solving — use 0 (auto) for most cameras, 2–4 for very wide-field or high-resolution images."/>
 
                 </StackPanel>
@@ -266,13 +259,13 @@
             <!-- ── Solve scope — shared by all three solvers, not ASTAP-specific ──── -->
             <Border BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
-                    CornerRadius="4"
-                    Padding="16,14,16,16">
-                <StackPanel Spacing="12">
-                    <TextBlock Text="Solve scope" FontWeight="SemiBold"/>
+                    CornerRadius="2"
+                    Padding="10,8,10,10">
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="h2" Text="Solve scope"/>
                     <CheckBox Content="Solve ALL images in the FITS folder (not just the first one)"
                               IsChecked="{Binding SolveAllFrames}"/>
-                    <TextBlock Classes="hint" FontSize="12" TextWrapping="Wrap"
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
                                Text="When checked, clicking Plate Solve runs the selected solver on every FITS file in your FITS directory. Useful when WCS coordinates are needed on all frames. When unchecked (default), only the first non-excluded image is solved. With Astrometry.net or NextAstro, each frame is a separate network round-trip, so a full directory can take noticeably longer than ASTAP's instant local solve."/>
                 </StackPanel>
             </Border>
