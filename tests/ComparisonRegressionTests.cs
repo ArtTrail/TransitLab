@@ -611,6 +611,99 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
           "Without a standard neither setting is written");
     Check(!Build().Contains("HJD_UTC") && et.MidTransitTimeLabel.Contains("BJD_TDB"), "Another value drops the old one's standard");
 
+    // What the archive answers.
+    // (Shortened rows. The archive has no TIC candidate, only ExoFOP does, and "55 Cnc e" has no transit time here.)
+    string? Archive(string url)
+    {
+        string planet = System.Text.RegularExpressions.Regex.Match(url, @"\('([^']+)'\)|pl_name='([^']+)'").Value.Trim('(', ')').Replace("pl_name=", "").Trim('\'');
+        if (url.Contains("exofop")) return """{"coordinates":{"ra":"154.9","dec":"-9.8"}}""";
+        if (planet.StartsWith("TIC", StringComparison.OrdinalIgnoreCase)) return "[]";
+        var values = planet switch
+        {
+            "55 Cnc e" => "\"pl_orbper\":0.7365,\"pl_ratror\":null,\"pl_trandep\":0.036,\"pl_trandeperr1\":0.002",
+            _          => "\"pl_orbper\":0.8135,\"pl_ratror\":0.1594,\"pl_tranmid\":2457650.409",
+        };
+        return $"[{{\"pl_name\":\"{planet}\",{values}}}]";
+    }
+    new CannedWeb(Archive).InPlaceOf(typeof(NeaService), typeof(ExoFopService));
+
+    // A report's published transit time, not the night's own fit; and its filter range.
+    var report = Path.GetTempFileName();
+    string[] common = ["#TYPE=EXOPLANET", "#EXOPLANET_NAME=WASP-43 b", "#STAR_NAME=WASP-43", "#FILTER=L"];
+    const string priors = "\"Period\":{\"value\":\"0.813474057\",\"uncertainty\":\"0.000000014\"},\"Rp/R*\":{\"value\":\"0.15940\",\"uncertainty\":\"0.00040\"}," +
+                          "\"a/R*\":{\"value\":\"4.867\",\"uncertainty\":\"0.023\"},\"inc\":{\"value\":\"82.11\",\"uncertainty\":\"0.10\"},\"ecc\":{\"value\":\"0.0\",\"uncertainty\":null}";
+    const string fitted = "#RESULTS-XC={\"Tc\":{\"value\":\"2461389.94992\",\"uncertainty\":\"0.00095\",\"units\":\"BJD_TDB\"}}";
+    try
+    {
+        File.WriteAllLines(report, [.. common, "#PRIORS-XC={" + priors + ",\"Tc\":{\"value\":\"2457650.40909\",\"uncertainty\":\"0.000027\"}}", fitted,
+            "#TIMING-XC={\"ephemeris\":{\"source_epoch\":2457650.409087,\"source_standard\":\"HJD_UTC\",\"source_reference\":\"Smith 2016\",\"model_epoch\":2457650.41,\"model_standard\":\"BJD_TDB\",\"status\":\"verified\"}}",
+            "#FILTER-XC={\"name\":\"L\",\"desc\":\"Luminance\",\"filter_width\":{\"left_side_wavelength\":{\"value\":\"402.5\",\"units\":\"nm\"},\"right_side_wavelength\":{\"value\":\"698.5\",\"units\":\"nm\"}}}"]);
+        var now = AavsoReportImportService.Parse(report);
+        Check(now.Tc == 2457650.409087 && now.TcUnc == 0.000027 && now.TcStandard == "HJD_UTC" && now.TcReference == "Smith 2016", $"Published transit time in full, with its standard: {now.Tc} {now.TcStandard}");
+        Check(now.WlMin == 402.5 && now.WlMax == 698.5, $"Filter range from filter_width: {now.WlMin}-{now.WlMax}");
+
+        // Importing fills the form. EXOTIC 4.3.1 knows no time standards: it gets the time as the
+        // report has it in BJD_TDB.
+        var applyReport = vmType.GetMethod("ApplyReportAsync", fields)!;
+        foreach (var (prerelease, time) in new[] { (true, ("2457650.409087", "HJD_UTC", "Smith 2016")), (false, ("2457650.41", "", "")) })
+        {
+            vmType.GetField("_isPrereleaseActive", fields)!.SetValue(mainVm, prerelease);
+            Check(((Task<bool>)applyReport.Invoke(mainVm, [now])!).Result && (et.MidTransitTime, et.MidTransitTimeStandard, et.MidTransitTimeReference) == time && et.MidTransitTimeUnc == "2.7E-05",
+                $"Transit time from a report, for the {(prerelease ? "pre-release" : "stable version")}: {et.MidTransitTime} \"{et.MidTransitTimeStandard}\" \"{et.MidTransitTimeReference}\" ± {et.MidTransitTimeUnc}");
+            Check(et.FilterMin == "402.5" && et.FilterMax == "698.5" && et.RpRs == "0.1594", $"And its filter range and radius ratio: {et.FilterMin}-{et.FilterMax}, {et.RpRs}");
+        }
+
+        // What the form gets from other reports, with the pre-release and with the stable version: time, standard, reference.
+        // EXOTIC marks a time it couldn't convert, and still calls it BJD_TDB; the archive's is 2457650.409….
+        const string prior = "\"Tc\":{\"value\":\"2457650.40909\",\"uncertainty\":\"0.000027\"}";
+        static string Ephemeris(string standard, double model, string status) => "#TIMING-XC={\"ephemeris\":{\"source_epoch\":2457650.5,\"source_standard\":\"" + standard +
+            "\",\"source_reference\":\"Smith 2016\",\"model_epoch\":" + model.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\"model_standard\":\"BJD_TDB\",\"status\":\"" + status + "\"}}";
+        foreach (var (what, timing, published, converted) in new[]
+        {
+            ("a time EXOTIC couldn't convert",  Ephemeris("HJD", 2457650.5, "unverified_assumed_model_standard"),     "2457650.5 HJD Smith 2016",     "the archive's"),
+            ("a time without a known standard", Ephemeris("UNKNOWN", 2457650.5, "unverified_assumed_model_standard"), "2457650.5  Smith 2016",        "the archive's"),
+            ("a time that was in BJD_TDB",      Ephemeris("BJD_TDB", 2457650.50001, "verified"),                      "2457650.5 BJD_TDB Smith 2016", "2457650.5 BJD_TDB Smith 2016"),
+        })
+        {
+            File.WriteAllLines(report, [.. common, "#PRIORS-XC={" + priors + "," + prior + "}", fitted, timing]);
+            var other = AavsoReportImportService.Parse(report);
+            foreach (var (prerelease, expected) in new[] { (true, published), (false, converted) })
+            {
+                vmType.GetField("_isPrereleaseActive", fields)!.SetValue(mainVm, prerelease);
+                Check(((Task<bool>)applyReport.Invoke(mainVm, [other])!).Result, "The report is taken");
+                var got = $"{et.MidTransitTime} {et.MidTransitTimeStandard} {et.MidTransitTimeReference}";
+                Check(got == expected || expected == "the archive's" && got.StartsWith("2457650.409") && got != published, $"{(prerelease ? "Pre-release" : "Stable version")}, {what}: {got}");
+            }
+            if (converted != "the archive's") continue;
+            Check(((Task<bool>)applyReport.Invoke(mainVm, [other with { PlanetName = "55 Cnc e" }])!).Result && et.MidTransitTime == "2461389.94992", $"Stable version, {what}, and none in the archive: the night's own: {et.MidTransitTime}");
+        }
+
+        // The filter's range: the newer form first, numbers without quotes too, and the filter code's own when the report has none.
+        foreach (var (what, filter, range) in new[]
+        {
+            ("Both forms", """#FILTER-XC={"fwhm":[{"value":"350.0"},{"value":"850.0"}],"filter_width":{"left_side_wavelength":{"value":402.5},"right_side_wavelength":{"value":698.5}}}""", "402.5-698.5"),
+            ("Neither form", "#FILTER=V", "502.8-586.8"),
+        })
+        {
+            File.WriteAllLines(report, [.. common, "#PRIORS-XC={" + priors + "}", fitted, filter]);
+            Check(((Task<bool>)applyReport.Invoke(mainVm, [AavsoReportImportService.Parse(report)])!).Result && $"{et.FilterMin}-{et.FilterMax}" == range, $"{what} of the filter range: {et.FilterMin}-{et.FilterMax}");
+        }
+
+        File.WriteAllLines(report, [.. common, "#PRIORS-XC={" + priors + "}", fitted,
+            "#FILTER-XC={\"name\":\"L\",\"desc\":\"Luminance\",\"fwhm\":[{\"value\":\"402.5\",\"units\":\"nm\"},{\"value\":\"698.5\",\"units\":\"nm\"}]}"]);
+        var stable = AavsoReportImportService.Parse(report);
+        Check(stable.Tc is null && stable.FittedTc == 2461389.94992 && stable.WlMin == 402.5 && stable.WlMax == 698.5, "A 4.3.1 report has no published time; its fwhm list still reads");
+        Check(((Task<bool>)applyReport.Invoke(mainVm, [stable])!).Result && et.MidTransitTime == "2457650.409", "Then the archive's is used: " + et.MidTransitTime);
+        foreach (var planet in new[] { "55 Cnc e", "TIC 220432308 b" })
+        {
+            et.HostStarName = "WASP-43"; et.MidTransitTime = "2457650.409087"; et.Teff = "4500"; et.Logg = "4.6";
+            Check(((Task<bool>)applyReport.Invoke(mainVm, [stable with { PlanetName = planet, HostStarName = planet[..^2] }])!).Result
+                  && et.HostStarName == planet[..^2] && et.MidTransitTime == "2461389.94992" && et.MidTransitTimeUnc == "0.00095" && et.Teff.Length == 0 && et.Logg.Length == 0,
+                $"{planet}: without one there either, the night's own time, and nothing of the previous planet's: {et.HostStarName}, {et.MidTransitTime}, {et.Teff}, {et.Logg}");
+        }
+    }
+    finally { File.Delete(report); }
+
     // Values EXOTIC 4.3.2 writes as posterior intervals: History takes the best fit with its adjusted uncertainty,
     // both for a submission's own row and for a FinalParams file imported on the History tab. The lines are those
     // of two real runs, in the folders EXOTIC writes them to. Later, another planet had a Quick Look.

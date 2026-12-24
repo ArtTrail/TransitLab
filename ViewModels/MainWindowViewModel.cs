@@ -2899,9 +2899,11 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>
     /// Re-fit an existing "AAVSO_&lt;planet&gt;_&lt;date&gt;.txt" Exoplanet Watch report via EXOTIC's
     /// -pre mode — no FITS files, comp star selection, or plate solve needed. The orbital solution
-    /// (period, Rp/Rs, a/Rs, inc, ecc, Tc) is recovered exactly from the file's own #PRIORS-XC /
-    /// #RESULTS-XC metadata; only stellar parameters (Teff/logg/FeH, needed solely for EXOTIC's own
-    /// limb-darkening recompute) come from a fresh NASA Exoplanet Archive query.
+    /// (period, Rp/Rs, a/Rs, inc, ecc, Tc) is recovered exactly from the file's own #PRIORS-XC and
+    /// #TIMING-XC metadata; only stellar parameters (Teff/logg/FeH, needed solely for EXOTIC's own
+    /// limb-darkening recompute) come from a fresh NASA Exoplanet Archive query, and so does the
+    /// published Tc for a report written before EXOTIC 4.3.2, which has only the night's own, or
+    /// for one whose Tc EXOTIC 4.3.1 can't use.
     /// </summary>
     [RelayCommand]
     private async Task ImportAavsoReport()
@@ -3018,7 +3020,8 @@ public partial class MainWindowViewModel : ViewModelBase
         static string? SU(double? v) => v is double d ? S(d) : null;
 
         // Override the fit-driving parameters with the file's own exact original values —
-        // NEA is only trusted above for stellar parameters, never for the orbital solution.
+        // NEA is only trusted above for stellar parameters, never for the orbital solution (but for
+        // the published Tc, when the file has none, or none EXOTIC 4.3.1 can use).
         et.OrbitalPeriod       = S(data.Period);
         et.OrbitalPeriodUnc    = SU(data.PeriodUnc) ?? "";
         et.RpRs                = S(data.RpRs);
@@ -3028,16 +3031,27 @@ public partial class MainWindowViewModel : ViewModelBase
         et.Inclination         = S(data.Inc);
         et.InclinationUnc      = SU(data.IncUnc) ?? "";
         et.Eccentricity        = S(data.Ecc);
-        et.MidTransitTime      = S(data.Tc);
-        et.MidTransitTimeUnc   = SU(data.TcUnc) ?? "";
+        // EXOTIC 4.3.1 doesn't know time standards, so it gets the time already converted. Without a
+        // conversion the archive's time stays, as for a report without one.
+        if (data.Tc is double tc && (IsPrereleaseActive ? tc : data.TcBjdTdb) is double usable)
+        {
+            et.SetMidTransitTime(IsPrereleaseActive || InitsReader.IsBjdTdb(data.TcStandard)
+                ? (S(tc), data.TcStandard, data.TcReference) : (S(usable), "", ""));
+            et.MidTransitTimeUnc = SU(data.TcUnc) ?? "";
+        }
+        else if (string.IsNullOrWhiteSpace(et.MidTransitTime))
+        {
+            // Neither the report nor the archive has a published time to use. With the night's own, the
+            // fit still runs, but its timing offset comes out as zero.
+            et.MidTransitTime    = S(data.FittedTc);
+            et.MidTransitTimeUnc = SU(data.FittedTcUnc) ?? "";
+        }
         et.HostStarName        = string.IsNullOrWhiteSpace(et.HostStarName) ? data.HostStarName : et.HostStarName;
 
-        et.Filter      = data.Filter;
+        et.SetFilter(data.Filter, SU(data.WlMin) ?? "", SU(data.WlMax) ?? "");
         et.CameraType  = data.Camera;
         et.Binning     = data.Binning;
         et.Notes       = data.Notes;
-        et.FilterMin   = SU(data.WlMin) ?? "";
-        et.FilterMax   = SU(data.WlMax) ?? "";
         ob.AavsoCode      = data.ObsCode;
         ob.SecondaryCode  = data.SecondaryObsCodes;
         et.RecordLoadedPlanet();
