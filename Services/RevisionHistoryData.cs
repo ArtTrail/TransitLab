@@ -34,6 +34,7 @@ public static class RevisionHistoryData
             "• Changed: every settings window (Settings, Comp Stars, Advanced, Automation, Plate Solve Setup) ends with the same two buttons in the same place, Cancel then Save at the bottom right. Automation had only Close, and Plate Solve Setup had Save then Close. Cancel in Automation puts the monitor folder and start time back as they were. The sub-windows (these, About, Tip of the Day, Submit Feedback, Revision History, Previous Versions, Support, Quick Start, ldtk download, exclusion sessions) now use the compact spacing of the main window.",
             "• Changed: the Field Scan tab is marked \"Experimental\" at the top.",
             "• Changed: plate solving with StarFix 2.0.0 or later now asks StarFix for lens-distortion (SIP) terms, in single solves and Solve All Frames. StarFix adds them only when the field measurably needs them, which in tests meant large fields: on a 31′ field the solution moved by up to 4″ at the corners and the star-match error halved, while MicroObservatory frames stayed plain. TransitLab (issue #101) and EXOTIC both read these terms. Older StarFix versions are solved as before.",
+            "• Changed: the Diagnostics window wraps long log lines to the window width, so a whole line can be read without scrolling sideways. Before, each line ran off the right edge.",
         ]),
         new("2.10.4", "2026-12-13",
         [

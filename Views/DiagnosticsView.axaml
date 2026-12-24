@@ -46,7 +46,7 @@
                      ItemsSource="{Binding LogLines}"
                      Background="Transparent"
                      BorderThickness="0"
-                     ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                      ScrollViewer.VerticalScrollBarVisibility="Auto">
                 <ListBox.ItemTemplate>
                     <DataTemplate>
@@ -54,7 +54,7 @@
                                    FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace"
                                    FontSize="12"
                                    Foreground="#ECEFF4"
-                                   TextWrapping="NoWrap"/>
+                                   TextWrapping="Wrap"/>
                     </DataTemplate>
                 </ListBox.ItemTemplate>
                 <ListBox.Styles>
