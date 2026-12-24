@@ -640,3 +640,51 @@ finally
     Check(df.Pattern == "GBRG" && df.Warning is null, $"Bayer: faint frame isn't flipped ({df.Source})");
     Console.WriteLine("Bayer pattern checks passed.");
 }
+
+// Issue #100: Archive — naming, and a real archive / verify / delete round trip in a temp folder.
+{
+    Check(ArchiveService.BuildName("{Target}_{Night}_{Filters}", "HAT-P-37 b", "2026-12-19", ["V", "SR"], 120, "12_20_2026") == "HAT-P-37 b_2026-12-19_V-SR",
+          "archive: name from the pattern");
+    Check(ArchiveService.BuildName("{Target}:{Frames}", "a/b", "", [], 7, "") == "a_b_7", "archive: characters not allowed in a file name become _");
+    Check(ArchiveService.DateFromFolderName("12_20_2026") == "2026-12-20" && ArchiveService.DateFromFolderName("WASP-12") is null,
+          "archive: date from a folder name");
+
+    var root = Path.Combine(Path.GetTempPath(), "tl_archive_test_" + Guid.NewGuid().ToString("N"));
+    var night = Path.Combine(root, "src", "WASP-12 b", "12_20_2026");
+    Directory.CreateDirectory(Path.Combine(night, "output"));
+    try
+    {
+        // two tiny FITS frames (one .fz name: stored, not compressed) and a result file
+        byte[] Fits(string obj, string date)
+        {
+            var cards = new[] { "SIMPLE  =                    T", "BITPIX  =                    8", "NAXIS   =                    0",
+                                $"OBJECT  = '{obj}'", $"DATE-OBS= '{date}'", "END" };
+            var hdr = new byte[2880];
+            Array.Fill(hdr, (byte)' ');
+            for (int i = 0; i < cards.Length; i++) System.Text.Encoding.ASCII.GetBytes(cards[i].PadRight(80)).CopyTo(hdr, i * 80);
+            return hdr;
+        }
+        File.WriteAllBytes(Path.Combine(night, "a.fits"), Fits("WASP-12", "2026-12-20T03:00:00"));
+        File.WriteAllBytes(Path.Combine(night, "b.fits.fz"), Fits("WASP-12", "2026-12-20T04:00:00"));
+        File.WriteAllText(Path.Combine(night, "output", "AAVSO_report.txt"), "#TYPE=EXOPLANET\n");
+        var scan = ArchiveService.Scan(night);
+        Check(scan.Target == "WASP-12" && scan.Night == "2026-12-19" && scan.Frames.Count == 2 && scan.Others.Count == 1,
+              $"archive: scan reads OBJECT and the evening date ({scan.Target}, {scan.Night})");
+        var name = ArchiveService.BuildName(ArchiveService.DefaultPattern, scan.Target!, scan.Night!, scan.Filters, scan.Frames.Count, scan.FolderName);
+        var dir = Path.Combine(root, "archive", name);
+        var res = ArchiveService.ArchiveAsync(scan, dir, name, scan.Target!, scan.Night!, "test", null, default).GetAwaiter().GetResult();
+        Check(res.Ok && File.Exists(Path.Combine(dir, name + "_frames.zip")) && File.Exists(Path.Combine(dir, "output", "AAVSO_report.txt"))
+              && File.Exists(Path.Combine(dir, "archive_manifest.txt")) && !File.Exists(Path.Combine(dir, name + "_frames.zip.partial")),
+              $"archive: zip, copied results and manifest written ({res.Message})");
+        using (var z = System.IO.Compression.ZipFile.OpenRead(Path.Combine(dir, name + "_frames.zip")))
+        {
+            var fz = z.GetEntry("b.fits.fz");
+            Check(fz is not null && fz.CompressedLength == fz.Length, "archive: .fz frames are stored without compression");
+        }
+        Check(ArchiveService.FindArchived(night, Path.Combine(root, "archive")) == name, "archive: found again by its manifest");
+        var (del, kept, failed) = ArchiveService.DeleteOriginals(night, res.ArchivedFiles);
+        Check(del == 3 && kept == 0 && failed == 0 && !Directory.Exists(night), "archive: deleting the originals removes exactly the archived files");
+    }
+    finally { try { Directory.Delete(root, true); } catch { } }
+    Console.WriteLine("Archive checks passed.");
+}

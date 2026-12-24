@@ -1,0 +1,128 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TransitLab.ViewModels"
+             x:DataType="vm:ArchiveViewModel"
+             x:Class="TransitLab.Views.Tabs.ArchiveView">
+
+    <UserControl.Styles>
+        <Style Selector="TextBlock.hint.archived"><Setter Property="Foreground" Value="{StaticResource BrushOk}"/><Setter Property="FontStyle" Value="Normal"/></Style>
+        <Style Selector="TextBlock.run"><Setter Property="Foreground" Value="{StaticResource BrushAccent}"/></Style>
+    </UserControl.Styles>
+
+    <!-- Issue #100 (shared layout with VariLab #149). Rows and settings scroll when the window is short (height capped in code-behind); the status,
+         buttons and progress log below always stay visible and never overlap them. -->
+    <Grid x:Name="RootGrid" Margin="17,14,17,11" RowDefinitions="Auto,Auto,*">
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Padding="0,0,16,8" AllowAutoHide="False">
+            <StackPanel Spacing="9" MinWidth="700" Grid.IsSharedSizeScope="True">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                    <TextBlock Classes="h2" Text="Archive" VerticalAlignment="Center"/>
+                    <Button Content="[?]" FontSize="12" Padding="3,0" Margin="8,0,0,0" VerticalAlignment="Center" Click="OnHelp_Click"
+                            ToolTip.Tip="How the Archive tab works"/>
+                </StackPanel>
+                <TextBlock Text="One row per night: its frames are zipped and checked, its results are copied beside the zip, then you decide whether to delete the originals."
+                           TextWrapping="Wrap" Classes="hint"/>
+                <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
+
+                <Grid ColumnDefinitions="Auto,10,Auto,16,*">
+                    <TextBlock Grid.Column="0" Text="Filename standard" VerticalAlignment="Center"/>
+                    <TextBox Grid.Column="2" Text="{Binding Pattern}" IsEnabled="{Binding CanEdit}" MaxWidth="520" HorizontalAlignment="Left" MinWidth="300"
+                             ToolTip.Tip="The archive's name. Tokens: {Target} {Night} {Filters} {Frames} {Folder} {Today}. Example: {Target}_{Night}_{Filters}"/>
+                    <TextBlock Grid.Column="4" Text="{Binding TokensHint}" Classes="hint" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </Grid>
+
+                <Grid Margin="0,4,14,-4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="44"/><ColumnDefinition Width="26"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="2*" MinWidth="130"/>
+                        <ColumnDefinition Width="Auto" SharedSizeGroup="ArcNight"/><ColumnDefinition Width="4*"/><ColumnDefinition Width="Auto" SharedSizeGroup="ArcButtons"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="Use" Classes="hint" HorizontalAlignment="Center"/>
+                    <TextBlock Grid.Column="2" Text="Night's folder (frames and results)" Classes="hint"/>
+                    <TextBlock Grid.Column="3" Text="Target" Classes="hint" Margin="6,0,0,0" ToolTip.Tip="From the frames' OBJECT header (the most common one), else the parent folder's name. Editable."/>
+                    <TextBlock Grid.Column="4" Text="Night (evening)" Classes="hint" Margin="6,0,0,0" MinWidth="112"
+                               ToolTip.Tip="The evening date, yyyy-MM-dd, from the frames' DATE-OBS (UT minus 12 h). Editable."/>
+                    <TextBlock Grid.Column="5" Text="Archive folder" Classes="hint" Margin="6,0,0,0"/>
+                </Grid>
+                <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,14,0" AllowAutoHide="False">
+                    <ItemsControl ItemsSource="{Binding Rows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ArchiveRow">
+                                <StackPanel Spacing="1" Margin="0,2">
+                                    <Grid IsEnabled="{Binding $parent[UserControl].((vm:ArchiveViewModel)DataContext).CanEdit}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="44"/><ColumnDefinition Width="26"/><ColumnDefinition Width="5*"/><ColumnDefinition Width="2*" MinWidth="130"/>
+                                            <ColumnDefinition Width="Auto" SharedSizeGroup="ArcNight"/><ColumnDefinition Width="4*"/><ColumnDefinition Width="Auto" SharedSizeGroup="ArcButtons"/>
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox Grid.Column="0" IsChecked="{Binding Use}" HorizontalAlignment="Center" ToolTip.Tip="Archive this night (untick to skip it without deleting the row)."/>
+                                        <TextBlock Grid.Column="1" Text="{Binding StatusIcon}" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   ToolTip.Tip="{Binding StatusText}"
+                                                   Classes.ok="{Binding IsStatusOk}" Classes.warn="{Binding IsStatusWarn}" Classes.err="{Binding IsStatusFail}" Classes.run="{Binding IsStatusRun}"/>
+                                        <Grid Grid.Column="2" ColumnDefinitions="*,Auto">
+                                            <TextBox Grid.Column="0" Text="{Binding Source}" ToolTip.Tip="{Binding SourceTip}" Watermark="e.g. …\WASP-12 b\12_20_2026"/>
+                                            <Button Grid.Column="1" Classes="toolbar" Content="Browse" Margin="4,0,0,0"
+                                                    Command="{Binding $parent[UserControl].((vm:ArchiveViewModel)DataContext).BrowseSourceCommand}" CommandParameter="{Binding}"/>
+                                        </Grid>
+                                        <TextBox Grid.Column="3" Text="{Binding Target}" Margin="6,0,0,0" Watermark="from OBJECT"/>
+                                        <TextBox Grid.Column="4" Text="{Binding Night}" Margin="6,0,0,0" MinWidth="112" Watermark="yyyy-MM-dd"/>
+                                        <Grid Grid.Column="5" ColumnDefinitions="*,Auto" Margin="6,0,0,0">
+                                            <TextBox Grid.Column="0" Text="{Binding ArchiveFolder}" ToolTip.Tip="{Binding ArchiveTip}" Watermark="where the archive goes"/>
+                                            <Button Grid.Column="1" Classes="toolbar" Content="Browse" Margin="4,0,0,0"
+                                                    Command="{Binding $parent[UserControl].((vm:ArchiveViewModel)DataContext).BrowseArchiveCommand}" CommandParameter="{Binding}"/>
+                                        </Grid>
+                                        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="2" Margin="6,0,0,0">
+                                            <Button Classes="toolbar" Content="▲" ToolTip.Tip="Move up"
+                                                    Command="{Binding $parent[UserControl].((vm:ArchiveViewModel)DataContext).MoveRowUpCommand}" CommandParameter="{Binding}"/>
+                                            <Button Classes="toolbar" Content="▼" ToolTip.Tip="Move down"
+                                                    Command="{Binding $parent[UserControl].((vm:ArchiveViewModel)DataContext).MoveRowDownCommand}" CommandParameter="{Binding}"/>
+                                            <Button Classes="toolbar" Content="Remove" ToolTip.Tip="Removes the row (nothing on disk is touched)."
+                                                    Command="{Binding $parent[UserControl].((vm:ArchiveViewModel)DataContext).RemoveRowCommand}" CommandParameter="{Binding}"/>
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="{Binding InfoText}" Classes="hint" Classes.archived="{Binding IsArchived}" Margin="76,0,0,0" TextWrapping="Wrap"
+                                               IsVisible="{Binding InfoText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                    <TextBlock Text="{Binding StatusText}" FontSize="12.5" Margin="76,0,0,0" TextWrapping="Wrap" IsVisible="{Binding HasStatus}"
+                                               Classes.ok="{Binding IsStatusOk}" Classes.warn="{Binding IsStatusWarn}" Classes.err="{Binding IsStatusFail}" Classes.run="{Binding IsStatusRun}"/>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                    <TextBlock Text="Originals, after a verified archive" VerticalAlignment="Center"/>
+                    <ComboBox ItemsSource="{Binding OriginalsChoices}" SelectedIndex="{Binding OriginalsMode}" IsEnabled="{Binding CanEdit}" MinWidth="250"
+                              ToolTip.Tip="What happens to the night's original files once its archive is checked. Ticking &quot;Don't ask again&quot; in the Delete the originals? window sets this; set it back to Ask me each time here."/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button Classes="toolbar" Content="Add Row" Command="{Binding AddRowCommand}" IsEnabled="{Binding CanEdit}"
+                            ToolTip.Tip="Adds a night (with the previous row's archive folder)."/>
+                    <Button Classes="toolbar" Content="Clear All Rows" Command="{Binding ClearRowsCommand}" IsEnabled="{Binding CanEdit}"
+                            ToolTip.Tip="Removes every row (asks first). Nothing on disk is touched."/>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel x:Name="ActionBar" Grid.Row="1" Spacing="6" Margin="0,4,0,0">
+            <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,0,0,4"/>
+            <Grid ColumnDefinitions="*,8,Auto,8,Auto">
+                <SelectableTextBlock Grid.Column="0" Text="{Binding Status}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Button Grid.Column="2" Classes="primary" Content="Run" Command="{Binding RunCommand}" IsEnabled="{Binding CanEdit}" MinWidth="90"
+                        ToolTip.Tip="Archives every ticked row, one after another. Asks before deleting any originals."/>
+                <Button Grid.Column="4" Classes="toolbar" Content="Cancel" Command="{Binding CancelCommand}" IsEnabled="{Binding IsRunning}" MinWidth="90"
+                        ToolTip.Tip="Stops after cleaning up the current row (what it wrote is removed; the originals are never touched)."/>
+            </Grid>
+            <ProgressBar Height="6" Minimum="0" Maximum="100" Value="{Binding ProgressValue}" IsVisible="{Binding IsRunning}"/>
+        </StackPanel>
+
+        <Grid Grid.Row="2" Margin="0,8,0,0">
+            <Border BorderBrush="{StaticResource BrushSep}" BorderThickness="1" MinHeight="140">
+                <ScrollViewer Classes="inner" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                    <TextBox x:Name="LogTextBox" Text="{Binding Log}" IsReadOnly="True" AcceptsReturn="True"
+                             FontFamily="Cascadia Mono,Consolas,Menlo,DejaVu Sans Mono,monospace" FontSize="12.5" BorderThickness="0" Background="Transparent"
+                             Watermark="Progress appears here while archiving."/>
+                </ScrollViewer>
+            </Border>
+            <Button Classes="toolbar" Content="Pop Out" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,20,0"
+                    Click="OnPopOutLogClick" ToolTip.Tip="Opens the progress log in its own window, which keeps updating."/>
+        </Grid>
+    </Grid>
+</UserControl>

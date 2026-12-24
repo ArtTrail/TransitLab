@@ -231,7 +231,7 @@
         </Border>
 
         <!-- ── Tab control ──────────────────────────────────────────────── -->
-        <!-- Tab index: Data=0, Image Analysis=1, Parameters=2, Results=3, Field Scan=4, Visualizer=5, History=6 -->
+        <!-- Tab index: Data=0, Image Analysis=1, Parameters=2, Results=3, Field Scan=4, Visualizer=5, History=6, Archive=7 -->
         <TabControl x:Name="MainTabs">
 
             <TabItem Header="   Data   ">
@@ -260,6 +260,10 @@
 
             <TabItem Header="  History  ">
                 <tabs:HistoryView DataContext="{Binding History}"/>
+            </TabItem>
+
+            <TabItem Header="  Archive  ">
+                <tabs:ArchiveView DataContext="{Binding Archive}"/>
             </TabItem>
 
         </TabControl>

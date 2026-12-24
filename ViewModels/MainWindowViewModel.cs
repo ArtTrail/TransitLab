@@ -32,6 +32,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public ResultsViewModel         Results         { get; } = new();
     public FieldScanViewModel       FieldScan       { get; } = new();
     public HistoryViewModel         History         { get; } = new();
+    public ArchiveViewModel         Archive         { get; } = new();   // issue #100
     public AutomationViewModel      Automation      { get; } = new();
 
     /// <summary>Wired by MainWindow.axaml.cs to play the completion sound.</summary>
@@ -559,6 +560,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public MainWindowViewModel()
     {
         _cfg = ConfigService.Load();
+        Archive.Init(_cfg);
         Observation.EquipmentTarget    = EquipmentTarget;
         Observation.ConfigSaveCallback = SaveObservationLists;
         ExoticSetup.ConfigSaveCallback = SaveExoticSetupLists;
