@@ -127,8 +127,21 @@ public static class FitsHeaderService
             .ToArray();
     }
 
+    /// <summary>When a frame was taken, as its header writes it (DATE-OBS): with its name, that tells it from
+    /// another night's. "" when the header can't be read.</summary>
+    public static string Taken(string path) { try { return Read(path).Get("DATE-OBS"); } catch { return ""; } }
+
+    /// <summary>A directory's FITS files with their sizes and dates: tells later whether they are still
+    /// the same ones.</summary>
+    public static string Contents(string directory) =>
+        string.Join('\n', new DirectoryInfo(directory).GetFiles().Where(f => FitsExtensions.Contains(f.Extension, StringComparer.OrdinalIgnoreCase))
+            .OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => $"{f.Name} {f.Length} {f.LastWriteTimeUtc.Ticks}"));
+
     /// <summary>True when the file lies in this folder itself, however the two paths are written.</summary>
     public static bool IsIn(string file, string folder) => !string.IsNullOrWhiteSpace(file) && !string.IsNullOrWhiteSpace(folder) &&
-        string.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)),
-                      StringComparison.OrdinalIgnoreCase);
+        ArchiveService.PathNames.Equals(Path.GetDirectoryName(Path.GetFullPath(file)), ArchiveService.FullPath(folder));
+
+    /// <summary>True when the two paths are one folder, however they are written.</summary>
+    public static bool IsSameFolder(string? a, string? b) => !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b) &&
+        ArchiveService.PathNames.Equals(ArchiveService.FullPath(a), ArchiveService.FullPath(b));
 }

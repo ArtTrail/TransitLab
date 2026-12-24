@@ -105,6 +105,9 @@ else:
     // One solve at a time, so that two solves never write into the same frame.
     private static readonly SemaphoreSlim OneSolve = new(1, 1);
 
+    /// <summary>The folder a solve is working in, or null. The Archive tab leaves it alone meanwhile.</summary>
+    public static string? WorkingIn { get; private set; }
+
     // Temporary copies that are still to be deleted. Only the solve that has OneSolve uses this list.
     private static readonly List<string> TemporaryCopies = [];
 
@@ -136,11 +139,13 @@ else:
             }
             try
             {
+                WorkingIn = Path.GetDirectoryName(fitsPath);
                 DeleteForgottenCopies();
                 return await SolveNowAsync(fitsPath, saveDir, exoticExePath, solverConfig, progress, stop.Token, pythonExePath, excludedPaths);
             }
             finally
             {
+                WorkingIn = null;
                 // A solver that was just stopped, or a virus scanner, can hold a copy for a moment.
                 for (int i = 0; !DeleteTemporaryCopies() && i < 20; i++) await Task.Delay(100);
                 OneSolve.Release();

@@ -27,7 +27,7 @@ public partial class ArchiveView : UserControl
         "4. Writes archive_manifest.txt listing every file with its size and checksum.\n" +
         "5. Only then renames the target's folder with ARCHIVED_ in front (Tonight becomes ARCHIVED_Tonight), so you can see it is done. " +
         "TransitLab never deletes the originals: delete an ARCHIVED_ folder yourself when you no longer need it. A row whose folder starts with ARCHIVED_ " +
-        "is skipped; rename the folder back to archive it again. If the folder can't be renamed (a file in it is open, or EXOTIC is working with it), " +
+        "is skipped; rename the folder back to archive it again. If the folder can't be renamed (a file in it is open, or EXOTIC or a plate solve is working with it), " +
         "the archive is still complete and the row says why.\n" +
         "All of it is made in a working folder, Name.partial, which gets its final name when everything is checked. " +
         "A row that fails or is cancelled never touches the originals, and removes what it wrote. Only a complete archive that couldn't get its name, " +
@@ -43,7 +43,7 @@ public partial class ArchiveView : UserControl
         "and no longer in the source folder: Replace deletes those for good. It makes and checks the new archive first (there has to be room for both), " +
         "then deletes the old one, which is called Name.replaced meanwhile. " +
         "A folder without archive_manifest.txt isn't an archive, and can't be replaced.\n\n" +
-        "LEFT ALONE: links (such as one to a shared dark library) aren't archived. A folder that EXOTIC " +
+        "LEFT ALONE: links (such as one to a shared dark library) aren't archived. A folder that EXOTIC or a plate solve " +
         "is working with is left out: press Run again afterwards.\n\n" +
         "TWO ARCHIVES of one folder (this PC and a NAS, for example): give it two rows. The folder is renamed after the last of them.\n\n" +
         "VariLab has the same tab, and its archives have the same layout.";

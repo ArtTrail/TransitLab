@@ -28,7 +28,7 @@
                     <Button Content="[?]" FontSize="12" Padding="3,0"
                             VerticalAlignment="Center" Click="OnHelpQuickLook_Click"/>
                 </StackPanel>
-                <TextBlock Classes="hint" Text="{Binding Observation.FitsHeaderStatus}"
+                <TextBlock Classes="hint" Text="{Binding Observation.FitsHeaderStatus}" TextWrapping="Wrap"
                            Foreground="{Binding Observation.FitsHeaderStatus, Converter={StaticResource StatusBrushConverter}}"
                            Margin="4,2,4,6"/>
 
