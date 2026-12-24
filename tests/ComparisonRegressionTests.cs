@@ -568,3 +568,75 @@ finally
           "pre-release check: behind message");
     Console.WriteLine("EXOTIC pre-release check checks passed.");
 }
+
+// Issue #95: Bayer pattern — header keywords and the pixel check, on synthetic mosaics.
+{
+    // A sensor with pattern `sensorPat` read top-down; R=3000, G=2000, B=1000 plus noise, plus a
+    // smooth background gradient. Returns the array as stored for the given offsets/row order.
+    float[,] Mosaic(string sensorPat, int h, int w, int dx, int dy, bool bottomUp, double scale = 1, int seed = 1)
+    {
+        var rnd = new Random(seed);
+        var a = new float[h, w];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int sy = y + dy, sx = x + dx;                       // sensor coordinates of stored pixel (top-down)
+                char c = sensorPat[(sy % 2) * 2 + (sx % 2)];
+                double v = c == 'R' ? 3000 : c == 'G' ? 2000 : 1000;
+                v = 100 + scale * v * (1 + 0.3 * x / w) + rnd.NextDouble() * 40;
+                a[bottomUp ? h - 1 - y : y, x] = (float)v;
+            }
+        return a;
+    }
+    string Truth(string sensorPat, int dx, int dy, bool bottomUp, int h)
+    {
+        // Pattern seen at stored (0,0): sensor row of stored row 0 and its neighbour.
+        int y0 = bottomUp ? h - 1 + dy : dy, y1 = bottomUp ? h - 2 + dy : dy + 1;
+        char At(int r, int c) => sensorPat[(r % 2) * 2 + (c % 2)];
+        return new string([At(y0, dx), At(y0, dx + 1), At(y1, dx), At(y1, dx + 1)]);
+    }
+
+    Check(BayerPatternService.Shift("RGGB", 1, 0) == "GRBG" && BayerPatternService.Shift("RGGB", 0, 1) == "GBRG" &&
+          BayerPatternService.Shift("RGGB", 1, 1) == "BGGR" && BayerPatternService.Shift("GBRG", 2, 2) == "GBRG",
+          "Bayer: offsets shift the pattern");
+    Check(BayerPatternService.ForStoredArray("RGGB", 0, 0, "BOTTOM-UP", 1000) == "GBRG" &&
+          BayerPatternService.ForStoredArray("RGGB", 0, 0, "BOTTOM-UP", 999) == "RGGB" &&
+          BayerPatternService.ForStoredArray("RGGB", 0, 0, "TOP-DOWN", 1000) == "RGGB",
+          "Bayer: BOTTOM-UP swaps the pattern rows (even height)");
+
+    int ok = 0, cases = 0;
+    foreach (var pat in BayerPatternService.Patterns)
+        foreach (var (dx, dy) in new[] { (0, 0), (1, 0), (0, 1), (1, 1) })
+            foreach (var bu in new[] { false, true })
+            {
+                cases++;
+                const int H = 240, W = 320;
+                var px = Mosaic(pat, H, W, dx, dy, bu, seed: cases);
+                var d = BayerPatternService.Decide(pat, dx, dy, bu ? "BOTTOM-UP" : "TOP-DOWN", H, px);
+                if (d.Pattern == Truth(pat, dx, dy, bu, H) && d.Warning is null && d.Source.Contains("confirmed")) ok++;
+                else Console.WriteLine($"  Bayer case {pat} dx={dx} dy={dy} bottomUp={bu}: got {d.Pattern}, expected {Truth(pat, dx, dy, bu, H)} — {d.Source}");
+            }
+    Check(ok == cases, $"Bayer: header + offsets + row order give the stored pattern, confirmed by the pixels ({ok}/{cases})");
+
+    // Header pattern deliberately wrong (an odd crop the header doesn't mention): the pixels win.
+    var crop = Mosaic("RGGB", 240, 320, 1, 0, false);           // stored pattern is GRBG
+    var wrong = BayerPatternService.Decide("RGGB", 0, 0, null, 240, crop);
+    Check(wrong.Pattern == "GRBG" && wrong.Warning is not null && wrong.Warning.Contains("GRBG"),
+          $"Bayer: a wrong header pattern is corrected from the pixels ({wrong.Pattern})");
+
+    // A dark frame (no colour): the check can't tell, so the header pattern stands, and is logged as unconfirmed.
+    var dark = new float[240, 320];
+    var rnd2 = new Random(7);
+    for (int y = 0; y < 240; y++) for (int x = 0; x < 320; x++) dark[y, x] = 500 + (float)(rnd2.NextDouble() * 20);
+    var dd = BayerPatternService.Decide("RGGB", 0, 0, null, 240, dark);
+    Check(dd.Pattern == "RGGB" && dd.Warning is null && dd.Source.Contains("couldn't confirm"), "Bayer: unclear frame keeps the header pattern");
+    // ...but follows the Lights' correction when the header is the same.
+    var dRef = BayerPatternService.Decide("RGGB", 0, 0, null, 240, dark, wrong);
+    Check(dRef.Pattern == "GRBG" && dRef.Warning is null, "Bayer: an unclear calibration folder follows the Lights' correction");
+
+    // A faint, nearly colourless frame still has to be called right or left alone — never flipped wrongly.
+    var faint = Mosaic("GBRG", 240, 320, 0, 0, false, scale: 0.02);
+    var df = BayerPatternService.Decide("GBRG", 0, 0, null, 240, faint);
+    Check(df.Pattern == "GBRG" && df.Warning is null, $"Bayer: faint frame isn't flipped ({df.Source})");
+    Console.WriteLine("Bayer pattern checks passed.");
+}

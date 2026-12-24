@@ -268,6 +268,27 @@ public partial class ObservationViewModel : ViewModelBase
         }
         if (toPrompt.Count == 0) return;
 
+        // Issue #95: decide each folder's Bayer pattern now (header keywords, then the pixels of
+        // its first frame), Lights first — calibration folders whose own check is unclear
+        // (darks always are) follow the Lights' correction.
+        var decisions = new Dictionary<string, BayerPatternService.Decision?>();
+        BayerPatternService.Decision? lightsDecision = null;
+        foreach (var (label, dir, _) in toPrompt.OrderBy(t => t.Label == "Lights" ? 0 : 1))
+        {
+            BayerPatternService.Decision? d = null;
+            try { d = await Task.Run(() => BayerPatternService.ResolveFolder(dir, lightsDecision)); }
+            catch (Exception ex) { SessionLogService.Write($"[Debayer] Bayer pattern check failed for {label}: {ex.Message}"); }
+            if (label == "Lights") lightsDecision = d;
+            decisions[dir] = d;
+            if (d is not null)
+            {
+                SessionLogService.Write($"[Debayer] {label}: Bayer pattern {d.Pattern} — {d.Source}");
+                if (d.Warning is not null) SessionLogService.Write($"[Debayer] ⚠  {label}: {d.Warning}");
+            }
+        }
+        var patternWarnings = toPrompt.Where(t => decisions[t.Dir]?.Warning is not null)
+                                      .Select(t => $"{t.Label}: {decisions[t.Dir]!.Warning}").ToList();
+
         bool proceed;
         if (autoProceed)
         {
@@ -280,7 +301,7 @@ public partial class ObservationViewModel : ViewModelBase
             if (ShowConfirmFunc is null) return;
 
             var camera  = toPrompt[0].Detect.CameraName;
-            var pattern = toPrompt[0].Detect.BayerPattern;
+            var pattern = decisions[toPrompt[0].Dir]?.Pattern ?? toPrompt[0].Detect.BayerPattern;
             var dirList = string.Join(", ", toPrompt.Select(t => t.Label));
             var cameraNote = string.IsNullOrEmpty(camera) ? $"Bayer pattern {pattern}" : $"{camera}, Bayer pattern {pattern}";
 
@@ -289,6 +310,7 @@ public partial class ObservationViewModel : ViewModelBase
                 $"raw color camera data ({cameraNote}).\n\n" +
                 "Debayering should happen before Image Analysis, Plate Solve, or comp star selection — " +
                 "running these on raw mosaic data distorts star detection and photometry.\n\n" +
+                (patternWarnings.Count > 0 ? "⚠  Bayer pattern check — " + string.Join("\n\n⚠  ", patternWarnings) + "\n\n" : "") +
                 "Debayer these frames now with TransitLab?");
         }
 
@@ -324,7 +346,7 @@ public partial class ObservationViewModel : ViewModelBase
                         DebayerProgress    = p.Done;
                         DebayerProgressMax = Math.Max(p.Total, 1);
                         DebayerStatus      = $"⟳  Debayering {label}: {p.LastMessage}";
-                    }));
+                    }), default, decisions.GetValueOrDefault(dir));
                 if (!result.Success)
                 {
                     DebayerStatus = $"✗  {label}: {result.Message}";

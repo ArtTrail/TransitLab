@@ -65,6 +65,16 @@ public static class ExoticDebayerService
         if (!ValidPatterns.Contains(pattern))
             return (null, $"unsupported Bayer pattern '{pattern}'");
 
+        // Issue #95: EXOTIC applies inits "Demosaic Format" straight to the array as stored (it
+        // reads no BAYERPAT/ROWORDER — checked in 4.3.1 and the pre-release), so it gets the same
+        // pattern TransitLab's own debayer used: header keywords applied, checked on the pixels.
+        var lightsDecision = BayerPatternService.ResolveFolder(rawLights);
+        if (lightsDecision is not null)
+        {
+            pattern = lightsDecision.Pattern;
+            SessionLogService.Write($"[Debayer/EXOTIC] Bayer pattern {pattern} — {lightsDecision.Source}");
+        }
+
         // Calibration frames must be raw color frames on the same Bayer grid; mixing a raw
         // light grid with already-debayered (or mono) calibration frames would be wrong.
         string? Cal(string dir, string label, out string? why)
@@ -73,6 +83,7 @@ public static class ExoticDebayerService
             if (string.IsNullOrWhiteSpace(dir)) return null;
             var raw = RawSourceFor(dir, out var p);
             if (raw is null) { why = $"the {label} folder isn't a TransitLab-debayered color-camera folder"; return null; }
+            if (BayerPatternService.ResolveFolder(raw, lightsDecision) is { } d) p = d.Pattern;
             if (p != pattern) { why = $"the {label} Bayer pattern ({p}) differs from the Lights ({pattern})"; return null; }
             return raw;
         }

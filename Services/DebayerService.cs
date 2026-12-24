@@ -65,6 +65,9 @@ except ImportError as e:
 
 src_dir = sys.argv[1]
 out_dir = sys.argv[2]
+# Issue #95: the pattern TransitLab decided for this folder (header keywords + pixel check);
+# empty = each file's own BAYERPAT.
+forced = sys.argv[3].strip().upper() if len(sys.argv) > 3 else ""
 
 Path(out_dir).mkdir(parents=True, exist_ok=True)
 
@@ -89,13 +92,13 @@ for f in files:
                 print(f"SKIP: {name} (no BAYERPAT)", file=sys.stderr)
                 continue
 
-            debayered = demosaicing_CFA_Bayer_bilinear(data, bayerpat.upper())
+            debayered = demosaicing_CFA_Bayer_bilinear(data, forced or bayerpat.upper())
             green = debayered[:, :, 1].astype(data.dtype)
 
             new_hdr = hdr.copy()
             if "BAYERPAT" in new_hdr:
                 del new_hdr["BAYERPAT"]
-            new_hdr["HISTORY"] = "Debayered by TransitLab (green channel, bilinear)"
+            new_hdr["HISTORY"] = f"Debayered by TransitLab (green channel, bilinear, pattern {forced or bayerpat.upper()})"
 
             out_path = os.path.join(out_dir, name)
             if compressed:
@@ -127,10 +130,12 @@ print(f"DONE:{written}")
         string exoticExePath,
         string pythonExePath,
         IProgress<Progress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        BayerPatternService.Decision? pattern = null)
     {
         if (!Directory.Exists(sourceDir))
             return new DebayerResult(false, $"Directory not found: {sourceDir}", "", 0);
+        pattern ??= BayerPatternService.ResolveFolder(sourceDir);
 
         var pythonExe = NormalizePythonExe(pythonExePath) ?? DerivePythonExe(exoticExePath);
         if (pythonExe is null)
@@ -146,6 +151,10 @@ print(f"DONE:{written}")
 
             progress?.Report(new Progress(0, 0, $"Starting {Path.GetFileName(sourceDir)}…"));
             SessionLogService.Write($"[Debayer] Starting: {sourceDir} -> {outDir}");
+            if (pattern is not null)
+                SessionLogService.Write($"[Debayer] Bayer pattern {pattern.Pattern} — {pattern.Source}");
+            if (pattern?.Warning is not null)
+                SessionLogService.Write($"[Debayer] ⚠  {pattern.Warning}");
 
             var psi = new ProcessStartInfo
             {
@@ -158,6 +167,7 @@ print(f"DONE:{written}")
             psi.ArgumentList.Add(scriptPath);
             psi.ArgumentList.Add(sourceDir);
             psi.ArgumentList.Add(outDir);
+            psi.ArgumentList.Add(pattern?.Pattern ?? "");
 
             using var proc = new Process { StartInfo = psi };
             proc.Start();
