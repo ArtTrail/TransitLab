@@ -567,7 +567,8 @@ else:
         }
 
         progress?.Report($"Starting StarFix plate solve for {Path.GetFileName(fitsPath)}…");
-        SessionLogService.Write($"[PlateSolve/StarFix] Starting solve: {Path.GetFileName(fitsPath)}");
+        var hint = StarFixHint(fitsPath, config);
+        SessionLogService.Write($"[PlateSolve/StarFix] Starting solve: {Path.GetFileName(fitsPath)}  (search starts at: {hint.Text})");
 
         var psi = new ProcessStartInfo
         {
@@ -578,10 +579,9 @@ else:
             CreateNoWindow         = true,
         };
         psi.ArgumentList.Add(fitsPath);
-        // RA/Dec hints are optional — solve.exe falls back to the FITS header's own RA/DEC when
-        // omitted, same default AstrometryNet/NextAstro already rely on via this same config.
-        if (config.Ra is double ra)   { psi.ArgumentList.Add("--ra");  psi.ArgumentList.Add(ra.ToString("F6", CultureInfo.InvariantCulture)); }
-        if (config.Dec is double dec) { psi.ArgumentList.Add("--dec"); psi.ArgumentList.Add(dec.ToString("F6", CultureInfo.InvariantCulture)); }
+        // Starting position: the frame's own header position, else the Target RA/Dec (StarFixHint).
+        if (hint.Ra is double ra)   { psi.ArgumentList.Add("--ra");  psi.ArgumentList.Add(ra.ToString("F6", CultureInfo.InvariantCulture)); }
+        if (hint.Dec is double dec) { psi.ArgumentList.Add("--dec"); psi.ArgumentList.Add(dec.ToString("F6", CultureInfo.InvariantCulture)); }
         // SearchRadius is stored in arcminutes (shared with ASTAP's own field); solve.exe's -r
         // expects degrees, added as a margin on top of the image's own computed FOV.
         var radiusDeg = (config.SearchRadius / 60.0).ToString("F4", CultureInfo.InvariantCulture);

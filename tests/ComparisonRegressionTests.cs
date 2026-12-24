@@ -156,6 +156,47 @@ Console.WriteLine("Advanced settings round-trip checks passed.");
     Console.WriteLine("What's New checks passed.");
 }
 
+// StarFix starting position: the frame's header first, the Target fields only as a fallback.
+{
+    Func<string, string> HintH(params (string K, string V)[] kv) => k => kv.FirstOrDefault(p => p.K == k).V ?? "";
+    var numeric = PlateSolveService.HeaderPosition(HintH(("RA", "60.67166"), ("DEC", "-20.379497")));
+    Check(numeric is { } n1 && Math.Abs(n1.Ra - 60.67166) < 1e-9 && Math.Abs(n1.Dec + 20.379497) < 1e-9 && n1.Keywords == "RA/DEC", "Header RA/DEC in degrees");
+    var sexRa = PlateSolveService.HeaderPosition(HintH(("RA", "04 02 41.2"), ("DEC", "-20 22 46")));
+    Check(sexRa is { } n2 && Math.Abs(n2.Ra - 60.671667) < 1e-5 && Math.Abs(n2.Dec + 20.379444) < 1e-5, $"Header RA/DEC as sexagesimal text ({sexRa})");
+    var objct = PlateSolveService.HeaderPosition(HintH(("OBJCTRA", "04:02:41.2"), ("OBJCTDEC", "-20:22:46")));
+    Check(objct is { } n3 && Math.Abs(n3.Ra - 60.671667) < 1e-5 && Math.Abs(n3.Dec + 20.379444) < 1e-5 && n3.Keywords == "OBJCTRA/OBJCTDEC", $"Header OBJCTRA/OBJCTDEC ({objct})");
+    var negZero = PlateSolveService.HeaderPosition(HintH(("OBJCTRA", "12 00 00"), ("OBJCTDEC", "-00 30 00")));
+    Check(negZero is { } n4 && Math.Abs(n4.Ra - 180) < 1e-9 && Math.Abs(n4.Dec + 0.5) < 1e-9, $"Dec of -00 30 keeps its sign ({negZero})");
+    Check(PlateSolveService.HeaderPosition(HintH()) is null, "No header position when the keywords are missing");
+    Check(PlateSolveService.HeaderPosition(HintH(("RA", "400"), ("DEC", "10"))) is null, "An out-of-range RA is not used");
+
+    var dir = Path.Combine(Path.GetTempPath(), "tl_hint_" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(dir);
+    try
+    {
+        string HintCard(string k, string v) => (k.PadRight(8) + "= " + v).PadRight(80);
+        string WriteHintFits(string name, params string[] cards)
+        {
+            var hdr = string.Concat(new[] { HintCard("SIMPLE", "T"), HintCard("BITPIX", "16"), HintCard("NAXIS", "0") }.Concat(cards)) + "END".PadRight(80);
+            hdr = hdr.PadRight((hdr.Length + 2879) / 2880 * 2880);
+            var path = Path.Combine(dir, name);
+            File.WriteAllText(path, hdr, System.Text.Encoding.ASCII);
+            return path;
+        }
+        var wasp36 = new PlateSolveService.SolverConfig("StarFix", "") { Ra = 131.898214, Dec = -8.122781 };
+        var withPos = WriteHintFits("with.fits", HintCard("RA", "60.67166"), HintCard("DEC", "-20.379497"));
+        var h1 = PlateSolveService.StarFixHint(withPos, wasp36);
+        Check(h1.Ra is double r1 && Math.Abs(r1 - 60.67166) < 1e-9 && h1.Text.StartsWith("header"), $"Header position wins over a stale Target ({h1.Text})");
+        var noPos = WriteHintFits("without.fits");
+        var h2 = PlateSolveService.StarFixHint(noPos, wasp36);
+        Check(h2.Ra is double r2 && Math.Abs(r2 - 131.898214) < 1e-9 && h2.Text.StartsWith("Target"), $"Target RA/Dec used when the header has no position ({h2.Text})");
+        var h3 = PlateSolveService.StarFixHint(noPos, new PlateSolveService.SolverConfig("StarFix", ""));
+        Check(h3.Ra is null && h3.Text.StartsWith("none"), $"No hint at all ({h3.Text})");
+    }
+    finally { try { Directory.Delete(dir, true); } catch { } }
+    Console.WriteLine("StarFix starting-position checks passed.");
+}
+
 config.AllowPartialComparisonEnsemble = false;
 var strictInit = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!;
 Check(!strictInit["optional_info"]!["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Preserve strict ensemble opt-out");

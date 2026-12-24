@@ -203,7 +203,8 @@ public static partial class PlateSolveService
         {
             if (_server is null) return await SolveWithStarFixAsync(path, config, progress, ct);
 
-            var fr = await _server.SolveAsync(path, config.Ra, config.Dec, config.SearchRadius / 60.0, ct);
+            var hint = StarFixHint(path, config);
+            var fr = await _server.SolveAsync(path, hint.Ra, hint.Dec, config.SearchRadius / 60.0, ct);
             if (!fr.Ok && !_server.IsRunning)
             {
                 SessionLogService.Write($"[PlateSolve/StarFix] Solver process stopped ({fr.Message}) — solving the remaining frames one process per frame.");
@@ -211,8 +212,8 @@ public static partial class PlateSolveService
                 _server = null;
                 return await SolveWithStarFixAsync(path, config, null, ct);
             }
-            if (!fr.Ok) return new Result(false, $"StarFix solve failed — {fr.Message}");
-            SessionLogService.Write($"[PlateSolve/StarFix] ✓  {Path.GetFileName(path)} — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px, WCS written.");
+            if (!fr.Ok) return new Result(false, $"StarFix solve failed — {fr.Message} (search started at: {hint.Text})");
+            SessionLogService.Write($"[PlateSolve/StarFix] ✓  {Path.GetFileName(path)} — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px, WCS written  (search started at: {hint.Text}).");
             return new Result(true, $"StarFix plate solve complete — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px.",
                 WcsPixelScaleArcsec: fr.PixelScaleArcsec);
         }
