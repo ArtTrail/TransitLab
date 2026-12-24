@@ -68,11 +68,35 @@ public partial class MainWindow : Window
             }
         };
 
-        Closing += (_, _) =>
+        Closing += (_, e) =>
         {
-            if (DataContext is MainWindowViewModel vm)
-                vm.SaveOnExit();
+            if (DataContext is not MainWindowViewModel vm) return;
+            // Signing out, shutting down and an installer close the app as well, and a question would hold
+            // them up. A Mac's Quit comes in the same way.
+            bool mustClose = e.CloseReason == WindowCloseReason.OSShutdown || e.CloseReason == WindowCloseReason.ApplicationShutdown && !OperatingSystem.IsMacOS();
+            if (vm.Archive.IsRunning && !mustClose)
+            {
+                e.Cancel = true;
+                if (!_closeDuringRun) ConfirmCloseDuringRun(vm);   // else the archive is cleaning up, and the window closes after that
+                return;
+            }
+            vm.SaveOnExit();
         };
+    }
+
+    private bool _closeDuringRun, _askingToClose;
+
+    private async void ConfirmCloseDuringRun(MainWindowViewModel vm)
+    {
+        if (_askingToClose) return;
+        const string title = "An Archive Is Still Running";
+        const string text = "Closing TransitLab stops the archive. A folder that isn't archived completely stays as it was.";
+        _askingToClose = true;
+        try { _closeDuringRun = await ShowConfirmAsync(title, text + "\n\nChoose Cancel to let it finish."); }
+        finally { _askingToClose = false; }
+        if (!_closeDuringRun) return;
+        await vm.Archive.StopAsync();
+        Close();
     }
 
     /// <summary>Issue #81: on a small screen (e.g. 1366×768) the default size is larger than the

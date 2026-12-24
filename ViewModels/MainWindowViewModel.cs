@@ -412,6 +412,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnIsExoticRunningChanged(bool value)
     {
+        if (value) _runFolders = FormFolders();
         OnPropertyChanged(nameof(CanSaveAndRun));
         OnPropertyChanged(nameof(CanQuickLook));
     }
@@ -552,6 +553,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool                      _ldtkCorruptionAlerted;
     private bool                      _sawLdtkTracebackFrame;
     private bool                      _ldtkNetworkFailureDetected;
+    // what EXOTIC works on; set when it starts, because the next night can be picked meanwhile
+    private string[]?                 _runFolders;
 
     private AppConfig _cfg;
     private string?   _detectedExoticVersion;
@@ -560,6 +563,7 @@ public partial class MainWindowViewModel : ViewModelBase
     public MainWindowViewModel()
     {
         _cfg = ConfigService.Load();
+        Archive.InUseFunc = FindFolderUser;
         Archive.Init(_cfg);
         Observation.EquipmentTarget    = EquipmentTarget;
         Observation.ConfigSaveCallback = SaveObservationLists;
@@ -1424,6 +1428,18 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
         await SaveAndRunAsync("-ql");
+    }
+
+    private string[] FormFolders() =>
+        [Observation.FitsDir, Observation.DarksDir, Observation.FlatsDir, Observation.BiasDir, Observation.SaveDir];
+
+    /// <summary>What is working with a folder, or with one in it or around it, by whatever path; null when
+    /// nothing is. The Archive tab leaves such a folder alone.</summary>
+    private string? FindFolderUser(string folder)
+    {
+        bool Uses(params string?[] dirs) => dirs.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => ArchiveService.FullPath(d!))
+            .Any(d => ArchiveService.SamePlace(folder, d, orIn: true) || ArchiveService.SamePlace(d, folder, orIn: true));
+        return IsExoticRunning && Uses(_runFolders ?? FormFolders()) ? "EXOTIC" : null;
     }
 
     private async Task SaveAndRunAsync(string mode)

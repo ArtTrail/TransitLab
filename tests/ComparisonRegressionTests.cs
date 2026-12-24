@@ -11,6 +11,13 @@ static void Check(bool condition, string message)
 static FitsHeaderService.FitsHeader Header(params (string Key, string Value)[] cards) =>
     new(cards.ToDictionary(card => card.Key, card => card.Value));
 
+// No test touches the user's own settings and logs: they are in a folder of this run's own, unless the harness
+// has already set TRANSITLAB_DATA_DIR.
+var testData = Path.Combine(Path.GetTempPath(), "tl_test_data_" + Guid.NewGuid().ToString("N"));
+AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(testData, true); } catch { } };
+if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR")))
+    Environment.SetEnvironmentVariable("TRANSITLAB_DATA_DIR", Path.Combine(testData, "settings"));
+
 Check(PsfService.EstimateSaturation(Header(("SATURATE", "12000"))) == 12000, "Read detector saturation from SATURATE");
 Check(PsfService.EstimateSaturation(Header(("TELESCOP", " Cecilia "), ("BITPIX", "16"))) == 4096, "Recognize Cecilia's 12-bit detector");
 Check(PsfService.EstimateSaturation(Header(("TELESCOP", "cecilia"), ("SATURATE", "65535"))) == 4096, "Match EXOTIC's Cecilia convention");
@@ -734,9 +741,10 @@ finally
             Check(fz is not null && fz.CompressedLength == fz.Length, "archive: .fz frames are stored without compression");
         }
         Check(ArchiveService.FindArchived(night, Path.Combine(root, "archive")) == name, "archive: found again by its manifest");
-        var (del, kept, failed) = ArchiveService.DeleteOriginals(night, res.ArchivedFiles);
-        Check(del == 3 && kept == 0 && failed == 0 && !Directory.Exists(night), "archive: deleting the originals removes exactly the archived files");
+        var (del, changed, kept, failed) = ArchiveService.DeleteOriginals(night, res.ArchivedFiles);
+        Check(del == 3 && changed == 0 && kept == 0 && failed == 0 && !Directory.Exists(night), "archive: deleting the originals removes exactly the archived files");
     }
     finally { try { Directory.Delete(root, true); } catch { } }
     Console.WriteLine("Archive checks passed.");
 }
+ArchiveTests.Run();

@@ -38,9 +38,9 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="Use" Classes="hint" HorizontalAlignment="Center"/>
                     <TextBlock Grid.Column="2" Text="Target's folder (frames and results)" Classes="hint"/>
-                    <TextBlock Grid.Column="3" Text="Target" Classes="hint" Margin="6,0,0,0" ToolTip.Tip="From the frames' OBJECT header (the most common one), else the parent folder's name. Editable."/>
+                    <TextBlock Grid.Column="3" Text="Target" Classes="hint" Margin="6,0,0,0" ToolTip.Tip="From the light frames' OBJECT header (the most common one), else the parent folder's name. What you type yourself stays."/>
                     <TextBlock Grid.Column="4" Text="Date (evening)" Classes="hint" Margin="6,0,0,0" MinWidth="112"
-                               ToolTip.Tip="The evening date, yyyy-MM-dd, from the frames' DATE-OBS (UT minus 12 h). Editable."/>
+                               ToolTip.Tip="The evening date where the telescope is, yyyy-MM-dd, from the light frames' DATE-OBS and the site's longitude (without one: UT minus 12 h). What you type yourself stays."/>
                     <TextBlock Grid.Column="5" Text="Archive folder" Classes="hint" Margin="6,0,0,0"/>
                 </Grid>
                 <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,14,0" AllowAutoHide="False">

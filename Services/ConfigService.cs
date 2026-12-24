@@ -247,6 +247,9 @@ public class ArchiveRowConfig
     public string Target { get; set; } = "";
     public string Night { get; set; } = "";
     public string ArchiveFolder { get; set; } = "";
+    // typed by the user, so not filled in again from the frames; rows saved before this was recorded keep what they say
+    public bool   TargetEdited { get; set; } = true;
+    public bool   NightEdited { get; set; } = true;
 }
 
 public class SessionRecord
