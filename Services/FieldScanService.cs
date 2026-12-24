@@ -234,7 +234,7 @@ public static class FieldScanService
 
         // Raw (Bayer) colour frames: EXOTIC debayers them internally; Field Scan can't reproduce that.
         if (!string.IsNullOrWhiteSpace(firstHdr.Get("BAYERPAT")))
-            return Result.Fail("These are raw one-shot-colour (Bayer) frames. Field Scan needs frames debayered with TransitLab " +
+            return Result.Fail("These are raw one-shot-color (Bayer) frames. Field Scan needs frames debayered with TransitLab " +
                 "(Data tab), or calibrated and debayered frames from another program.");
 
         // ── 2. Calibration ────────────────────────────────────────────────────

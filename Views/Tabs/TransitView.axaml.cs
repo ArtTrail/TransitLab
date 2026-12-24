@@ -120,7 +120,7 @@ public partial class TransitView : UserControl
             "Parameters ▶ — opens the Parameters popup where you can manually adjust orbital and stellar values (Rp/Rs, a/Rs, inclination, impact parameter, Teff, etc.) and see their effect on the transit geometry and light curve in real time.\n\n" +
             "Load Photometry — loads a photometry CSV and overlays the real data points on the light curve panel. Accepts AAVSO EXOTIC output files (phase is computed automatically from Tc and Period) or any generic two-column phase/flux CSV.\n\n" +
             "Transit geometry panel (left) — shows the stellar disk with quadratic limb darkening, the planet silhouette in motion, and T₁/T₂/T₃/T₄ contact markers at the limb.\n\n" +
-            "Light curve panel (right) — the theoretical transit light curve computed from the current parameters. T contact markers are shown along the curve. Loaded photometry data points are overlaid in a contrasting colour.\n\n" +
+            "Light curve panel (right) — the theoretical transit light curve computed from the current parameters. T contact markers are shown along the curve. Loaded photometry data points are overlaid in a contrasting color.\n\n" +
             "Derived quantities (bottom) — computed live from the current parameters:\n" +
             "  • Impact parameter b — perpendicular distance from the transit chord to the stellar centre (0 = central, 1 = grazing)\n" +
             "  • Transit Depth — fractional dimming = (Rp/Rs)²\n" +

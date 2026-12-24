@@ -274,7 +274,7 @@
             <TextBlock TextWrapping="Wrap" Text="• The Auto / Manual prompts toggle (next to the EXOTIC Log label) controls how EXOTIC's mid-run questions are handled:"/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Auto prompts (default)  — known prompts are answered automatically: secondary observer codes are sent from the launcher form, and 'Enter 1 or 2' (use your defined parameters vs. review NEA differences) always answers 1. All other unexpected prompts are still surfaced to you."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Manual prompts  — every question EXOTIC asks appears in the input box below the log window. Type your response and press Enter or click Send. Use this mode if you want to review NEA parameter differences individually during a run."/>
-            <TextBlock TextWrapping="Wrap" Text="• The top section streams EXOTIC's live log output with colour coding:"/>
+            <TextBlock TextWrapping="Wrap" Text="• The top section streams EXOTIC's live log output with color coding:"/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Foreground="{StaticResource BrushOk}"  Text="Green  — success messages and final parameters"/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Foreground="{StaticResource BrushWarn}" Text="Amber  — warnings (e.g. missing calibration files)"/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Foreground="{StaticResource BrushErr}" Text="Red    — errors"/>
