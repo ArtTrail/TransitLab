@@ -3,6 +3,13 @@ using System.Reflection;
 using TransitLab.Services;
 using TransitLab.ViewModels;
 
+// A copy of this program with a plan.txt beside it is StarFix or ASTAP, and with
+// TL_SOLVER_TEST_APP set it is the app that is closed while it solves: PlateSolveTests.PlayStandIn sees to
+// those two before anything in this file runs.
+
+// A failed check ends the program with its message and exit code 1, not as a crash that Windows reports.
+AppDomain.CurrentDomain.UnhandledException += (_, e) => { Console.Error.WriteLine(e.ExceptionObject); Environment.Exit(1); };
+
 static void Check(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
@@ -10,6 +17,13 @@ static void Check(bool condition, string message)
 
 static FitsHeaderService.FitsHeader Header(params (string Key, string Value)[] cards) =>
     new(cards.ToDictionary(card => card.Key, card => card.Value));
+
+// No test touches the user's own settings and logs: they are in a folder of this run's own, unless the harness
+// has already set TRANSITLAB_DATA_DIR.
+var testData = Path.Combine(Path.GetTempPath(), "tl_test_data_" + Guid.NewGuid().ToString("N"));
+AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(testData, true); } catch { } };
+if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR")))
+    Environment.SetEnvironmentVariable("TRANSITLAB_DATA_DIR", Path.Combine(testData, "settings"));
 
 Check(PsfService.EstimateSaturation(Header(("SATURATE", "12000"))) == 12000, "Read detector saturation from SATURATE");
 Check(PsfService.EstimateSaturation(Header(("TELESCOP", " Cecilia "), ("BITPIX", "16"))) == 4096, "Recognize Cecilia's 12-bit detector");
@@ -466,7 +480,8 @@ finally
             C("SIMPLE", "T"), C("CTYPE1", "'RA---TAN'"), C("CTYPE2", "'DEC--TAN'"), C("CRVAL1", "61.5"), C("CRVAL2", "20.25"),
             C("CRPIX1", "32.5"), C("CRPIX2", "20.5"), C("CD1_1", "-7.2E-05"), C("CD1_2", "0.0"), C("CD2_1", "0.0"), C("CD2_2", "7.2E-05"),
             "END".PadRight(80)).PadRight(2880));
-        typeof(PlateSolveService).GetMethod("WriteWcsToFits", BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, [target, wcsHeader]);
+        object? Private(string method, params object?[] args) => typeof(PlateSolveService).GetMethod(method, BindingFlags.NonPublic | BindingFlags.Static)!.Invoke(null, args);
+        Private("WriteWcsToFits", target, wcsHeader, Private("FileVersion", target));
         var hdr = FitsHeaderService.Read(target);
         Check(hdr.Get("CTYPE1") == "RA---TAN" && hdr.GetDouble("CRVAL1") == 61.5 && hdr.Get("OBJECT") == "fixture",
               "WCS written into the .fz image header (where TransitLab and EXOTIC read it)");
@@ -690,6 +705,8 @@ finally
     Check(df.Pattern == "GBRG" && df.Warning is null, $"Bayer: faint frame isn't flipped ({df.Source})");
     Console.WriteLine("Bayer pattern checks passed.");
 }
+
+await PlateSolveTests.RunAsync();
 
 // Issue #100: Archive — naming, and a real archive / verify / delete round trip in a temp folder.
 {

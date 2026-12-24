@@ -45,12 +45,14 @@ public static partial class PlateSolveService
     public record FrameRunResult(
         int Total, int Solved, int Failed,
         IReadOnlyDictionary<string, int> SolvedBy,
-        string FirstSolvedPath, bool AnySmallImageWarning);
+        string FirstSolvedPath, bool AnySmallImageWarning,
+        string SolverProblem = "");   // which solver can't be started, and why
 
     /// <summary>
     /// Solves <paramref name="files"/> in order with <paramref name="main"/>; a frame it fails is
     /// retried at once with <paramref name="fallback"/> (no second pass over the folder). The
-    /// fallback's run starts only when the first frame needs it.
+    /// fallback's run starts only when the first frame needs it. Only Cancel ends a run early, or
+    /// that no solver can be started (<see cref="SolverState"/>).
     /// </summary>
     public static async Task<FrameRunResult> SolveFramesAsync(
         IReadOnlyList<string> files, IFrameSolver main, IFrameSolver? fallback,
@@ -61,33 +63,52 @@ public static partial class PlateSolveService
         int solved = 0, failed = 0;
         bool smallImage = false, fallbackStarted = false;
         string first = "";
+        SolverState mainState = new(), fallbackState = new();
 
         await main.BeginRunAsync(files.Count, ct);
         for (int i = 0; i < files.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
-            var via = main.IsOnline ? $" via {main.Name}" : "";
+            if (mainState.GivenUp && (fallback is null || fallbackState.GivenUp))
+            {
+                int left = files.Count - i;
+                SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {left} more frame{(left == 1 ? "" : "s")} not tried: no solver can be started.");
+                failed += left;
+                break;
+            }
+            bool skipMain = mainState.GivenUp;   // already in the log, with the frame it was tried on
+            var via = main.IsOnline && !skipMain ? $" via {main.Name}" : "";
             progress?.Report($"⟳  Solving {i + 1}/{files.Count}{via}…  ({solved} solved, {failed} failed so far)");
             var name = Path.GetFileName(files[i]);
+            if (ReadOnlyMessage(files[i]) is { } readOnly)
+            {
+                SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {name} — {readOnly}");
+                failed++;
+                continue;
+            }
 
-            var r = await main.SolveFrameAsync(files[i], ct);
+            var r = skipMain ? new Result(false, mainState.Problem) : await TryFrameAsync(main, files[i], ct);
+            if (!skipMain) mainState.Add(r);
             if (r.SmallImageWarning) smallImage = true;
             string? by = r.Success ? main.Name : null;
 
-            if (!r.Success && fallback is not null)
+            if (!r.Success && fallback is not null && !fallbackState.GivenUp)
             {
-                SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {name} — {r.Message} — trying the fallback solver, {fallback.Name}.");
+                if (!skipMain)
+                    SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {name} — {r.Message} — trying the fallback solver, {fallback.Name}" +
+                                            (mainState.GivenUp ? ", on this frame and the ones after it." : "."));
                 if (!fallbackStarted)
                 {
                     await fallback.BeginRunAsync(files.Count - i, ct);
                     fallbackStarted = true;
                 }
-                var r2 = await fallback.SolveFrameAsync(files[i], ct);
+                var r2 = await TryFrameAsync(fallback, files[i], ct);
+                fallbackState.Add(r2);
                 if (r2.SmallImageWarning) smallImage = true;
                 if (r2.Success)
                 {
                     by = fallback.Name;
-                    SessionLogService.Write($"[PlateSolve/{fallback.Name}] ✓  {name} solved after {main.Name} failed: {r.Message}");
+                    if (!skipMain) SessionLogService.Write($"[PlateSolve/{fallback.Name}] ✓  {name} solved after {main.Name} failed: {r.Message}");
                 }
                 else
                     SessionLogService.Write($"[PlateSolve/{fallback.Name}] ✗  {name} — {r2.Message} (the fallback failed too)");
@@ -103,7 +124,44 @@ public static partial class PlateSolveService
             }
             else failed++;
         }
-        return new FrameRunResult(files.Count, solved, failed, solvedBy, first, smallImage);
+        var problems = new[] { (Solver: main, State: mainState), (Solver: fallback, State: fallbackState) }
+            .Where(s => s.State.GivenUp)
+            .Select(s => $"{s.Solver!.Name} can't be used: {s.State.Problem.TrimEnd('.')}.");
+        return new FrameRunResult(files.Count, solved, failed, solvedBy, first, smallImage, string.Join(" ", problems));
+    }
+
+    /// <summary>
+    /// Whether a run goes on with a solver. One that can't be started is given up at once, so that it isn't
+    /// tried on every frame. If it has already worked in this run, it is given up only after three frames in
+    /// a row, because then the reason may pass (a virus scan, a drive that was away for a moment).
+    /// </summary>
+    private sealed class SolverState
+    {
+        private bool _worked;
+        private int _failedStarts;
+        public string Problem { get; private set; } = "";   // why it was given up
+        public bool GivenUp => Problem.Length > 0;
+
+        public void Add(Result r)
+        {
+            if (!r.SolverUnavailable) { _worked = true; _failedStarts = 0; }
+            else if (++_failedStarts >= 3 || !_worked) Problem = r.Message;
+        }
+    }
+
+    /// <summary>One frame with one solver. Whatever goes wrong is that frame's result, unless the user
+    /// has cancelled.</summary>
+    private static async Task<Result> TryFrameAsync(IFrameSolver solver, string path, CancellationToken ct, IProgress<string>? progress = null)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();   // the fallback doesn't get a frame after Cancel either
+            return await solver.SolveFrameAsync(path, ct, progress);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            return new Result(false, ex.Message);
+        }
     }
 
     /// <summary>
@@ -130,10 +188,7 @@ public static partial class PlateSolveService
     {
         dir = Path.GetDirectoryName(firstFitsPath) ?? "";
         if (dir.Length == 0 || !Directory.Exists(dir)) return null;
-        return Directory.GetFiles(dir, "*.fits", SearchOption.TopDirectoryOnly)
-            .Concat(Directory.GetFiles(dir, "*.fit", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fts", SearchOption.TopDirectoryOnly))
-            .Concat(Directory.GetFiles(dir, "*.fz",  SearchOption.TopDirectoryOnly))
+        return FitsHeaderService.ListFits(dir)
             .Where(f => excludedSet is null || !excludedSet.Contains(f))
             .OrderBy(StarFixServerSession.FrameTime)
             .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
@@ -201,21 +256,21 @@ public static partial class PlateSolveService
 
         public async Task<Result> SolveFrameAsync(string path, CancellationToken ct, IProgress<string>? progress = null)
         {
-            if (_server is null) return await SolveWithStarFixAsync(path, config, progress, ct);
-
-            var hint = StarFixHint(path, config);
-            var fr = await _server.SolveAsync(path, hint.Ra, hint.Dec, config.SearchRadius / 60.0, ct);
-            if (!fr.Ok && !_server.IsRunning)
+            if (_server is { } server)
             {
-                SessionLogService.Write($"[PlateSolve/StarFix] Solver process stopped ({fr.Message}) — solving the remaining frames one process per frame.");
-                await _server.DisposeAsync();
+                var r = await SolveWithStarFixAsync(path, config, async tmp =>
+                {
+                    var hint = StarFixHint(tmp, config);
+                    var fr = await server.SolveAsync(tmp, hint.Ra, hint.Dec, config.SearchRadius / 60.0, ct);
+                    return fr.Ok ? StarFixSolved(fr.Matched, fr.Detected, fr.RmsPixels, fr.PixelScaleArcsec, $" (search started at: {hint.Text})")
+                                 : new Result(false, $"StarFix solve failed — {fr.Message} (search started at: {hint.Text})");
+                }, ct);
+                if (r.Success || server.IsRunning) return r;
+                SessionLogService.Write($"[PlateSolve/StarFix] Solver process stopped ({r.Message}) — solving the remaining frames one process per frame.");
+                await server.DisposeAsync();
                 _server = null;
-                return await SolveWithStarFixAsync(path, config, null, ct);
             }
-            if (!fr.Ok) return new Result(false, $"StarFix solve failed — {fr.Message} (search started at: {hint.Text})");
-            SessionLogService.Write($"[PlateSolve/StarFix] ✓  {Path.GetFileName(path)} — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px, WCS written  (search started at: {hint.Text}).");
-            return new Result(true, $"StarFix plate solve complete — {fr.Matched}/{fr.Detected} matched, RMS {fr.RmsPixels:F2}px.",
-                WcsPixelScaleArcsec: fr.PixelScaleArcsec);
+            return await SolveWithStarFixAsync(path, config, tmp => SolveWithStarFixCoreAsync(tmp, config, progress, ct), ct);
         }
 
         public async ValueTask DisposeAsync()
@@ -229,12 +284,18 @@ public static partial class PlateSolveService
     private static async Task<Result> SolveOneFrameAsync(string fitsPath, IFrameSolver main, IFrameSolver? fallback,
                                                          IProgress<string>? progress, CancellationToken ct)
     {
-        var r = await main.SolveFrameAsync(fitsPath, ct, progress);
-        if (r.Success || fallback is null) return r;
+        var readOnly = ReadOnlyMessage(fitsPath);
+        var r = readOnly is null ? await TryFrameAsync(main, fitsPath, ct, progress) : new Result(false, readOnly);
+        if (r.Success) return r;
+        if (fallback is null || readOnly is not null)
+        {
+            SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {Path.GetFileName(fitsPath)} — {r.Message}");
+            return r;
+        }
 
         SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {Path.GetFileName(fitsPath)} — {r.Message} — trying the fallback solver, {fallback.Name}.");
         progress?.Report($"⟳  {main.Name} failed — trying {fallback.Name}…");
-        var r2 = await fallback.SolveFrameAsync(fitsPath, ct, progress);
+        var r2 = await TryFrameAsync(fallback, fitsPath, ct, progress);
         if (r2.Success)
         {
             SessionLogService.Write($"[PlateSolve/{fallback.Name}] ✓  {Path.GetFileName(fitsPath)} solved after {main.Name} failed: {r.Message}");
@@ -267,7 +328,7 @@ public static partial class PlateSolveService
                                 (fallback is null ? "" : $" ({counts})") +
                                 $", {run.Failed} failed, in {sw.Elapsed.TotalSeconds:F1} s.");
 
-        string summary = SummarizeRun(run, showSolvers: fallback is not null);
+        string summary = $"{SummarizeRun(run, showSolvers: fallback is not null)} {run.SolverProblem}".TrimEnd();
 
         if (run.Solved == 0 && main.Name == "ASTAP")
         {
@@ -278,7 +339,7 @@ public static partial class PlateSolveService
             {
                 // All frames failed because of image size — a specific, actionable summary rather
                 // than the generic diagnostic (which covers BITPIX/catalog/galactic-plane issues).
-                summary = $"ASTAP: image dimensions too small for quad-matching — 0/{files.Length} solved. {advice}";
+                summary = $"ASTAP: image dimensions too small for quad-matching — 0/{files.Length} solved. {advice} {run.SolverProblem}".TrimEnd();
                 SessionLogService.Write(
                     "[PlateSolve/ASTAP] ⚠  All frames failed with 'small image dimensions'. " +
                     "At this pixel scale, star centroids are sub-pixel precise and ASTAP's " +
@@ -298,6 +359,6 @@ public static partial class PlateSolveService
 
         // Succeed if at least one frame solved; individual frame failures (bad/excluded frames) are expected.
         return new Result(run.Solved > 0, summary, SmallImageWarning: run.AnySmallImageWarning,
-            FirstSolvedPath: run.FirstSolvedPath, IsPartialSuccess: run.Solved > 0 && run.Failed > 0);
+            FirstSolvedPath: run.FirstSolvedPath, IsPartialSuccess: run.Solved > 0 && (run.Failed > 0 || run.SolverProblem.Length > 0));
     }
 }

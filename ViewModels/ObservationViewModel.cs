@@ -784,10 +784,7 @@ public partial class ObservationViewModel : ViewModelBase
             var fitsDir = Path.GetDirectoryName(fitsPath) ?? "";
             if (!string.IsNullOrEmpty(fitsDir))
             {
-                var candidates = Directory.GetFiles(fitsDir, "*.fits", SearchOption.TopDirectoryOnly)
-                    .Concat(Directory.GetFiles(fitsDir, "*.fit",  SearchOption.TopDirectoryOnly))
-                    .Concat(Directory.GetFiles(fitsDir, "*.fts",  SearchOption.TopDirectoryOnly))
-                    .Concat(Directory.GetFiles(fitsDir, "*.fz",   SearchOption.TopDirectoryOnly))
+                var candidates = FitsHeaderService.ListFits(fitsDir)
                     .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
                     .Where(f => !f.Equals(fitsPath, StringComparison.OrdinalIgnoreCase))
                     .Take(5);

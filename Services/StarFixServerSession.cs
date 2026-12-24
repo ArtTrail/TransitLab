@@ -13,7 +13,8 @@ namespace TransitLab.Services;
 /// Issue #102: one persistent <c>solve.exe --server</c> process for a whole Solve All Frames run,
 /// instead of a new process per frame. The process reads one JSON request per line on stdin
 /// (<c>{"file","ra","dec","radius"}</c>) and answers with one JSON line on stdout — the same fields
-/// as one-shot <c>--json</c>, plus <c>"ok"</c> — writing the WCS into the file as one-shot mode does.
+/// as one-shot <c>--json</c>, plus <c>"ok"</c> — writing the WCS into the file as one-shot mode does
+/// (TransitLab gives it a temporary copy of the frame, as in one-shot mode).
 /// It keeps the Python imports and catalog cache loaded, and carries each frame's solution into the
 /// next (StarFix ≥ 2.0.0 "track mode"), so frames after the first take well under a second. A frame
 /// that fails answers <c>{"ok": false, "error"}</c> and never ends the session. Closing stdin ends it.
@@ -25,10 +26,11 @@ public sealed class StarFixServerSession : IAsyncDisposable
                               double RmsPixels = 0, double PixelScaleArcsec = 0);
 
     private Process? _process;
+    private bool _stopped;   // its pipes are closed: it is ending, even if Windows still lists it for a moment
 
     public bool IsRunning
     {
-        get { try { return _process is { HasExited: false }; } catch { return false; } }
+        get { try { return !_stopped && _process is { HasExited: false }; } catch { return false; } }
     }
 
     /// <summary>Starts <paramref name="solveExe"/> in server mode. Throws if it can't be started.</summary>
@@ -83,17 +85,36 @@ public sealed class StarFixServerSession : IAsyncDisposable
             ["dec"]    = dec,
             ["radius"] = radiusDeg,
         };
-        await proc.StandardInput.WriteLineAsync(req.ToJsonString());
-        await proc.StandardInput.FlushAsync();
+        try
+        {
+            await proc.StandardInput.WriteLineAsync(req.ToJsonString());
+            await proc.StandardInput.FlushAsync();
+            while (await proc.StandardOutput.ReadLineAsync().WaitAsync(ct) is { } line)
+            {
+                // Anything else on stdout, such as a library's message, isn't the answer: taken for one,
+                // it would give every later frame the answer of the frame before it.
+                int answer = AnswerStart(line);
+                var other  = (answer < 0 ? line : line[..answer]).Trim();
+                if (other.Length > 0) SessionLogService.Write($"[PlateSolve/StarFix server] {other}");
+                if (answer >= 0) return ParseResponse(line[answer..]);
+            }
+        }
+        catch (IOException) { /* it ended since the last frame */ }
+        catch (OperationCanceledException)
+        {
+            _stopped = true;
+            await PlateSolveService.KillAsync(proc);
+            throw;
+        }
+        _stopped = true;
+        return new FrameResult(false, "the StarFix solver process stopped unexpectedly (it may have crashed)");
+    }
 
-        string? line;
-        using (ct.Register(static s => { try { ((Process)s!).Kill(entireProcessTree: true); } catch { } }, proc))
-            line = await proc.StandardOutput.ReadLineAsync();
-        ct.ThrowIfCancellationRequested();
-
-        if (line is null)
-            return new FrameResult(false, "the StarFix solver process stopped unexpectedly (it may have crashed)");
-        return ParseResponse(line);
+    /// <summary>Where the answer begins in a line of StarFix's output, or -1: only an answer has an "ok".</summary>
+    private static int AnswerStart(string line)
+    {
+        int start = line.IndexOf("{\"ok\"", StringComparison.Ordinal);
+        return start < 0 && line.Contains("\"ok\"", StringComparison.Ordinal) ? line.IndexOf("{\"", StringComparison.Ordinal) : start;
     }
 
     /// <summary>Parses one server response line (public for the regression tests).</summary>

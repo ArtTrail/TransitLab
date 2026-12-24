@@ -78,7 +78,8 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [ObservableProperty] private System.Collections.ObjectModel.ObservableCollection<string> _fallbackChoices = ["None"];
     [ObservableProperty] private string _selectedFallback = "None";
     [ObservableProperty] private string _fallbackNote = "";
-    private string _savedFallback = "None";
+    private string _savedFallback = "None";   // the last choice, kept while the list can't offer it
+    private bool   _rebuildingFallbackChoices;
 
     public bool ShowAstapSettings   => UseAstap   || SelectedFallback == "ASTAP";
     public bool ShowStarFixSettings => UseStarFix || SelectedFallback == "StarFix";
@@ -87,6 +88,10 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     {
         OnPropertyChanged(nameof(ShowAstapSettings));
         OnPropertyChanged(nameof(ShowStarFixSettings));
+        // The user picked something, and "None" is a choice too.
+        if (!_rebuildingFallbackChoices && !string.IsNullOrEmpty(value)) _savedFallback = value;
+        // Fill in StarFix's folder, as choosing it as the active solver does.
+        if (value == "StarFix") RefreshStarFixDetection();
     }
 
     private string ActiveSolverKey => UseAstap ? "ASTAP" : UseNextAstro ? "NextAstro" : UseStarFix ? "StarFix" : "AstrometryNet";
@@ -107,8 +112,11 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             if (!string.IsNullOrWhiteSpace(AstapExePath) && File.Exists(AstapExePath)) choices.Add("ASTAP");
             else missing.Add("ASTAP");
         }
-        FallbackChoices  = new(choices);
+        var rebuilding = _rebuildingFallbackChoices;
+        _rebuildingFallbackChoices = true;   // a new list also clears the drop-down for a moment
+        if (!choices.SequenceEqual(FallbackChoices)) FallbackChoices = new(choices);
         SelectedFallback = choices.Contains(want) ? want : "None";
+        _rebuildingFallbackChoices = rebuilding;
         FallbackNote = missing.Count == 0 ? ""
             : $"{string.Join(" and ", missing)} can be the fallback once {(missing.Count == 1 ? "it is" : "they are")} set up: select {(missing.Count == 1 ? "it" : "each")} as the active solver once to install or locate {(missing.Count == 1 ? "it" : "them")}.";
         OnPropertyChanged(nameof(ShowAstapSettings));
@@ -166,7 +174,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     // of the two settings changed to cause it.
     private void CheckOnlineSolveAllWarning()
     {
-        if (!SolveAllFrames || UseAstap || ShowInfoFunc is null) return;
+        if (!SolveAllFrames || UseAstap || UseStarFix || ShowInfoFunc is null) return;
         var solverName = UseNextAstro ? "NextAstro" : "Astrometry.net";
         _ = ShowInfoFunc("Solving All Frames May Take a While",
             $"{solverName} solves each frame with its own network round-trip to a hosted service, " +

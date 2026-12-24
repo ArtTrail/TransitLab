@@ -463,6 +463,8 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     /// file. True on success.</summary>
     private async Task<bool> SolveOneFrameForCompsAsync(string path, CancellationToken ct)
     {
+        bool solving = true;   // a message is queued for the UI thread, so the last one can arrive after the result
+        var progress = new Progress<string>(msg => { if (solving && !ct.IsCancellationRequested) AavsoCompStatus = msg; });
         try
         {
             var config = PlateSolverConfig;
@@ -473,7 +475,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             if (NumericParseService.TryParse(TargetRa, out var tra) && NumericParseService.TryParse(TargetDec, out var tdec))
                 config = config with { Ra = tra, Dec = tdec };
             var saveDir = string.IsNullOrEmpty(_psSaveDir) ? (Path.GetDirectoryName(path) ?? "") : _psSaveDir;
-            var r = await PlateSolveService.SolveAsync(path, saveDir, _psExoticExe, config, null, ct, _psPythonExe);
+            var r = await PlateSolveService.SolveAsync(path, saveDir, _psExoticExe, config, progress, ct, _psPythonExe);
             if (!r.Success) Services.SessionLogService.Write($"[CompFrame] Plate solve of {Path.GetFileName(path)} failed: {r.Message}");
             return r.Success;
         }
@@ -483,6 +485,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             Services.SessionLogService.Write($"[CompFrame] Plate solve of {Path.GetFileName(path)} failed: {ex.Message}");
             return false;
         }
+        finally { solving = false; }
     }
 
     /// <summary>Re-expresses comp pixel positions measured on <paramref name="fromPath"/> in
@@ -752,8 +755,18 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             || telescop.Contains("evscope", StringComparison.OrdinalIgnoreCase);
     }
 
-    public async Task StartPlateSolveAsync(string fitsPath, string saveDir, string exoticExePath, string pythonExePath = "")
+    /// <returns>False when a newer solve was started meanwhile: the status line belongs to that one.</returns>
+    public async Task<bool> StartPlateSolveAsync(string fitsPath, string saveDir, string exoticExePath, string pythonExePath = "")
     {
+        _psFitsPath  = fitsPath;
+        _psSaveDir   = saveDir;
+        _psExoticExe = exoticExePath;
+        _psPythonExe = pythonExePath;
+
+        _psCts?.Cancel();
+        var cts = _psCts = new CancellationTokenSource();
+        var ct = cts.Token;
+
         // ASTAP is known to struggle with Unistellar data — warn once per solve attempt rather
         // than gating/blocking, so the user can still proceed if they want to. (The MObs case
         // was removed in 2.10.4, #77: StarFix solves MObs frames directly.)
@@ -771,21 +784,16 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 }
             }
             catch { /* header unreadable — skip the warning, the solve attempt itself will report the real error */ }
+            if (_psCts != cts) return false;   // another folder was chosen meanwhile
         }
-
-        _psFitsPath  = fitsPath;
-        _psSaveDir   = saveDir;
-        _psExoticExe = exoticExePath;
-        _psPythonExe = pythonExePath;
-
-        _psCts?.Cancel();
-        _psCts = new CancellationTokenSource();
-        var ct = _psCts.Token;
 
         IsPsCancelVisible = true;
         IsPsRetryEnabled  = false;
 
-        var progress = new Progress<string>(msg => PlateSolveStatus = msg);
+        // A progress message is queued for the UI thread, so the last one can arrive after the result.
+        // Once a newer solve has been started, the status line and the buttons belong to that one.
+        bool done = false;
+        var progress = new Progress<string>(msg => { if (!done && _psCts == cts) PlateSolveStatus = msg; });
         PlateSolveService.Result result;
         try
         {
@@ -810,19 +818,23 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         }
         catch (OperationCanceledException)
         {
+            if (_psCts != cts) return false;
             PlateSolveStatus  = "Plate solve cancelled.";
             IsPsCancelVisible = false;
             IsPsRetryEnabled  = true;
-            return;
+            return true;
         }
         catch (Exception ex)
         {
+            if (_psCts != cts) return false;
             PlateSolveStatus  = $"✗  {ex.Message}";
             IsPsCancelVisible = false;
             IsPsRetryEnabled  = true;
             PlayStatusSoundAction?.Invoke(false);
-            return;
+            return true;
         }
+        finally { done = true; }
+        if (_psCts != cts) return false;
 
         PlateSolveStatus  = !result.Success            ? $"✗  {result.Message}"
                            : result.IsPartialSuccess    ? $"⚠  {result.Message}"
@@ -865,6 +877,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 : fitsPath;
             NotifyWcsReady(wcsNotifyPath);
         }
+        return true;
     }
 
     // ── Commands ──────────────────────────────────────────────────────────────
@@ -982,15 +995,19 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     [RelayCommand] private async Task RetryPlateSolve()
     {
         if (string.IsNullOrEmpty(_psFitsPath)) return;
-        var runtime = await ExoticRuntimeService.ResolveAsync(_psPythonExe, _psExoticExe);
-        if (runtime is null)
+        if (PlateSolveService.NeedsExotic(PlateSolverConfig))   // ASTAP and StarFix run without it
         {
-            PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
-            return;
+            var runtime = await ExoticRuntimeService.ResolveAsync(_psPythonExe, _psExoticExe);
+            if (!FitsHeaderService.IsIn(_psFitsPath, FitsDirFunc?.Invoke() ?? "")) return;   // the user has chosen another folder meanwhile
+            if (runtime is null)
+            {
+                PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
+                return;
+            }
+            _psPythonExe = runtime.PythonExePath;
+            if (!string.IsNullOrWhiteSpace(runtime.ExoticExePath))
+                _psExoticExe = runtime.ExoticExePath;
         }
-        _psPythonExe = runtime.PythonExePath;
-        if (!string.IsNullOrWhiteSpace(runtime.ExoticExePath))
-            _psExoticExe = runtime.ExoticExePath;
         await StartPlateSolveAsync(_psFitsPath, _psSaveDir, _psExoticExe, _psPythonExe);
     }
 
