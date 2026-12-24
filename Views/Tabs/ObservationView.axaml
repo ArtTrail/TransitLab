@@ -228,7 +228,7 @@
                     <ColumnDefinition SharedSizeGroup="LBL" Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Obs. Latitude  (+N / S):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Obs. Latitude  (+N / −S):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding Latitude}" Width="180" HorizontalAlignment="Left"/>
             </Grid>
 
@@ -238,7 +238,7 @@
                     <ColumnDefinition SharedSizeGroup="LBL" Width="Auto"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Obs. Longitude  (+E / W):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <TextBlock Text="Obs. Longitude  (+E / −W):" VerticalAlignment="Center" Margin="0,0,8,0"/>
                 <TextBox Grid.Column="1" Text="{Binding Longitude}" Width="180" HorizontalAlignment="Left"/>
             </Grid>
 

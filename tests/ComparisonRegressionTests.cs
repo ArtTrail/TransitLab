@@ -217,6 +217,311 @@ var strictInit = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, ne
 Check(!strictInit["optional_info"]!["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Preserve strict ensemble opt-out");
 Console.WriteLine("Stable/pre-release compatibility checks passed.");
 
+// ── Files written by EXOTIC 4.3.2, and TransitLab's own read back ────────────────────────────
+{
+    var et = mainVm.EquipmentTarget;
+    var ob = mainVm.Observation;
+    var applyInits = vmType.GetMethod("ApplyInits", fields)!;
+    void Load(string json) => applyInits.Invoke(mainVm, [System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject()]);
+    string Build() => ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!).ToJsonString();
+
+    // What TransitLab writes, it can load again.
+    ob.Latitude = "31.6751"; ob.Longitude = "-110.9522"; ob.Elevation = "1285";
+    et.CameraType = "CCD"; et.Binning = "1x1"; et.Filter = "V"; et.PixelScale = "5.21 arcsec/pix";
+    et.PlanetName = "WASP-43 b"; et.TargetRa = "154.9081869"; et.TargetDec = "-9.8064431";
+    et.OrbitalPeriod = "0.813474057"; et.MidTransitTime = "2457650.409087"; et.MidTransitTimeUnc = "2.7e-05";
+    et.TargetXY = "[424, 286]"; et.CompXY = "[[465, 183], [512, 263]]";
+    var written = Build();
+    Check((string?)System.Text.Json.Nodes.JsonNode.Parse(written)!["optional_info"]!["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] == "5.21 arcsec/pix",
+          "The first write keeps the pixel scale's unit");
+    Check(written.Contains("\"Obs. Latitude\":\"\\u002B31.6751\"") && written.Contains("\"Obs. Longitude\":\"-110.9522\""),
+        "Latitude and longitude go out with a sign: EXOTIC stops and asks when one is missing");
+    ob.Latitude = ob.Longitude = ob.Elevation = et.TargetRa = et.TargetDec = et.TargetXY = et.CompXY = et.MidTransitTime = "";
+    Load(written);
+    Check(ob.Latitude == "+31.6751" && ob.Longitude == "-110.9522", $"Reload keeps the site: \"{ob.Latitude}\", \"{ob.Longitude}\"");
+    Check(et.TargetXY == "[424, 286]" && et.CompXY == "[[465, 183], [512, 263]]", $"Reload keeps the star positions: \"{et.TargetXY}\", \"{et.CompXY}\"");
+    Check(Build() == written, "Loading and writing again changes nothing");
+
+    // A longitude without a sign can be a western one that lost its minus: only the user knows, so EXOTIC gets to ask.
+    Load("""{"user_info": {"Obs. Latitude": 31.68, "Obs. Longitude": "110:52:42"}}""");
+    Check(ob.Latitude == "31.68" && ob.Longitude == "110.878333333", $"Loading adds no sign: \"{ob.Latitude}\", \"{ob.Longitude}\"");
+    var unsigned = Build();
+    Check(unsigned.Contains("\"Obs. Latitude\":\"\\u002B31.68\"") && unsigned.Contains("\"Obs. Longitude\":\"110.878333333\""), "Writing adds none to a longitude");
+
+    // EXOTIC's own sample inits.json (4.3.2, shortened): other names, sexagesimal coordinates, no filter range.
+    et.Filter = "V";
+    Load("""
+    {"user_info": {"AAVSO Observer Code (N/A if none)": "ABC", "Secondary Observer Codes (N/A if none)": "DEF",
+       "Obs. Latitude": "+32.41638889", "Obs. Longitude": "-110:44:04", "Obs. Elevation (meters)": 2616,
+       "Camera Type (CCD or DSLR)": "CCD", "Pixel Binning": "1x1", "Filter Name (aavso.org/filters)": "R",
+       "Target Star X & Y Pixel": [424, 286], "Comparison Star(s) X & Y Pixel": [[465, 183], [512, 263]]},
+     "planetary_parameters": {"Planet Name": "HAT-P-32 b", "Host Star Name": "HAT-P-32",
+       "Target Star RA": "02:04:10", "Target Star Dec": "+46:41:23", "Orbital Period (days)": 2.1500082,
+       "Published Mid-Transit Time": 2455867.402743, "Published Mid-Transit Time Standard": "UNKNOWN",
+       "Mid-Transit Time Uncertainty": 4.9e-05},
+     "optional_info": {"Filter Minimum Wavelength (nm)": null, "Filter Maximum Wavelength (nm)": null,
+       "Image Scale (Ex: 5.21 arcsecs/pixel)": "5.21 arcsecs/pixel", "stellar_variability_only": "y"}}
+    """);
+    Check(ob.AavsoCode == "ABC" && ob.SecondaryCode == "DEF", "Observer codes under the Colab notebooks' names");
+    Check(ob.Latitude == "+32.41638889" && ob.Longitude == "-110.734444444" && ob.Elevation == "2616", $"EXOTIC's site: {ob.Latitude} {ob.Longitude} {ob.Elevation}");
+    Check(et.TargetRa == "31.041666667" && et.TargetDec == "46.689722222", $"Sexagesimal RA is hours, Dec degrees: {et.TargetRa} {et.TargetDec}");
+    Check(et.TargetXY == "[424, 286]" && et.CompXY == "[[465, 183], [512, 263]]", $"Star positions as JSON lists: {et.TargetXY} {et.CompXY}");
+    Check(et.MidTransitTime == "2455867.402743" && et.MidTransitTimeStandard.Length == 0, $"Mid-transit time under its current name: {et.MidTransitTime} \"{et.MidTransitTimeStandard}\"");
+    Check(et.FilterMin == "561.7" && et.FilterMax == "719.7", $"A file without a filter range gets the filter's own: {et.FilterMin}-{et.FilterMax}");
+    Check(et.PixelScale == "5.21 arcsecs/pixel" && et.StellarVariabilityOnly, "Image scale and a y/n flag");
+    et.StellarVariabilityOnly = false;
+
+    Load("""
+    {"user_info": {"AAVSO Observer Code (blank if none)": "  ", "AAVSO Observer Code (N/A if none)": "GHI",
+       "Target Star X & Y Pixel": [1, null, 3], "Directory of Darks": "darks", "Directory of Flats": "flats", "Directory of Biases": "bias",
+       "Filter Name (aavso.org/filters)": "R"},
+     "planetary_parameters": {"Host Star Name": "  WASP-43  ", "Orbital Period (days)": "bad", "Orbital Eccentricity": "0.01",
+       "Rp/R*": "0.15", "Rp/R* Uncertainty": 0.01, "a/Rs": 4.86, "a/Rs Uncertainty": 0.02, "Orbital Inclination Uncertainty": 0.3},
+     "optional_info": {"Pixel Scale (arsec/pixel)": "0.63", "Filter Minimum Wavelength (nm)": 570, "Filter Maximum Wavelength (nm)": 700}}
+    """);
+    Check(ob.AavsoCode == "GHI" && et.HostStarName == "WASP-43" && et.TargetXY == "[1, null, 3]", "Skip a blank name, trim text and keep null list positions");
+    Check(ob is { DarksDir: "", FlatsDir: "", BiasDir: "" }, "Relative calibration folders stay blank");
+    Check(et.OrbitalPeriod.Length == 0 && et.Eccentricity == "0.01", "An unreadable period leaves the next values to load");
+    Check(et is { PixelScale: "0.63", RpRs: "0.15", RpRsUnc: "0.01", ARs: "4.86", ARsUnc: "0.02", InclinationUnc: "0.3" },
+          "Pixel scale, radius ratios and inclination uncertainty under their short names");
+    Check(et.FilterMin == "570" && et.FilterMax == "700", $"The file's own R range: {et.FilterMin}-{et.FilterMax}");
+    Load("""{"user_info": {"Filter Name (aavso.org/filters)": "Unknown"}, "planetary_parameters": {"a/R* Uncertainty": 0.04}}""");
+    Check(et.FilterMin.Length == 0 && et.FilterMax.Length == 0, "An unknown filter doesn't keep the last range");
+    Check(et.ARsUnc == "0.04", "a/R* Uncertainty on its own");
+
+    foreach (var (angle, degrees) in new[] { ("+10 30 00", "10.5"), ("10  30", "10.5"), ("10:30", "10.5"), ("10:00:01.5", "10.000416667"),
+                                            ("10:20:30:40", ""), ("10:60", ""), ("10:00:60", ""), ("10:", ""), ("10:-30", "") })
+    {
+        Load("{\"planetary_parameters\": {\"Target Star Dec\": \"" + angle + "\"}}");
+        Check(et.TargetDec == degrees, $"Declination {angle} read as \"{et.TargetDec}\"");
+    }
+    foreach (bool enabled in new[] { true, false })
+        foreach (var flag in enabled ? new[] { "true", "1", "\"true\"", "\"1\"", "\"y\"", "\"yes\"", "\"on\"", "\"YES\"" }
+                                     : ["false", "0", "\"n\"", "\"no\"", "\"off\"", "\"other\"", "null"])
+        {
+            Load("{\"optional_info\": {\"stellar_variability_only\": " + flag + "}}");
+            Check(et.StellarVariabilityOnly == enabled, $"Stellar variability only: {flag}");
+        }
+
+    // A file from EXOTIC's Colab notebook: NaN, N/A, folders of another computer, and the short
+    // names EXOTIC also takes.
+    var messages = new List<string>();
+    mainVm.ShowErrorFunc = (title, text) => { messages.Add($"{title}: {text}"); return Task.CompletedTask; };
+    var folder = Directory.CreateTempSubdirectory("tl-load-").FullName;
+    var picked = Path.Combine(folder, "inits.json");
+    string? choice = picked;
+    var suggested = "";
+    mainVm.OpenFilePickerFunc = dir => { suggested = dir; return Task.FromResult<string?>(choice); };
+    try
+    {
+        // Older EXOTIC samples repeat Comments in the guide, outside the settings we read.
+        File.WriteAllText(picked, """{"inits_guide":{"Comments":"one","Comments":"two"},"user_info":{"Obs. Latitude":"+31.68","Obs. Longitude":"-110.88"}}""");
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && ob.Latitude == "+31.68" && ob.Longitude == "-110.88", $"Repeated guide comments: {string.Join("; ", messages)}");
+
+        ob.Latitude = "33 51 00"; ob.Longitude = "-110 44 04";
+        File.WriteAllText(picked, Build());
+        var site = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(picked))!["user_info"]!;
+        Check((string?)site["Obs. Latitude"] == "+33.85" && (string?)site["Obs. Longitude"] == "-110.734444444",
+              "The file gives the site in signed decimal degrees");
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && ob.Latitude == "+33.85" && ob.Longitude == "-110.734444444",
+              $"Reload a site in degrees, minutes and seconds: {ob.Latitude}, {ob.Longitude}");
+
+        File.WriteAllText(picked, """{"user_info": {"Obs. Latitude": "+-33 51 00"}}""");
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && ob.Latitude.Length == 0, $"A latitude with two signs loaded as \"{ob.Latitude}\"");
+
+        File.WriteAllText(picked, """{"planetary_parameters": {"Planet Name": "HAT-P-32 b"}}""");
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && et.PlanetName == "HAT-P-32 b", "A file with only planetary_parameters");
+        File.WriteAllText(picked, """{"user_info": {"Obs. Latitude": "+31:30"}}""");
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && ob.Latitude == "+31.5", "A file with only user_info keeps the site's plus sign");
+
+        File.WriteAllText(picked, """
+        {"user_info": {"Directory with FITS files": "OTHER_PC", "Directory to Save Plots": "EXOTIC_output", "Directory of Darks": null,
+           "AAVSO Observer Code (N/A if none)": "N/A", "Secondary Observer Codes (N/A if none)": "n/a", "Observing Notes": "N/A", "Camera Type (e.g., CCD or DSLR)": "DSLR"},
+         "planetary_parameters": {"Planet Name": "WASP-43 b", "Host Star Name": "\"NaN\" star", "Orbital Period (days)": 0.813474, "Orbital Period Uncertainty": NaN,
+           "Rp/Rs": 0.1594, "Rp/Rs Uncertainty": 0.0004, "a/R*": 4.867, "a/R* Uncertainty": -Infinity, "Orbital Inclination (deg)": 82.11,
+           "Orbital Inclination (deg) Uncertainity": 0.1, "Orbital Eccentricity": 0.0035, "Star Metallicity [FE/H]": -0.05}}
+        """.Replace("OTHER_PC", OperatingSystem.IsWindows() ? "/content/drive/MyDrive/WASP-43" : @"D:\\nights\\WASP-43"));
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && et.PlanetName == "WASP-43 b" && et.HostStarName == "\"NaN\" star" && et.OrbitalPeriod == "0.813474" && et.OrbitalPeriodUnc.Length == 0,
+            $"A file with NaN loads, and the NaN is blank: {string.Join("; ", messages)} {et.PlanetName}, {et.HostStarName}, {et.OrbitalPeriodUnc}");
+        Check(ob.FitsDir.Length == 0 && ob.SaveDir.Length == 0, $"Folders this computer can't have stay blank: \"{ob.FitsDir}\", \"{ob.SaveDir}\"");
+        Check(ob.AavsoCode.Length == 0 && ob.SecondaryCode.Length == 0 && et.Notes.Length == 0 && et.CameraType == "DSLR", $"N/A is blank: {ob.AavsoCode}, {ob.SecondaryCode}, {et.Notes}; {et.CameraType}");
+        Check(et.RpRs == "0.1594" && et.RpRsUnc == "0.0004" && et.ARs == "4.867" && et.ARsUnc.Length == 0 && et.Inclination == "82.11" && et.InclinationUnc == "0.1"
+              && et.Eccentricity == "0.0035" && et.Metallicity == "-0.05",
+            $"EXOTIC's other names: {et.RpRs} {et.RpRsUnc} {et.ARs} {et.ARsUnc} {et.Inclination} {et.InclinationUnc} {et.Eccentricity} {et.Metallicity}");
+
+        // A bad file in another folder changes neither the form nor the next picker's folder.
+        SessionLogService.Initialize("test");
+        var bad = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "other")).FullName, "bad.json");
+        choice = bad;
+        var before = Build();
+        const string missing = "This is not an EXOTIC inits file: it has no \"user_info\" or \"planetary_parameters\" section.";
+        foreach (var (content, why) in new[] { ("{\"user_info\": {", "a damaged file"), ("{\"rows\": []}", "some other JSON file"), ("[]", "a list"),
+            ("""{"user_info":{"Obs. Latitude":50},"planetary_parameters":{"Planet Name":"a","Planet Name":"b"}}""", "a repeated planet name"),
+            ("""{"user_info":{},"optional_info":{"a":1,"a":2}}""", "a repeated option"),
+            ("""{"user_info":{"Comments":"one","Comments":"two","Obs. Latitude":"+31.68","Obs. Longitude":"-110.88"}}""", "a repeated user setting"),
+            ("""{"user_info":{"other":[{"nested":{"a":1,"a":2}}]}}""", "a repeated name inside a list"),
+            ("""{"user_info":{"Obs. Latitude":50,"Observing Notes":"\ud800"}}""", "an unreadable string") })
+        {
+            messages.Clear();
+            File.WriteAllText(bad, content);
+            mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+            var prefix = $"Can't Load This File: {bad}\n\n";
+            Check(messages.Count == 1 && messages[0].StartsWith(prefix) && messages[0].Length > prefix.Length && et.PlanetName == "WASP-43 b" && Build() == before,
+                  $"Say so for {why}, and leave the form alone: {string.Join("; ", messages)}");
+            if (why == "some other JSON file")
+            {
+                Check(messages[0] == prefix + missing, "Name the missing sections: " + messages[0]);
+                Check(SessionLogService.ReadAll().Contains($"[Inits] ERROR loading bad.json: {missing}"), "Log the file and the reason");
+            }
+            Check(suggested == folder && config.LastInitsDir == folder, $"After {why} the picker starts in {config.LastInitsDir}");
+        }
+        messages.Clear();
+        choice = null;
+        mainVm.LoadInitsCommand.ExecuteAsync(null).Wait();
+        Check(suggested == folder && config.LastInitsDir == folder && messages.Count == 0 && Build() == before, "Cancelling keeps the folder and the form");
+        mainVm.LoadRecentSessionCommand.ExecuteAsync(null).Wait();
+        Check(messages.Count == 0 && Build() == before, "No recent session selected does nothing");
+        mainVm.LoadRecentSessionCommand.ExecuteAsync(new SessionRecord { Label = "x", Path = picked + ".gone" }).Wait();
+        Check(messages.Count == 1, "Say so when a recent session's file is gone");
+    }
+    finally { Directory.Delete(folder, true); }
+
+    // Only the old BJD-UTC name says nothing about the time standard.
+    void LoadTime(string settings) => Load("{\"planetary_parameters\": {" + settings + "}}");
+    foreach (var frame in new[] { "BJD", "HJD", "JD", "MJD" })
+        foreach (var scale in new[] { "TDB", "UTC", "TT", "TAI", "TCB" })
+            foreach (var separator in new[] { "_", "-" })
+            {
+                var standard = frame + separator + scale;
+                LoadTime($"\"Published Mid-Transit Time ({standard})\": 2454963.6568");
+                Check(et.MidTransitTime == "2454963.6568" && et.MidTransitTimeStandard == (standard == "BJD-UTC" ? "" : standard),
+                      $"{standard} read as {et.MidTransitTime} {et.MidTransitTimeStandard}");
+            }
+    LoadTime("\"Published Mid-Transit Time (BJD-UTC)\": 2454963, \"Published Mid-Transit Time (HJD_UTC)\": 2454964");
+    Check(et.MidTransitTime == "2454964" && et.MidTransitTimeStandard == "HJD_UTC", "The old name comes last");
+    LoadTime("\"Published Mid-Transit Time\": \"bad\", \"Published Mid-Transit Time (HJD_UTC)\": 2454965");
+    Check(et.MidTransitTime == "2454965" && et.MidTransitTimeStandard == "HJD_UTC", "Skip an unreadable time");
+    bool notified = false;
+    void Changed(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(et.MidTransitTimeLabel)) notified = true;
+    }
+    et.PropertyChanged += Changed;
+    LoadTime("\"Published Mid-Transit Time (HJD_UTC)\": 2454965, \"Published Mid-Transit Time Standard\": \"JD_TT\"");
+    et.PropertyChanged -= Changed;
+    Check(et.MidTransitTimeStandard == "JD_TT" && et.MidTransitTimeLabel.Contains("JD_TT") && notified, "The declared standard wins and the label changes");
+    LoadTime("\"Published Mid-Transit Time Standard\": \"JD_TT\", \"Published Mid-Transit Time Reference\": \"Smith 2009\"");
+    Check(et is { MidTransitTime: "", MidTransitTimeStandard: "", MidTransitTimeReference: "" }, "No standard or reference without a time");
+    foreach (var placeholder in new[] { "NONE", "NULL", "NAN", "unknown", "None", "Null", "NaN", "UnKnOwN" })
+    {
+        LoadTime($"\"Published Mid-Transit Time\": 2454965, \"Published Mid-Transit Time Standard\": \"{placeholder}\"");
+        Check(et.MidTransitTime == "2454965" && et.MidTransitTimeStandard.Length == 0, $"{placeholder} isn't a standard");
+    }
+
+    // A declared time standard stays with its value, and only with that value.
+    foreach (var declared in new[] { "\"Published Mid-Transit Time\": 2454963.6568, \"Published Mid-Transit Time Standard\": \"HJD_UTC\"",
+                                     "\"Published Mid-Transit Time (HJD_UTC)\": 2454963.6568" })
+    {
+        Load("{\"planetary_parameters\": {" + declared + ", \"Published Mid-Transit Time Reference\": \"Smith 2009\"}}");
+        var pp = System.Text.Json.Nodes.JsonNode.Parse(Build())!["planetary_parameters"]!;
+        Check((double?)pp["Published Mid-Transit Time (BJD-UTC)"] == 2454963.6568 && (string?)pp["Published Mid-Transit Time Standard"] == "HJD_UTC"
+              && (string?)pp["Published Mid-Transit Time Reference"] == "Smith 2009", "Send the time standard on: " + pp.ToJsonString());
+        Check(et.MidTransitTimeLabel.Contains("HJD_UTC"), "Show the time standard next to the value");
+    }
+    et.MidTransitTime = "2455867.402743";
+    Check(et.MidTransitTimeReference.Length == 0, "Another time drops the previous reference");
+    var times = System.Text.Json.Nodes.JsonNode.Parse(Build())!["planetary_parameters"]!.AsObject();
+    Check(!times.ContainsKey("Published Mid-Transit Time Standard") && !times.ContainsKey("Published Mid-Transit Time Reference"),
+          "Without a standard neither setting is written");
+    Check(!Build().Contains("HJD_UTC") && et.MidTransitTimeLabel.Contains("BJD_TDB"), "Another value drops the old one's standard");
+
+    Console.WriteLine("EXOTIC 4.3.2 file checks passed.");
+}
+
+// ── Running and setting up EXOTIC 4.3.2 ──────────────────────────────────────────────────────
+{
+    var et = mainVm.EquipmentTarget;
+    var ob = mainVm.Observation;
+    var work = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "tl-run-" + Guid.NewGuid().ToString("N"))).FullName;
+    string Dir(params string[] parts) => Directory.CreateDirectory(Path.Combine([work, .. parts])).FullName;
+    void Touch(string file) => File.WriteAllText(file, Path.GetFileName(file));
+    System.Text.Json.Nodes.JsonObject Inits() => (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, [null])!;
+    try
+    {
+        versionField.SetValue(mainVm, "4.3.2.dev266+g139833d6b.d20261223");
+
+        // A calibration folder without FITS files isn't sent: EXOTIC would ask for another one without end.
+        ob.DarksDir = Dir("night", "Darks"); ob.FlatsDir = Path.Combine(work, "gone"); ob.BiasDir = Dir("night", "Bias");
+        Touch(Path.Combine(ob.DarksDir, "readme.txt")); Touch(Path.Combine(ob.BiasDir, "bias_001.FITS.gz"));
+        var ui = Inits()["user_info"]!;
+        Check(ui["Directory of Darks"] is null && ui["Directory of Flats"] is null && (string?)ui["Directory of Biases"] == ob.BiasDir, "Only calibration folders with FITS files are sent");
+        ob.BiasDir = Dir("other", "Bias");
+        Touch(Path.Combine(ob.BiasDir, "readme.txt"));
+        Check(Inits()["user_info"]!["Directory of Biases"] is null, "A Bias folder with only a text file isn't sent");
+        // The pre-release also takes a single file, such as a ready-made master; .fts.gz is no name EXOTIC knows.
+        var flats = Dir("night", "Flats"); var masterFlat = Path.Combine(flats, "MasterFlat.fits.fz");
+        Touch(Path.Combine(flats, "flat_001.fts.gz")); ob.FlatsDir = flats;
+        Check(Inits()["user_info"]!["Directory of Flats"] is null, "A folder with files EXOTIC can't take isn't sent");
+        Touch(masterFlat); ob.FlatsDir = masterFlat;
+        foreach (var (version, sent) in new[] { ("4.3.1", null), ("4.3.2.dev266+g139833d6b.d20261223", masterFlat) })
+        {
+            versionField.SetValue(mainVm, version);
+            Check((string?)Inits()["user_info"]!["Directory of Flats"] == sent, $"A single master file for EXOTIC {version}: {sent ?? "no"}");
+        }
+        ob.DarksDir = ob.FlatsDir = ob.BiasDir = "";
+
+        // Blank is an answer; null makes EXOTIC stop and ask.
+        ob.AavsoCode = ob.SecondaryCode = et.Notes = "";
+        ui = Inits()["user_info"]!;
+        Check(((string?)ui["AAVSO Observer Code (blank if none)"])?.Length == 0 && ((string?)ui["Secondary Observer Codes (blank if none)"])?.Length == 0 && ((string?)ui["Observing Notes"])?.Length == 0,
+            "Blank observer codes and notes go out as blank text");
+        ob.AavsoCode = " ABC "; ob.SecondaryCode = " DEF "; et.Notes = " A clear night ";
+        ui = Inits()["user_info"]!;
+        Check((string?)ui["AAVSO Observer Code (blank if none)"] == "ABC" && (string?)ui["Secondary Observer Codes (blank if none)"] == "DEF"
+              && (string?)ui["Observing Notes"] == "A clear night", "Trim observer codes and notes");
+        ob.Latitude = "not a number";
+        foreach (var sign in new[] { "+", "-" })
+        {
+            ob.Longitude = sign + "12,50";
+            ui = Inits()["user_info"]!;
+            Check((string?)ui["Obs. Latitude"] == ob.Latitude && (string?)ui["Obs. Longitude"] == sign + "12.5",
+                  $"Write the latitude as typed and the signed longitude in decimal degrees: {ob.Longitude}");
+        }
+        foreach (var (latitude, expected) in new[] { ("+33 51 00", "+33.85"), ("33 51 00", "+33.85"), ("33:51:00", "+33.85"),
+                                                    ("  -33 51 00  ", "-33.85"), ("33 51", "+33.85"), ("-0 30 00", "-0.5"),
+                                                    ("- 33 51 00", "-33.85"), ("+33,85", "+33.85"), ("+33\u00A051\u00A000", "+33.85"),
+                                                    ("+33\u202F51\u202F00", "+33.85"), ("+33'51'00", "+33'51'00"), ("north", "north"),
+                                                    ("+-33 51 00", "+-33 51 00"), ("--33 51 00", "--33 51 00"), ("-+33 51 00", "-+33 51 00"),
+                                                    ("33 x 00", "33 x 00"), ("33.85 N", "33.85 N"), ("33 60 00", "33 60 00"),
+                                                    ("1e999", "1e999"), ("-0.0", "+0"), ("0", "+0"), ("-0.0000000001", "+0") })
+        {
+            ob.Latitude = latitude;
+            var sent = (string?)Inits()["user_info"]!["Obs. Latitude"];
+            Check(sent == expected, $"Latitude \"{latitude}\" written as \"{sent}\"");
+        }
+        foreach (var (longitude, expected) in new[] { ("-110 44 04", "-110.734444444"), ("+-110 52 48", "+-110 52 48"),
+                                                     ("110 44 04", "110 44 04"), ("110.88", "110.88") })
+        {
+            ob.Longitude = longitude;
+            var sent = (string?)Inits()["user_info"]!["Obs. Longitude"];
+            Check(sent == expected, $"Longitude \"{longitude}\" written as \"{sent}\"");
+        }
+        et.PixelScale = "0,63";
+        Check((string?)Inits()["optional_info"]!["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] == "0.63", "A decimal comma in the pixel scale");
+
+        ob.Latitude = "-33.85"; ob.Longitude = "151.2"; ob.Elevation = "10";
+        Check((string?)Inits()["user_info"]!["Obs. Latitude"] == "-33.85", "The form's site for everything else");
+    }
+    finally { Directory.Delete(work, true); }
+    Console.WriteLine("EXOTIC 4.3.2 run and setup checks passed.");
+}
+
 // "Debayer color-camera frames with: EXOTIC" — staging, fallback and inits (temp dirs only).
 static void WriteFits(string path, params (string Key, string Value)[] extra)
 {
