@@ -4,10 +4,9 @@
              x:CompileBindings="False">
 
     <!--
-      Data-driven from Services/RevisionHistoryData.cs (RevisionHistoryData.All) — the single
-      source of truth also used by the "What's New" first-launch popup (MainWindow.axaml.cs,
-      ShowWhatsNewAsync), so the two can never drift apart. Add a new version's entries there,
-      not here.
+      Data-driven from Services/RevisionHistoryData.cs (RevisionHistoryData.All). Add a new
+      version's entries there, not here. The "What's New" popup has its own short list
+      (Services/WhatsNewData.cs) and falls back to these entries for a version without one.
     -->
     <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">

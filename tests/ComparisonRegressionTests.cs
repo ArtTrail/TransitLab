@@ -147,6 +147,15 @@ advVm.ApplyTo(round);
 Check(round.UltranestCpuThreshold == 70 && round.MultiprocessLightcurveFits == 4 && round.NextAstroCandidateEstimator == "On" && round.ForceFitInclination, "ApplyTo maps and validates");
 Console.WriteLine("Advanced settings round-trip checks passed.");
 
+// What's New popup: a short list for the current version, every item brief.
+{
+    var wn = WhatsNewData.For(TransitLab.AppInfo.Version);
+    Check(wn is not null && wn.Highlights.Length > 0, $"What's New has highlights for {TransitLab.AppInfo.Version}");
+    foreach (var item in wn!.Highlights.Concat(wn.Other))
+        Check(item.Length <= 70, $"What's New item is brief ({item.Length} chars): {item}");
+    Console.WriteLine("What's New checks passed.");
+}
+
 config.AllowPartialComparisonEnsemble = false;
 var strictInit = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!;
 Check(!strictInit["optional_info"]!["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Preserve strict ensemble opt-out");

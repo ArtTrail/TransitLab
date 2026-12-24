@@ -275,9 +275,9 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// First-launch "What's New" popup — mirrors the current version's own Rev History entry
-    /// verbatim (RevisionHistoryData.All), so there's no separate summary to hand-write (and
-    /// forget to update) per release the way the old per-version methods this replaced required.
+    /// First-launch "What's New" popup: the version's short list from WhatsNewData (highlights
+    /// first, emphasized; other items brief), falling back to its Rev History bullets when the
+    /// version has no short list. Details stay in Help → Revision History.
     /// A scrollable, resizable dialog like ShowHelpPopup (some versions run 30+ bullets), but
     /// truly awaited like ShowInfoAsync so it finishes before ShowTipOfDayAsync runs next.
     /// </summary>
@@ -286,20 +286,12 @@ public partial class MainWindow : Window
         if (vm.LastSeenWhatsNewVersion == AppInfo.Version) return;
         vm.LastSeenWhatsNewVersion = AppInfo.Version;
 
-        var entry = RevisionHistoryData.All.FirstOrDefault(e => e.Version == AppInfo.Version);
-        if (entry is null) return;   // dev/test build not in the data yet — nothing to show
+        var body = WhatsNewContent.Build(AppInfo.Version);
+        if (body is null) return;   // dev/test build not in the data yet — nothing to show
 
-        var tb = new Avalonia.Controls.TextBlock
-        {
-            Text         = string.Join("\n\n", entry.Bullets),
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
-            Margin       = new Avalonia.Thickness(16, 14, 16, 10),
-            MaxWidth     = 440,
-            FontSize     = 13,
-        };
         var scroll = new Avalonia.Controls.ScrollViewer
         {
-            Content                       = tb,
+            Content                       = body,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
             VerticalScrollBarVisibility   = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
         };
@@ -316,7 +308,7 @@ public partial class MainWindow : Window
         layout.Children.Add(scroll);
         var dialog = new Window
         {
-            Title                 = $"What's New in TransitLab v{entry.Version}",
+            Title                 = $"What's New in TransitLab v{AppInfo.Version}",
             Content               = layout,
             Width                 = 480,
             MaxHeight             = 700,
