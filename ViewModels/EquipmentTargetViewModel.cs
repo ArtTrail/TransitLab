@@ -1123,6 +1123,41 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         return planet;
     }
 
+    // A miss on the exact name still needs the list EXOTIC checks for other spellings.
+    private (string Planet, bool Found, bool Checked) _archiveAnswer = ("", false, false);
+    private Task<HashSet<string>>? _planetNames;
+
+    /// <summary>True for a planet the archive doesn't have: EXOTIC can treat it as a candidate and fill
+    /// in its missing values. The name doesn't tell (TIC 237913194 b is confirmed, a new TOI-1234 b
+    /// isn't), so this asks the archive if that hasn't been done. If it can't be reached, EXOTIC's own
+    /// rule for names decides (_candidate_name_reason in nea.py).</summary>
+    public async Task<bool> IsCandidateAsync(Action<string>? asking = null)
+    {
+        var planet = ResolveKnownHostAlias(PlanetName.Trim(), out _);
+        bool known = planet.Equals(_archiveAnswer.Planet, StringComparison.OrdinalIgnoreCase);
+        if (known && _archiveAnswer.Checked) return !_archiveAnswer.Found;
+        try
+        {
+            if (!known || _planetNames is null) asking?.Invoke(planet);
+            if (!known && await NeaService.FetchAsync(planet) is { } data)
+            {
+                _archiveAnswer = (planet, !data.IsCandidate, true);
+                return data.IsCandidate;
+            }
+
+            _planetNames ??= NeaService.FetchPlanetNamesAsync();
+            var confirmed = NeaService.IsConfirmed(planet, await _planetNames);
+            _archiveAnswer = (planet, confirmed, true);
+            return !confirmed;
+        }
+        catch (Exception ex)
+        {
+            if (_planetNames is { IsFaulted: true } or { IsCanceled: true }) _planetNames = null;
+            Services.SessionLogService.Write($"[NEA] Couldn't check whether \"{planet}\" is confirmed: {ex.Message}");
+            return Regex.IsMatch(planet, @"^TIC|\.\d{2,}$", RegexOptions.IgnoreCase);
+        }
+    }
+
     /// <summary>The planet and star fields, each with the archive's value for it.</summary>
     private static readonly (Func<EquipmentTargetViewModel, string> Get, Action<EquipmentTargetViewModel, string> Set,
                              Func<NeaService.PlanetData, string> FromArchive)[] PlanetFields =
@@ -1162,7 +1197,6 @@ public partial class EquipmentTargetViewModel : ViewModelBase
 
     /// <summary>The last planet the archive didn't have.</summary>
     private string _notInArchive = "";
-    private string _foundPlanet  = "";
 
     /// <summary>Remembers that the values on the form were loaded for this planet, and not typed.</summary>
     public void RecordLoadedPlanet() => _loaded = (PlanetName, [.. PlanetFields.Select(field => field.Get(this))]);
@@ -1242,7 +1276,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     /// the planet it stands for since: that one holds when the same frames' header is read again.</summary>
     public void SetPlanetFromHeader(string planet)
     {
-        if (!string.IsNullOrEmpty(_notInArchive) && IsSamePlanet(planet, _notInArchive) && !string.IsNullOrEmpty(_foundPlanet) && IsSamePlanet(PlanetName, _foundPlanet))
+        if (!string.IsNullOrEmpty(_notInArchive) && IsSamePlanet(planet, _notInArchive) && _archiveAnswer.Found && IsSamePlanet(PlanetName, _archiveAnswer.Planet))
         {
             Services.SessionLogService.Write($"[FITS] The archive doesn't have \"{planet}\": the planet stays {PlanetName}");
             return;
@@ -1316,8 +1350,8 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             _isNeaRunning = false;
             NeaStatus = $"✗  \"{planet}\" not found in NASA Exoplanet Archive.";
             Services.SessionLogService.Write($"[NEA] Not found: \"{planet}\"");
-            _foundPlanet  = "";
-            _notInArchive = planet;
+            _archiveAnswer = (planet, false, false);
+            _notInArchive  = planet;
             ClearLoadedPlanet(planet);
 
             // A "TIC nnnn" candidate that isn't in the archive: take the star's position (and
@@ -1370,8 +1404,8 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         }
 
         if (IsAnotherStar(data.Ra, data.Dec)) ResetStars();   // another planet of the same star keeps them
-        PlanetName   = data.PlanetName;
-        _foundPlanet = data.PlanetName.Trim();
+        PlanetName     = data.PlanetName;
+        _archiveAnswer = (data.PlanetName.Trim(), !data.IsCandidate, true);
         foreach (var field in PlanetFields) field.Set(this, field.FromArchive(data));
         RecordLoadedPlanet();
 

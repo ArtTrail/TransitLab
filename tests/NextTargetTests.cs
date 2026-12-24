@@ -18,6 +18,8 @@ static partial class PlateSolveTests
         await Run("A typed Lights path makes a run wait for its header, and loses nothing if it was a typing error", TypedFolder);
         await Run("After a run the values are its folder's, even if all of them were typed", TypedAndRun);
         await Run("So are typed values whose folder is left without a run", TypedAndLeft);
+        await Run("A Save Plots folder that can't be made is a message", NoPlotsFolder);
+        await Run("The run says why it stops or leaves calibration frames out", RunMessages);
         await Run("A run isn't started with another folder than the one it was started for", NextWhileStarting);
         await Run("Frames that were excluded stay out when their debayered ones are used", ExcludedRawFrames);
         await Run("Another night's frames in the same folder have their own list and darks", NextNightInSameFolder);
@@ -142,6 +144,88 @@ static partial class PlateSolveTests
         await app.CannotRun();
     });
 
+    private static async Task CheckFolderFailure(Task run, string what)
+    {
+        try { await run; }
+        catch (IOException ex) { Check(false, $"{what}: the run threw instead of explaining the folder problem: {ex.Message}"); }
+    }
+
+    private static Task NoPlotsFolder() => UiThread.Run(async () =>
+    {
+        var python = new StandIn("python", "*=nothing");
+        var app = await App.WithTarget("WASP-43 b");
+        app.Config.PythonExePath = python.Exe;
+        app.Target.Filter = "V"; app.Target.PixelScale = "5.04";
+        app.Observation.SaveDir = Path.Combine(app.Observation.FitsDir, "f1.fits", "plots");      // a frame isn't a folder
+        var said = "";
+        app.Main.ShowErrorFunc = (title, text) => { said += $"{title}: {text}\n"; return Task.CompletedTask; };
+        await CheckFolderFailure(app.Main.SaveAndRunCommand.ExecuteAsync(null), "Save Plots");
+        Check(!python.Did("ARGS -u -m exotic.exotic") && said.StartsWith("Cannot Run EXOTIC") && said.Contains("Save Plots"), $"\"{said}\"");
+    });
+
+    private static Task RunMessages() => UiThread.Run(async () =>
+    {
+        var python = new StandIn("python", "*=nothing exotic=4.3.1");
+        var app = await App.WithTarget("WASP-43 b");
+        var vm = app.Main;
+        var ob = app.Observation;
+        app.Config.PythonExePath = python.Exe;
+        app.Target.Filter = "V"; app.Target.PixelScale = "5.04";
+        var unattended = typeof(MainWindowViewModel).GetField("_isAutomationRunning", Private)!;
+        unattended.SetValue(vm, true);
+        app.Target.RpRs = "0.9";
+        await vm.SaveAndRunCommand.ExecuteAsync(null);
+        Check(vm.Automation.AutomationStatus.Contains("suspicious Rp/Rs value: 0.9"), vm.Automation.AutomationStatus);
+        app.Target.RpRs = "0.1";
+        ob.SaveDir = Path.Combine(ob.FitsDir, "f1.fits", "plots");
+        await CheckFolderFailure(vm.SaveAndRunCommand.ExecuteAsync(null), "Unattended Save Plots");
+        Check(vm.Automation.AutomationStatus.Contains("the results folder") && vm.Automation.AutomationStatus.Contains("can't be made"), vm.Automation.AutomationStatus);
+        app.Call("AbortUnattendedRun");
+        Check(vm.Automation.AutomationStatus.Contains("EXOTIC runtime could not be resolved automatically"), vm.Automation.AutomationStatus);
+        unattended.SetValue(vm, false);
+        var path = typeof(SessionLogService).GetField("_logPath", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var before = path.GetValue(null);
+        path.SetValue(null, Path.Combine(NewFolder(), "session.log"));
+        try
+        {
+            await vm.SaveAndRunCommand.ExecuteAsync(null);
+            Check(File.ReadAllText(SessionLogService.CurrentLogPath).Contains("[Run] Aborted — the results folder"), "Log an unusable Save Plots folder");
+        }
+        finally { path.SetValue(null, before); }
+
+        var dir = NewFolder();
+        ob.DarksDir = ob.BiasDir = NewFolder();
+        ob.FlatsDir = Path.Combine(ob.FitsDir, "f1.fits");
+        foreach (var mode in new[] { "-red", "-pre" })
+        {
+            var file = Path.Combine(dir, "inits.json");
+            File.WriteAllText(file, "{}");
+            await (Task)app.Call("LaunchExoticAsync", file, false, mode, new ExoticRuntime(python.Exe, null, "4.3.1"))!;
+            await app.Until(() => vm.Results.GetLogText().Contains("Run time:"), "the end of the log");
+            var log = vm.Results.GetLogText();
+            foreach (var kind in new[] { "darks", "flats", "bias frames" })
+                Check(log.Contains("This run uses no " + kind) == (mode != "-pre"), $"{mode}, {kind}: {log}");
+            if (mode == "-red") Check(log.Contains("EXOTIC 4.3.1 takes a folder, not the file"), log);
+        }
+
+        // The report's directory becomes unavailable after the report has been read.
+        var parent = Path.Combine(NewFolder(), "reports");
+        var report = Path.Combine(Directory.CreateDirectory(parent).FullName, "AAVSO_test.txt");
+        File.WriteAllLines(report, ["#TYPE=EXOPLANET", "#EXOPLANET_NAME=WASP-47 b", "#STAR_NAME=WASP-47", "#FILTER=V",
+            "#PRIORS-XC={\"Period\":{\"value\":\"4.1591\"},\"Rp/R*\":{\"value\":\"0.102\"},\"a/R*\":{\"value\":\"9.7\"},\"inc\":{\"value\":\"89.0\"},\"ecc\":{\"value\":\"0.0\"},\"Tc\":{\"value\":\"2457007.932131\"}}",
+            "#RESULTS-XC={\"Tc\":{\"value\":\"2461389.9\"}}"]);
+        vm.OpenAavsoFilePickerFunc = _ => Task.FromResult<string?>(report);
+        Web(url =>
+        {
+            if (Directory.Exists(parent)) { Directory.Move(parent, parent + ".old"); File.WriteAllText(parent, ""); }
+            return Archive(url);
+        });
+        var said = "";
+        vm.ShowErrorFunc = (_, text) => { said = text; return Task.CompletedTask; };
+        await CheckFolderFailure(vm.ImportAavsoReportCommand.ExecuteAsync(null), "Import report");
+        Check(said.Contains("copy it to a folder you can write to"), $"Unwritable report directory: {said}");
+    });
+
     private static Task TypedAndLeft() => UiThread.Run(async () =>
     {
         foreach (var known in new[] { "a date", "a target star", "comparison stars", "a plate solution" })
@@ -180,11 +264,11 @@ static partial class PlateSolveTests
         Check(typed.CanRun && typed.Observation.ObsDate == "15-DEC-2026", "a date that was typed before the path stops the run");
     });
 
-    // Save & Run debayers, looks for Python, and copies raw frames before EXOTIC starts.
+    // Save & Run debayers, looks for Python, asks the archive and copies raw frames before EXOTIC starts.
     private static Task NextWhileStarting() => UiThread.Run(async () =>
     {
-        foreach (var (when, how) in new[] { "debayering", "Python", "copying" }.SelectMany(when => new[] { (when, "typed"), (when, "browsed") })
-                     .Concat([("debayering", "nothing"), ("copying", "nothing"), ("copying", "another date"), ("copying", "called off")]))
+        foreach (var (when, how) in new[] { "debayering", "Python", "archive", "copying" }.SelectMany(when => new[] { (when, "typed"), (when, "browsed") })
+                     .Concat([("debayering", "nothing"), ("archive", "nothing"), ("copying", "nothing"), ("copying", "another date"), ("copying", "called off")]))
         {
             var app = new App();
             var python = new StandIn("python", "*=nothing exotic=4.3.2");
@@ -204,6 +288,7 @@ static partial class PlateSolveTests
             await app.Load(lights, "WASP-43 b");
             app.Target.Filter = "V"; app.Target.PixelScale = "5.04"; app.Observation.SaveDir = NewFolder(); app.Observation.SaveDirUserSet = true;
             if (when == "debayering") SetCards(frame, ("BAYERPAT", "'RGGB'"));
+            if (when == "archive") { app.Target.PlanetName = "TIC 123456789.01"; app.Target.RpRs = ""; }
 
             bool gone = false;
             void GoOn()
@@ -219,6 +304,7 @@ static partial class PlateSolveTests
             app.Main.ShowConfirmFunc = (title, _) => Task.FromResult(!(gone = gone || title == "Excluded Frames") || how != "called off");
             app.Observation.PropertyChanged += (_, _) => { if (when == "debayering" && app.Observation.IsDebayering) GoOn(); };
             app.Main.SelectTabFunc = tab => { if (when == "Python" && tab == 3) GoOn(); };
+            if (when == "archive") Web(url => { app.OnUi(GoOn); return Archive(url); });
             app.Main.FrameAnalysis.PropertyChanged += (_, _) => { if (app.Main.FrameAnalysis.ScanStatus.StartsWith("⟳  Preparing raw")) ui.Post(_ => GoOn(), null); };
             var said = "";
             var plots = app.Observation.SaveDir;
@@ -232,7 +318,7 @@ static partial class PlateSolveTests
             Check(!Directory.Exists(Path.Combine(raw, "TransitLab_RawForExotic")) && !app.Main.FrameAnalysis.ScanStatus.StartsWith("⟳  Preparing"), $"{how} while {when}: the copies stay, or \"{app.Main.FrameAnalysis.ScanStatus}\"");
             if (how is "typed" or "browsed") await app.CannotRun();
             if (how == "browsed") await app.IsEmpty();
-            if (how == "nothing") Check(app.CanRun && app.Observation.FitsDir == Path.Combine(raw, "Debayered"), $"{when}: the lights are {app.Observation.FitsDir} now");
+            if (how == "nothing") Check(app.CanRun && app.Observation.FitsDir == (when == "archive" ? raw : Path.Combine(raw, "Debayered")), $"{when}: the lights are {app.Observation.FitsDir} now");
             if (when != "debayering" || how != "nothing") continue;
 
             app.Observation.SetLights(raw, raw);              // the raw frames again, as from the night's inits file
@@ -896,6 +982,11 @@ static partial class PlateSolveTests
         await app.Read(frames);
         await app.Until(() => app.Target.NeaStatus.StartsWith('✓'), "an answer");
         Check(app.Target.PlanetName == "WASP-43 b" && app.Values() == values, $"{app.Target.PlanetName}: {app.Values()}");
+
+        app.Target.PlanetName = "Field 8";                     // typed, and a run found out that the archive doesn't have it either
+        Check(await app.Target.IsCandidateAsync(), "the archive has a planet called Field 8");
+        await app.Read(frames);
+        Check(app.Target.PlanetName == "Field 7 b", $"the planet is {app.Target.PlanetName}");
 
         await app.Look("Field 7 b");
         app.Target.PlanetName = "WASP-43 b";                   // typed again, without another successful lookup

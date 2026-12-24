@@ -139,6 +139,11 @@ public static class InitsReader
     public static bool Flag(JsonNode? node) =>
         Text(node).ToLowerInvariant() is "true" or "1" or "y" or "yes" or "on";
 
+    /// <summary>True for a time EXOTIC 4.3.1 can use: it takes every one as BJD_TDB. (BJD_TT is
+    /// the same to 2 ms.)</summary>
+    public static bool IsBjdTdb(string standard) =>
+        standard.Trim().Replace('-', '_').ToUpperInvariant() is "" or "BJD_TDB" or "BJD_TT";
+
     /// <summary>
     /// The published mid-transit time, with the time standard and source the file gives for it.
     /// The standard (from its own key, or from a name like "… (HJD_UTC)") has to stay with the

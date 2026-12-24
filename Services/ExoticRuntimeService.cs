@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,6 +13,14 @@ public sealed record ExoticRuntime(string PythonExePath, string? ExoticExePath, 
 
 public static class ExoticRuntimeService
 {
+    /// <summary>True for EXOTIC 4.3.2, its development builds and every later version: the ones with
+    /// Quick Look, NextAstro and the switches under Settings → Advanced.</summary>
+    public static bool HasPrereleaseFeatures(string? version)
+    {
+        var release = Regex.Match(version ?? "", @"^\s*v?(\d+\.\d+(?:\.\d+)?)");
+        return release.Success && Version.TryParse(release.Groups[1].Value, out var v) && v >= new Version(4, 3, 2);
+    }
+
     public static async Task<ExoticRuntime?> ResolveAsync(
         string savedPythonPath,
         string savedExoticPath,

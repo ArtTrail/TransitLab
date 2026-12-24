@@ -925,6 +925,7 @@ public partial class MainWindowViewModel : ViewModelBase
         SessionLogService.Write("[Automation] ── Sequence complete ──");
     }
 
+    /// <summary>An unattended run isn't started: the log and the Automation window say why.</summary>
     private void AbortAutomation(string reason)
     {
         SessionLogService.Write($"[Automation] Aborted — {reason}");
@@ -1513,6 +1514,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         // The user can choose another folder during the debayering, or while Python is asked.
+        // The same holds while the archive is asked about a candidate.
         var clickedFolder = Observation.FitsDir;
         async Task<bool> IsAnotherNightAsync()
         {
@@ -1547,6 +1549,30 @@ public partial class MainWindowViewModel : ViewModelBase
         // Switch to Results tab immediately so the user lands there for validation messages and the live log
         SelectTabFunc?.Invoke(3);
 
+        // Resolve the ACTIVE environment's EXOTIC runtime ONCE, here, fresh for every run —
+        // and reuse this exact same resolution for the actual EXOTIC launch below. This used
+        // to be two independent lookups (a quick direct check here for the version, versus
+        // ExoticRuntimeService.ResolveAsync's own multi-tier fallback chain inside
+        // LaunchExoticAsync) that could genuinely disagree — the fallback chain can land on a
+        // different install than a plain direct check does, so the version used to name the
+        // Results folder wasn't guaranteed to be the version that actually ran. Resolving once
+        // and passing the result through removes that possibility entirely, and also fixes the
+        // older bug where the version was only probed once per session and went stale after
+        // switching between Stable and Pre-release environments.
+        var activeEnvForVersion  = _cfg.ExoticEnvironments.FirstOrDefault(e => e.Name == _cfg.ActiveEnvironmentName);
+        var pythonPathForVersion = !string.IsNullOrWhiteSpace(activeEnvForVersion?.PythonExePath)
+            ? activeEnvForVersion.PythonExePath
+            : _cfg.PythonExePath;
+        var resolvedRuntime = await ExoticRuntimeService.ResolveAsync(
+            pythonPathForVersion, _cfg.ExoticExePath, CancellationToken.None);
+        if (resolvedRuntime?.Version is not null)
+        {
+            _detectedExoticVersion = resolvedRuntime.Version;
+            Results.ExoticVersion  = $"EXOTIC {resolvedRuntime.Version}";
+        }
+
+        var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(resolvedRuntime?.Version);
+
         if (await IsAnotherNightAsync()) return;
 
         // ── Validate all required fields before writing inits.json ───────────────
@@ -1567,6 +1593,12 @@ public partial class MainWindowViewModel : ViewModelBase
             else if (!NumericParseService.TryParse(value, out _))
                 missing.AppendLine($"  • {label}  (\"{value}\" is not a valid number)");
         }
+        void Wrong(string label, string why) => missing.AppendLine($"  • {label}  ({why})");
+
+        // As in BuildInits: spaces can separate degrees, minutes and seconds. An apostrophe
+        // isn't a thousands separator here, even though NumericParseService would drop it.
+        static string SiteValue(string value) => value.Contains('\'') ? "" :
+            InitsReader.SiteDegrees(value.Replace('\u00A0', ' ').Replace('\u202F', ' '));
 
         var ob = Observation;
         var et = EquipmentTarget;
@@ -1575,8 +1607,22 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("FITS Files Directory",              ob.FitsDir);
         Require("Save Plots Directory",              ob.SaveDir);
         Require("Observation Date",                  ob.ObsDate);
-        RequireNumeric("Observatory Latitude",        ob.Latitude);
-        RequireNumeric("Observatory Longitude",       ob.Longitude);
+        var latitude  = SiteValue(ob.Latitude);
+        var longitude = SiteValue(ob.Longitude);
+        if (NumericParseService.TryParse(latitude, out var lat))
+        {
+            if (Math.Abs(lat) > 90) Wrong("Observatory Latitude", $"{ob.Latitude.Trim()} is outside -90 to +90");
+        }
+        else if (string.IsNullOrWhiteSpace(ob.Latitude)) Require("Observatory Latitude", ob.Latitude);
+        else Wrong("Observatory Latitude", $"\"{ob.Latitude}\" is not a valid number");
+        if (NumericParseService.TryParse(longitude, out var lon))
+        {
+            if (!InitsReader.HasSign(ob.Longitude))
+                Wrong("Observatory Longitude", $"{ob.Longitude.Trim()} needs its sign: + for east, - for west");
+            if (Math.Abs(lon) > 180) Wrong("Observatory Longitude", $"{ob.Longitude.Trim()} is outside -180 to +180: west is negative");
+        }
+        else if (string.IsNullOrWhiteSpace(ob.Longitude)) Require("Observatory Longitude", ob.Longitude);
+        else Wrong("Observatory Longitude", $"\"{ob.Longitude}\" is not a valid number");
 
         // Parameters tab
         Require("Camera Type",                       et.CameraType);
@@ -1584,7 +1630,7 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("Filter",                            et.Filter);
         RequireNumeric("Filter Min Wavelength (nm)",  et.FilterMin);
         RequireNumeric("Filter Max Wavelength (nm)",  et.FilterMax);
-        Require("Pixel Scale (arcsec/px)",           et.PixelScale);
+        RequireNumeric("Pixel Scale (arcsec/px)",     et.PixelScale);
         Require("Target Star X,Y  (select on Image Analysis tab)",        et.TargetXY);
         Require("Comparison Star(s) X,Y  (select on Image Analysis tab)", et.CompXY);
 
@@ -1595,24 +1641,32 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("Host Star Name",                    et.HostStarName);
         RequireNumeric("Orbital Period",              et.OrbitalPeriod);
         RequireNumeric("Mid-Transit Time",            et.MidTransitTime);
+        if (!prerelease && !InitsReader.IsBjdTdb(et.MidTransitTimeStandard))
+            Wrong("Mid-Transit Time", $"it is in {et.MidTransitTimeStandard}, and EXOTIC 4.3.1 takes every time for BJD_TDB: enter it in BJD_TDB, or use the pre-release");
         // EXOTIC's NextAstro candidate auto-fill (Advanced: Ask / On) supplies these for a
         // candidate when they're blank, so they may be left empty then; EXOTIC asks (Ask) or
         // fills them (On). With Off they're required as before. A value that IS typed must
         // still be a number. Period, mid-transit time, host name and RA/Dec stay required:
         // NextAstro can't supply them.
-        bool estimatorFills = !string.Equals(_cfg.NextAstroCandidateEstimator, "Off", StringComparison.OrdinalIgnoreCase);
+        // A blank metallicity becomes 0. For a confirmed planet
+        // EXOTIC can supply Teff and log g only: without Rp/Rs it crashes, without a/Rs it stops,
+        // and a blank inclination becomes 0.
+        // EXOTIC 4.3.1 doesn't fill in anything.
+        bool estimatorFills = prerelease && !string.Equals(_cfg.NextAstroCandidateEstimator, "Off", StringComparison.OrdinalIgnoreCase);
+        bool planetFilled   = estimatorFills && new[] { et.RpRs, et.ARs, et.Inclination }.Any(string.IsNullOrWhiteSpace) &&
+            await et.IsCandidateAsync(planet => AppendLog($"Asking the NASA Exoplanet Archive whether {planet} is a confirmed planet…\n"));
         var leftForNextAstro = new List<string>();
-        void RequireNumericUnlessFilled(string label, string value)
+        void RequireNumericUnlessFilled(string label, string value, bool filled)
         {
-            if (estimatorFills && string.IsNullOrWhiteSpace(value)) { leftForNextAstro.Add(label); return; }
+            if (filled && string.IsNullOrWhiteSpace(value)) { leftForNextAstro.Add(label); return; }
             RequireNumeric(label, value);
         }
-        RequireNumericUnlessFilled("Rp/Rs",                       et.RpRs);
-        RequireNumericUnlessFilled("a/Rs",                        et.ARs);
-        RequireNumericUnlessFilled("Orbital Inclination",         et.Inclination);
-        RequireNumericUnlessFilled("Star Effective Temperature (Teff)", et.Teff);
-        RequireNumericUnlessFilled("Star Metallicity",            et.Metallicity);
-        RequireNumericUnlessFilled("Star Surface Gravity (log g)", et.Logg);
+        RequireNumericUnlessFilled("Rp/Rs",                       et.RpRs,        planetFilled);
+        RequireNumericUnlessFilled("a/Rs",                        et.ARs,         planetFilled);
+        RequireNumericUnlessFilled("Orbital Inclination",         et.Inclination, planetFilled);
+        RequireNumericUnlessFilled("Star Effective Temperature (Teff)", et.Teff,  estimatorFills);
+        RequireNumericUnlessFilled("Star Metallicity",            et.Metallicity, estimatorFills);
+        RequireNumericUnlessFilled("Star Surface Gravity (log g)", et.Logg,       estimatorFills);
 
         if (missing.Length == 0 && leftForNextAstro.Count > 0)
             SessionLogService.Write($"[Run] Left blank for EXOTIC's NextAstro candidate auto-fill " +
@@ -1629,11 +1683,12 @@ public partial class MainWindowViewModel : ViewModelBase
             }
             if (ShowErrorFunc is not null)
                 await ShowErrorFunc("Cannot Run EXOTIC",
-                    "The following required fields are empty:\n\n" + missing.ToString().TrimEnd() +
-                    "\n\nTip: Read FITS Header (Parameters tab) populates observation data and triggers a plate solve. Fetch from NEA populates planet and stellar parameters." +
+                    "These required fields are empty or need a correction:\n\n" + missing.ToString().TrimEnd() +
+                    "\n\nTip: Read FITS Header (Parameters tab) populates observation data and triggers a plate solve. Fetch from NEA populates planet and stellar parameters; " +
+                    "a value the archive doesn't have must come from the planet's discovery paper." +
                     (estimatorFills
                         ? "\n\nFor a candidate not in the archive, Rp/Rs, a/Rs, inclination, Teff, metallicity and log g may be left blank: EXOTIC's NextAstro candidate auto-fill supplies them. The period and mid-transit time must be entered."
-                        : "\n\nFor a candidate not in the archive, set NextAstro candidate auto-fill (Advanced settings) to Ask or On to let EXOTIC supply Rp/Rs, a/Rs, inclination, Teff, metallicity and log g."));
+                        : "\n\nFor a candidate not in the archive, the EXOTIC 4.3.2 pre-release can supply Rp/Rs, a/Rs, inclination, Teff, metallicity and log g: set NextAstro candidate auto-fill (Advanced settings) to Ask or On."));
             return;
         }
 
@@ -1644,7 +1699,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SessionLogService.Write($"[Run] Validation failed — suspicious Rp/Rs = {rprsCheck:G6} (expected 0.01–0.35)");
             if (_isAutomationRunning)
             {
-                SessionLogService.Write($"[Automation] Aborted — suspicious Rp/Rs value: {rprsCheck:G6}");
+                AbortAutomation($"suspicious Rp/Rs value: {rprsCheck:G6}");
                 return;
             }
             if (ShowErrorFunc is not null)
@@ -1679,29 +1734,6 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
 
-        // Resolve the ACTIVE environment's EXOTIC runtime ONCE, here, fresh for every run —
-        // and reuse this exact same resolution for the actual EXOTIC launch below. This used
-        // to be two independent lookups (a quick direct check here for the version, versus
-        // ExoticRuntimeService.ResolveAsync's own multi-tier fallback chain inside
-        // LaunchExoticAsync) that could genuinely disagree — the fallback chain can land on a
-        // different install than a plain direct check does, so the version used to name the
-        // Results folder wasn't guaranteed to be the version that actually ran. Resolving once
-        // and passing the result through removes that possibility entirely, and also fixes the
-        // older bug where the version was only probed once per session and went stale after
-        // switching between Stable and Pre-release environments.
-        var activeEnvForVersion  = _cfg.ExoticEnvironments.FirstOrDefault(e => e.Name == _cfg.ActiveEnvironmentName);
-        var pythonPathForVersion = !string.IsNullOrWhiteSpace(activeEnvForVersion?.PythonExePath)
-            ? activeEnvForVersion.PythonExePath
-            : _cfg.PythonExePath;
-        var resolvedRuntime = await ExoticRuntimeService.ResolveAsync(
-            pythonPathForVersion, _cfg.ExoticExePath, CancellationToken.None);
-        if (resolvedRuntime?.Version is not null)
-        {
-            _detectedExoticVersion = resolvedRuntime.Version;
-            Results.ExoticVersion  = $"EXOTIC {resolvedRuntime.Version}";
-        }
-
-        if (await IsAnotherNightAsync()) return;
 
         // ── Confirm excluded frames with the user ─────────────────────────────
         // (Asked before inits.json is written, so the EXOTIC-debayer staging below never
@@ -1757,12 +1789,11 @@ public partial class MainWindowViewModel : ViewModelBase
         if (!string.IsNullOrWhiteSpace(baseSaveDir))
         {
             runSaveDir = Path.Combine(baseSaveDir, BuildRunResultsDirName(baseSaveDir));
-            try { Directory.CreateDirectory(runSaveDir); }
-            catch
+            if (!await MakeResultsFolderAsync(runSaveDir, "Choose another Save Plots Directory on the Data tab."))
             {
                 ExoticDebayerService.Cleanup(_exoticDebayerPlan);
                 _exoticDebayerPlan = null;
-                throw;
+                return;
             }
             ob.SaveDir = runSaveDir;
             _saveDirs  = (originalSaveDir, runSaveDir);
@@ -1837,6 +1868,23 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>The user's own Save Plots folder, also while a run has its results folder in that field.</summary>
     private string OwnSaveDir => _saveDirs is { } dirs && Observation.SaveDir == dirs.Run ? dirs.Own : Observation.SaveDir;
+
+    /// <summary>Makes the folder for a run's results. When that isn't possible (a drive that isn't
+    /// connected, or a folder of another computer from an inits file), a message says so and the run
+    /// isn't started.</summary>
+    private async Task<bool> MakeResultsFolderAsync(string folder, string whatToDo)
+    {
+        try { Directory.CreateDirectory(folder); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            var why = $"the results folder {folder} can't be made: {ex.Message}";
+            if (_isAutomationRunning) { AbortAutomation(why); return false; }
+            SessionLogService.Write("[Run] Aborted — " + why);
+            if (ShowErrorFunc is not null)
+                await ShowErrorFunc("Cannot Run EXOTIC", $"The folder for the results can't be made:\n{folder}\n\n{ex.Message}\n\n{whatToDo}");
+            return false;
+        }
+    }
 
     // ── AAVSO output post-processing ──────────────────────────────────────────
 
@@ -2104,6 +2152,14 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
+    private bool AbortUnattendedRun()
+    {
+        if (!_isAutomationRunning) return false;
+        AbortAutomation("EXOTIC runtime could not be resolved automatically.");
+        _exoticCts = null;
+        return true;
+    }
+
     private async Task LaunchExoticAsync(string initsPath, bool isRetry = false, string mode = "-red",
         ExoticRuntime? preResolvedRuntime = null)
     {
@@ -2137,12 +2193,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (runtime is null)
         {
-            if (_isAutomationRunning)
-            {
-                SessionLogService.Write("[Automation] Aborted — EXOTIC runtime could not be resolved automatically.");
-                _exoticCts = null;
-                return;
-            }
+            if (AbortUnattendedRun()) return;
             if (BrowseExoticFunc is not null)
             {
                 var selectedPath = await BrowseExoticFunc("Locate python.exe or exotic.exe for the EXOTIC environment");
@@ -2204,6 +2255,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _sawLdtkTracebackFrame      = false;
         _exoticInputXY = _exoticCalculatedXY = null;
         _ldtkNetworkFailureDetected = false;
+        var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(runtime.Version);
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -2217,6 +2269,10 @@ public partial class MainWindowViewModel : ViewModelBase
         var log = new StringBuilder();
 
         AppendLog($"▶  {runtime.PythonExePath} -u -m exotic.exotic {mode} \"{initsPath}\"\n\n");
+        if (mode != "-pre")
+            foreach (var (kind, dir) in new[] { ("darks", Observation.DarksDir), ("flats", Observation.FlatsDir), ("bias frames", Observation.BiasDir) })
+                if (!string.IsNullOrWhiteSpace(dir) && !DebayerService.HasCalibrationFrames(dir, prerelease))
+                    AppendLog($"⚠  This run uses no {kind}: {(!prerelease && File.Exists(dir) ? "EXOTIC 4.3.1 takes a folder, not the file" : "there are no FITS files in")} {dir}\n\n");
 
         try
         {
@@ -2772,7 +2828,7 @@ public partial class MainWindowViewModel : ViewModelBase
         var reimportDir = Path.Combine(
             Path.GetDirectoryName(path) ?? InitsDefaultPath(),
             $"pre_import_{DateTime.Now:yyyyMMdd_HHmmss}");
-        Directory.CreateDirectory(reimportDir);
+        if (!await MakeResultsFolderAsync(reimportDir, "The results go next to the report: copy it to a folder you can write to, then import it again.")) return;
         ob.SaveDir = reimportDir;
         _saveDirs  = (originalSaveDir, reimportDir);
 

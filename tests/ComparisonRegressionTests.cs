@@ -7,8 +7,38 @@ using TransitLab.ViewModels;
 // TL_SOLVER_TEST_APP set it is the app that is closed while it solves: PlateSolveTests.PlayStandIn sees to
 // those two before anything in this file runs.
 
+if (args is ["-c", var code]) { if (code.Contains("__version__")) Console.Write(Environment.GetEnvironmentVariable("TL_TEST_EXOTIC_VERSION")); return; }
+
 // A failed check ends the program with its message and exit code 1, not as a crash that Windows reports.
 AppDomain.CurrentDomain.UnhandledException += (_, e) => { Console.Error.WriteLine(e.ExceptionObject); Environment.Exit(1); };
+
+// Waits for something that runs on the app's UI thread.
+static void Finish(Task task, Action? meanwhile = null, string what = "It", MainWindowViewModel? run = null, bool expectsPrompt = false)
+{
+    string Pending()
+    {
+        if (run is null) return "";
+        var process = (System.Diagnostics.Process?)typeof(MainWindowViewModel)
+            .GetField("_exoticProcess", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(run);
+        string state;
+        try { state = process is null ? "none" : process.HasExited ? "exited" : "alive"; }
+        catch (InvalidOperationException) { state = "unavailable"; }
+        var view = run.Results;
+        var question = view.IsPromptActive ? view.PromptLabel : "none";
+        return $"\nStand-in: {state}\nQuestion: {question}\nResults:\n" +
+               string.Join("\n", view.LogLines.Select(l => l.Text).Where(l => l.Length > 0).TakeLast(5));
+    }
+
+    for (var clock = System.Diagnostics.Stopwatch.StartNew(); !task.IsCompleted && clock.Elapsed.TotalSeconds < 30; Thread.Sleep(5))
+    {
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        if (!expectsPrompt && run?.Results.IsPromptActive == true)
+            throw new Exception($"{what}: unexpected question{Pending()}");
+        meanwhile?.Invoke();
+    }
+    if (!task.IsCompleted) throw new Exception($"{what}: still waiting after 30 seconds{Pending()}");
+    Check(task.IsCompletedSuccessfully, $"{what} ends ({task.Exception?.InnerException})");
+}
 
 static void Check(bool condition, string message)
 {
@@ -514,6 +544,163 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         }
         et.PixelScale = "0,63";
         Check((string?)Inits()["optional_info"]!["Pixel Scale (Ex: 5.21 arcsecs/pixel)"] == "0.63", "A decimal comma in the pixel scale");
+
+        // A candidate is a planet the archive doesn't have, whatever its name; without network
+        // EXOTIC's rule for names decides.
+        bool IsCandidate(string planet) { et.PlanetName = planet; return et.IsCandidateAsync().Result; }
+        int lists = 0;
+        var web = new CannedWeb(url =>
+        {
+            if (url.Contains("tran_flag = 1 AND default_flag = 1")) { lists++; return """[{"pl_name":"WASP-43 b"}]"""; }
+            return url.Contains("TOI-9999") ? "[]" : """[{"pl_name":"TIC 237913194 b"}]""";
+        }).InPlaceOf(typeof(NeaService));
+        Check(!IsCandidate("TIC 237913194 b") && web.Requests == 3 && !IsCandidate("tic 237913194 b ") && web.Requests == 3, $"A confirmed planet named TIC, asked about once: {web.Requests} requests");
+        Check(IsCandidate("TOI-9999 b"), "A planet the archive doesn't have");
+        new CannedWeb(_ => null).InPlaceOf(typeof(NeaService));
+        var logField = typeof(SessionLogService).GetField("_logPath", BindingFlags.Static | BindingFlags.NonPublic)!;
+        var before = logField.GetValue(null);
+        logField.SetValue(null, Path.Combine(work, "lookup.log"));
+        foreach (var (name, candidate) in new[] { ("TOI-1019.01", true), ("TIC 220432308", true), ("WASP-12 b", false), ("TOI-214 b", false),
+                                                  ("Field.1", false), ("a TIC 42", false), ("tic 42", true) })
+            Check(IsCandidate(name) == candidate, $"Without network {name} is a candidate: {candidate}");
+
+        Check(SessionLogService.ReadAll().Contains("Couldn't check whether \"tic 42\" is confirmed: No network"), "Log a failed candidate lookup");
+        logField.SetValue(null, before);
+        new CannedWeb(url => url.Contains("WASP-11 b") ? """[{"pl_name":"WASP-11 b"}]""" : "[]").InPlaceOf(typeof(NeaService));
+        Check(!IsCandidate("HAT-P-10 b"), "Look up the archive's name for HAT-P-10 b");
+        foreach (var table in new[] { "toi", "toi_targets", "ps" })
+        {
+            var cache = new CannedWeb(url => url.Contains("nextastro") ? """{"params":{"name":"TOI-1234.01","source":{"table":"TABLE"}}}""".Replace("TABLE", table) : null).InPlaceOf(typeof(NeaService));
+            et.PlanetName = "another";
+            IsCandidate("another");
+            bool candidate = table != "ps";
+            Check(IsCandidate("TOI-1234.01") == candidate, $"A {table} row is a candidate: {candidate}");
+            int requests = cache.Requests;
+            Check(et.IsCandidateAsync().Result == candidate && cache.Requests == requests, $"Remember the {table} answer before Lookup");
+            Finish(et.FetchFromNeaAsync());
+            requests = cache.Requests;
+            Check(et.IsCandidateAsync().Result == candidate && cache.Requests == requests, $"Lookup remembers the {table} answer");
+        }
+
+        // An exact miss still has to try EXOTIC's other spellings. Some names here are
+        // deliberately like observation phases, so the order of those tries matters.
+        const string listQuery = "tran_flag = 1 AND default_flag = 1";
+        const string names = """[{"pl_name":"WASP-43 b"},{"pl_name":"Xingress"},{"pl_name":"Xegress"},{"pl_name":"Kepler-10"}]""";
+        var lookup = new EquipmentTargetViewModel { PlanetName = "WASP-43b" };
+        bool asking = false, askedFirst = false;
+        new CannedWeb(url =>
+        {
+            if (!url.Contains(listQuery)) return "[]";
+            askedFirst = asking;
+            return names;
+        }).InPlaceOf(typeof(NeaService));
+        Finish(lookup.FetchFromNeaAsync());
+        Check(!lookup.IsCandidateAsync(_ => asking = true).Result && askedFirst, "Show the wait before asking for the list after Lookup");
+        foreach (var planet in new[] { "X ingress", "X egress", "night WASP-43 b", "WASP-43 b field" })
+        {
+            lookup.PlanetName = planet;
+            Check(!lookup.IsCandidateAsync().Result, $"The spellings include a listed planet for {planet}");
+        }
+        foreach (var planet in new[] { "WASP-44 b", "night X ingress", "night X egress", "X ingress egress", "night X INGRESS", "Kepler-10 b" })
+        {
+            lookup.PlanetName = planet;
+            Check(lookup.IsCandidateAsync().Result, $"The spellings include no listed planet for {planet}");
+        }
+
+        foreach (bool cancel in new[] { false, true })
+        {
+            var fresh = new EquipmentTargetViewModel { PlanetName = "TIC 42.01" };
+            int attempts = 0;
+            new CannedWeb(url =>
+            {
+                if (!url.Contains(listQuery)) return "[]";
+                if (++attempts > 1) return """[{"pl_name":"TIC 42.01"}]""";
+                if (cancel) throw new OperationCanceledException();
+                return null;
+            }).InPlaceOf(typeof(NeaService));
+            Check(fresh.IsCandidateAsync().Result && !fresh.IsCandidateAsync().Result && attempts == 2,
+                  $"Ask again after the first list request {(cancel ? "was cancelled" : "failed")}");
+        }
+
+        // What Save & Run asks for depends on the EXOTIC that will run: this program, playing one of each.
+        var self = Path.Combine(AppContext.BaseDirectory, "TransitLab.RegressionTests" + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        vmType.GetField("<Results>k__BackingField", fields)!.SetValue(mainVm, new ResultsViewModel());
+        string message = "";
+        mainVm.ShowErrorFunc = (_, text) => { message = text; return Task.CompletedTask; };
+        void AskedFor(string exotic, string planet, string[] expected, string[] not)
+        {
+            Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_VERSION", exotic);
+            config.PythonExePath = config.ExoticEnvironments.Count == 0 ? self : Path.Combine(work, "missing.exe");
+            message = "";
+            et.PlanetName = planet;
+            Finish((Task)vmType.GetMethod("SaveAndRunAsync", fields)!.Invoke(mainVm, ["-red"])!, what: $"Save & Run for {planet}", run: mainVm);   // stops here: there is no FITS folder
+            Check(message.Contains("• FITS Files Directory") && expected.All(message.Contains) && !not.Any(message.Contains), $"EXOTIC {exotic}, {planet}, asked for:\n{message}");
+        }
+        new CannedWeb(url => url.Contains("TOI-9999") ? "[]" : """[{"pl_name":"TIC 237913194 b"}]""").InPlaceOf(typeof(NeaService));
+        et.RpRs = et.ARs = et.Inclination = et.Teff = et.Logg = et.Metallicity = "";
+        et.SetMidTransitTime(("2454963.6568", "HJD_UTC", ""));
+        ob.Longitude = "110.88"; ob.Latitude = "31.68";
+        AskedFor("4.3.2.dev266+g139833d6b", "TOI-9999 b", ["110.88 needs its sign"], ["• Rp/Rs", "• a/Rs", "• Orbital Inclination", "• Star", "• Mid-Transit Time", "• Observatory Latitude"]);
+        AskedFor("4.3.2.dev266+g139833d6b", "TIC 237913194 b", ["• Rp/Rs", "• a/Rs", "• Orbital Inclination"], ["• Star", "• Mid-Transit Time"]);
+        AskedFor("4.3.1", "TOI-9999 b", ["• Rp/Rs", "• a/Rs", "• Orbital Inclination", "• Star Effective", "• Star Metallicity", "• Star Surface", "• Mid-Transit Time  (it is in HJD_UTC"], []);
+        et.SetMidTransitTime(("2454963.6568", "bjd-tdb", "")); ob.Longitude = "-110.88";
+        AskedFor("4.3.1", "TOI-9999 b", ["• Rp/Rs"], ["• Mid-Transit Time", "• Observatory Longitude"]);
+        var spellings = new CannedWeb(_ => "[]").InPlaceOf(typeof(NeaService));
+        string[] required = ["• Rp/Rs", "• a/Rs", "• Orbital Inclination"];
+        foreach (var name in new[] { "WASP-43b", "wasp 43 b", "WASP-43 b ingress", "night WASP-43 b field" })
+            AskedFor("v4.3.2", name, required, ["• Star Effective"]);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Check(mainVm.Results.GetLogText().Contains("Asking the NASA Exoplanet Archive whether WASP-43b is a confirmed planet…"), "Show the wait for the archive");
+        mainVm.Results.ClearLog();
+        AskedFor("4.3.2", "night WASP-43 b field", required, []);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Check(!mainVm.Results.GetLogText().Contains("Asking the NASA") && lists == 1 && spellings.Requests == 4, "One list, no query or message for the remembered answer");
+        et.PlanetName = "WASP-43b";
+        Finish(et.FetchFromNeaAsync());
+        int afterLookup = spellings.Requests;
+        Check(!et.IsCandidateAsync().Result && spellings.Requests == afterLookup, "An exact miss still checks the spellings without another exact request");
+        AskedFor("4.3.2", "TOI-9999.01", ["may be left blank", "period and mid-transit time must be entered"], required);
+        config.NextAstroCandidateEstimator = "Off";
+        AskedFor("4.3.2", "TOI-9999.01", [.. required, "• Star Effective", "• Star Metallicity", "• Star Surface", "4.3.2 pre-release", "Ask or On"], []);
+        config.NextAstroCandidateEstimator = "Ask";
+        et.RpRs = "wrong"; et.PixelScale = "5 arcsec";
+        ob.Latitude = ob.Longitude = "";
+        AskedFor("4.3.2", "TOI-9999.01", ["• Observatory Latitude", "• Observatory Longitude"], ["needs its sign", "(\"\" is not"]);
+        ob.Latitude = "-90:00:01"; ob.Longitude = "+249";
+        AskedFor("4.3.2", "TOI-9999.01", ["\"wrong\" is not a valid number", "\"5 arcsec\" is not a valid number", "-90:00:01 is outside -90 to +90", "+249 is outside -180 to +180: west is negative"], []);
+        ob.Latitude = "+91"; ob.Longitude = "-180 00 01";
+        AskedFor("4.3.2", "TOI-9999.01", ["+91 is outside", "-180 00 01 is outside"], []);
+        ob.Latitude = "90:00:00"; ob.Longitude = "-180 00 00";
+        et.SetMidTransitTime(("2454963.6568", "BJD_TT", ""));
+        AskedFor("4.3.1", "TOI-9999.01", ["• a/Rs"], ["• Observatory Latitude", "• Observatory Longitude", "• Mid-Transit Time"]);
+        Check((string?)Inits()["user_info"]!["Obs. Longitude"] == "-180" && (string?)Inits()["user_info"]!["Obs. Latitude"] == "+90",
+              "The run gets the limits in signed decimal degrees");
+        foreach (var value in new[] { "+33'51'00", "33.85 N", "1e999", "- 33.85", "+33 51 60", "+-33 51 00" })
+        {
+            ob.Latitude = ob.Longitude = value;
+            AskedFor("4.3.1", "TOI-9999.01", [$"Observatory Latitude  (\"{value}\" is not a valid number)",
+                                              $"Observatory Longitude  (\"{value}\" is not a valid number)"], []);
+            ui = Inits()["user_info"]!;
+            Check((string?)ui["Obs. Latitude"] == value && (string?)ui["Obs. Longitude"] == value, $"An unreadable site stays as typed: {value}");
+        }
+        foreach (var value in new[] { "33:51:00", "33 51", "+33\u00A051\u00A000", "+33\u202F51\u202F00" })
+        {
+            ob.Latitude = value;
+            ob.Longitude = InitsReader.HasSign(value) ? value : "+" + value;
+            AskedFor("4.3.1", "TOI-9999.01", ["• a/Rs"], ["• Observatory Latitude", "• Observatory Longitude"]);
+            ui = Inits()["user_info"]!;
+            Check((string?)ui["Obs. Latitude"] == "+33.85" && (string?)ui["Obs. Longitude"] == "+33.85", $"The run reads the same degrees it writes: {value}");
+        }
+        ob.Longitude = "33:51:00";
+        AskedFor("4.3.1", "TOI-9999.01", ["33:51:00 needs its sign"], ["• Observatory Latitude", "Observatory Longitude  (\"33:51:00\" is not a valid number)"]);
+        ob.Longitude = "-110.88";
+        et.RpRs = et.PixelScale = "";
+        config.ExoticEnvironments.Add(new ExoticEnvironment { Name = config.ActiveEnvironmentName, PythonExePath = self });
+        AskedFor("4.3.2.dev55", "TOI-9999.01", ["may be left blank"], required);
+        Check(mainVm.Results.ExoticVersion == "EXOTIC 4.3.2.dev55", "Display the active environment's version");
+        config.ExoticEnvironments.Clear();
+        AskedFor("", "TOI-9999.01", required, ["may be left blank"]);
+        versionField.SetValue(mainVm, "4.3.2.dev266+g139833d6b.d20261223");
 
         ob.Latitude = "-33.85"; ob.Longitude = "151.2"; ob.Elevation = "10";
         Check((string?)Inits()["user_info"]!["Obs. Latitude"] == "-33.85", "The form's site for everything else");
