@@ -4,7 +4,7 @@
              x:DataType="vm:TipOfDayViewModel"
              x:Class="TransitLab.Views.TipOfDayView">
 
-    <StackPanel Margin="28,22,28,20" Spacing="14" MinWidth="420">
+    <StackPanel Margin="16,12,16,12" Spacing="8" MinWidth="420">
 
         <!-- Counter -->
         <TextBlock Text="{Binding TipCounter}"
@@ -27,7 +27,7 @@
         <!-- Navigation -->
         <StackPanel Orientation="Horizontal"
                     HorizontalAlignment="Center"
-                    Spacing="16">
+                    Spacing="10">
             <Button Classes="toolbar" Content="← Previous"
                     Command="{Binding PreviousCommand}"/>
             <Button Classes="toolbar" Content="Next →"

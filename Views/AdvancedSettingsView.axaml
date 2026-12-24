@@ -9,21 +9,21 @@
     <DockPanel Margin="0">
 
         <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BrushSep}" BorderThickness="0,1,0,0"
-                Padding="28,12,28,14">
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="10">
+                Padding="16,8,16,10">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                 <Button Content="Cancel" Command="{Binding CancelCommand}" MinWidth="80"/>
                 <Button Content="Save" Classes="primary" Command="{Binding SaveCommand}" MinWidth="80"/>
             </StackPanel>
         </Border>
 
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="28,20,28,20" Spacing="14">
+            <StackPanel Margin="16,12,16,12" Spacing="8">
 
                 <TextBlock Text="{Binding PrereleaseOnlyNote}" Classes="hint" TextWrapping="Wrap"/>
 
                 <!-- ══ Comparison stars ══════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Comparison stars" Classes="h2" FontSize="13"/>
+                <TextBlock Text="Comparison stars" Classes="h2"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -70,7 +70,7 @@
 
                 <!-- ══ Calibration ═══════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Calibration" Classes="h2" FontSize="13"/>
+                <TextBlock Text="Calibration" Classes="h2"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -118,7 +118,7 @@
 
                 <!-- ══ Fitting ═══════════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Fitting" Classes="h2" FontSize="13"/>
+                <TextBlock Text="Fitting" Classes="h2"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -162,7 +162,7 @@
 
                 <!-- ══ Performance ═══════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Performance" Classes="h2" FontSize="13"/>
+                <TextBlock Text="Performance" Classes="h2"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">
@@ -203,7 +203,7 @@
 
                 <!-- ══ Other ═════════════════════════════════════════════════════ -->
                 <Rectangle Height="1" Fill="{StaticResource BrushSep}"/>
-                <TextBlock Text="Other" Classes="h2" FontSize="13"/>
+                <TextBlock Text="Other" Classes="h2"/>
 
                 <Grid ColumnDefinitions="*,8,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8">

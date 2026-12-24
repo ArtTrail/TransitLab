@@ -5,11 +5,11 @@
              x:DataType="views:AboutView">
 
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-    <Border Padding="36,28,36,28">
+    <Border Padding="20,14,20,14">
         <StackPanel Spacing="0">
 
             <Image Source="avares://TransitLab/Assets/TransitLab_logo.png" Width="120" Height="120"
-                   HorizontalAlignment="Center" Margin="0,0,0,12"/>
+                   HorizontalAlignment="Center" Margin="0,0,0,8"/>
 
             <!-- App name + version -->
             <TextBlock Classes="title"
@@ -29,7 +29,7 @@
             <!-- Separator -->
             <Rectangle Height="1"
                        Fill="{StaticResource BrushSep}"
-                       Margin="0,18,0,18"/>
+                       Margin="0,10,0,10"/>
 
             <!-- Author -->
             <TextBlock Text="Author"
@@ -58,13 +58,13 @@
             <!-- Separator -->
             <Rectangle Height="1"
                        Fill="{StaticResource BrushSep}"
-                       Margin="0,18,0,18"/>
+                       Margin="0,10,0,10"/>
 
             <!-- Acknowledgements -->
             <TextBlock Text="Acknowledgements"
                        FontWeight="SemiBold"
                        HorizontalAlignment="Center"
-                       Margin="0,0,0,12"/>
+                       Margin="0,0,0,8"/>
 
             <!-- EXOTIC -->
             <TextBlock TextWrapping="Wrap"
@@ -153,7 +153,7 @@
             <!-- Separator -->
             <Rectangle Height="1"
                        Fill="{StaticResource BrushSep}"
-                       Margin="0,18,0,18"/>
+                       Margin="0,10,0,10"/>
 
             <!-- License -->
             <TextBlock Text="License"

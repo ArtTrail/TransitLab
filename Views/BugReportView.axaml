@@ -4,8 +4,8 @@
              x:Class="TransitLab.Views.BugReportView"
              x:DataType="vm:BugReportViewModel">
 
-    <Border Padding="28,22,28,22">
-        <StackPanel Spacing="14">
+    <Border Padding="16,12,16,12">
+        <StackPanel Spacing="8">
 
             <!-- Note -->
             <TextBlock Classes="hint"
@@ -61,7 +61,7 @@
             </StackPanel>
 
             <!-- Auto-filled info -->
-            <StackPanel Orientation="Horizontal" Spacing="20">
+            <StackPanel Orientation="Horizontal" Spacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <TextBlock Classes="hint" Text="Version:"/>
                     <TextBlock Classes="hint" Text="{Binding Version}" FontWeight="SemiBold"/>

@@ -458,6 +458,13 @@ public partial class MainWindow : Window
         Window? win = null;
         vm.Automation.BrowseFolderFunc = BrowseAutomationFolderAsync;
         vm.Automation.CloseCallback    = () => win?.Close();
+        var (origFolder, origStart)    = (vm.Automation.MonitorFolder, vm.Automation.StartTime);
+        vm.Automation.CancelCallback   = () =>
+        {
+            vm.Automation.MonitorFolder = origFolder;
+            vm.Automation.StartTime     = origStart;
+            win?.Close();
+        };
 
         win = new Window
         {

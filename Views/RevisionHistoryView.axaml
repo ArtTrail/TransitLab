@@ -11,10 +11,10 @@
     <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
 
-        <ItemsControl x:Name="VersionsList" Margin="32,20,32,24">
+        <ItemsControl x:Name="VersionsList" Margin="16,12,16,12">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                    <StackPanel Spacing="6" Margin="0,0,0,12">
+                    <StackPanel Spacing="4" Margin="0,0,0,8">
                         <TextBlock Classes="h2" Text="{Binding Header}" Margin="0,0,0,4"/>
                         <ItemsControl ItemsSource="{Binding Bullets}">
                             <ItemsControl.ItemsPanel>

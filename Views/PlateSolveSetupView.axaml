@@ -9,10 +9,12 @@
         <!-- ── Save / Close: outside the scrolling area, always visible ── -->
         <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource BrushSep}" BorderThickness="0,1,0,0">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8" Margin="16,8,16,10">
+                <Button Content="Cancel"
+                        Command="{Binding CloseCommand}"
+                        MinWidth="80"/>
                 <Button Classes="primary" Content="Save"
-                        Command="{Binding SaveCommand}"/>
-                <Button Classes="toolbar" Content="Close"
-                        Command="{Binding CloseCommand}"/>
+                        Command="{Binding SaveCommand}"
+                        MinWidth="80"/>
             </StackPanel>
         </Border>
 

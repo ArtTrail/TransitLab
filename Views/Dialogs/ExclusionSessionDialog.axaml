@@ -14,11 +14,11 @@
 
         <!-- ── Header ─────────────────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top"
-                Padding="14,10,14,8"
+                Padding="10,8,10,8"
                 Background="{StaticResource BrushBg2}"
                 BorderBrush="{StaticResource BrushSep}"
                 BorderThickness="0,0,0,1">
-            <StackPanel Orientation="Horizontal" Spacing="12">
+            <StackPanel Orientation="Horizontal" Spacing="8">
                 <TextBlock Classes="h2" Text="Restore Excluded Files" VerticalAlignment="Center"/>
                 <TextBlock Classes="hint"
                            Text="Select sessions, then choose an action below."
@@ -43,8 +43,8 @@
                 <!-- Button row -->
                 <WrapPanel Grid.Row="1" Orientation="Horizontal" ItemHeight="32">
                     <Button Classes="toolbar" Content="Select All"  Command="{Binding SelectAllCommand}"  Margin="0,0,6,0"/>
-                    <Button Classes="toolbar" Content="Select None" Command="{Binding SelectNoneCommand}" Margin="0,0,12,0"/>
-                    <Rectangle Width="1" Height="24" Fill="{StaticResource BrushSep}" Margin="0,0,12,0"/>
+                    <Button Classes="toolbar" Content="Select None" Command="{Binding SelectNoneCommand}" Margin="0,0,8,0"/>
+                    <Rectangle Width="1" Height="24" Fill="{StaticResource BrushSep}" Margin="0,0,8,0"/>
                     <Button Classes="primary"
                             Content="Restore Selected"
                             Command="{Binding RestoreSelectedCommand}"
@@ -52,12 +52,12 @@
                     <Button Classes="toolbar"
                             Content="{Binding DeleteLabel}"
                             Command="{Binding DeleteSelectedFilesCommand}"
-                            Margin="0,0,12,0"/>
-                    <Rectangle Width="1" Height="24" Fill="{StaticResource BrushSep}" Margin="0,0,12,0"/>
+                            Margin="0,0,8,0"/>
+                    <Rectangle Width="1" Height="24" Fill="{StaticResource BrushSep}" Margin="0,0,8,0"/>
                     <Button Classes="toolbar"
                             Content="{Binding ClearLabel}"
                             Command="{Binding ClearListCommand}"
-                            Margin="0,0,12,0"/>
+                            Margin="0,0,8,0"/>
                     <Button Classes="toolbar"
                             Content="Close"
                             Click="OnCloseClick"/>

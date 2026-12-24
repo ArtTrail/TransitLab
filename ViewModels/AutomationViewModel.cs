@@ -26,9 +26,18 @@ public partial class AutomationViewModel : ViewModelBase
     public Func<Task<string?>>? BrowseFolderFunc { get; set; }
     public Func<Task>?          RunSequenceFunc  { get; set; }
     public Action?              CloseCallback    { get; set; }
+    /// <summary>Puts the folder and start time back as they were when the window opened, then closes it.</summary>
+    public Action?              CancelCallback   { get; set; }
 
     [RelayCommand]
-    private void CloseSettings() => CloseCallback?.Invoke();
+    private void SaveSettings() => CloseCallback?.Invoke();   // the window's Closing handler saves the config
+
+    [RelayCommand]
+    private void CancelSettings()
+    {
+        if (CancelCallback is not null) CancelCallback();
+        else CloseCallback?.Invoke();
+    }
 
     // ── Background monitoring ─────────────────────────────────────────────────
     private CancellationTokenSource? _cts;

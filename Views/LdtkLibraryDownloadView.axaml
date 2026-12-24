@@ -4,7 +4,7 @@
              x:DataType="vm:LdtkLibraryDownloadViewModel"
              x:Class="TransitLab.Views.LdtkLibraryDownloadView">
 
-    <DockPanel Margin="16,14,16,14">
+    <DockPanel Margin="16,12,16,12">
 
         <TextBlock DockPanel.Dock="Top"
                    Text="{Binding HeadlineText}"
@@ -14,7 +14,7 @@
         <!-- Confirm panel — shown after the mirror crawl reports the size -->
         <StackPanel DockPanel.Dock="Top"
                     IsVisible="{Binding IsConfirmVisible}"
-                    Spacing="14" Margin="0,0,0,10">
+                    Spacing="8" Margin="0,0,0,8">
             <TextBlock Text="{Binding ConfirmText}" TextWrapping="Wrap"/>
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
                 <Button Content="Cancel" Command="{Binding CancelConfirmCommand}" MinWidth="80"/>

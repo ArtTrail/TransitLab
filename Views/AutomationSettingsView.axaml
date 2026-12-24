@@ -4,7 +4,7 @@
              x:DataType="vm:AutomationViewModel"
              x:Class="TransitLab.Views.AutomationSettingsView">
 
-    <StackPanel Margin="28,24,28,20" Spacing="16" MinWidth="560">
+    <StackPanel Margin="16,12,16,12" Spacing="8" MinWidth="560">
 
         <!-- Description -->
         <TextBlock Text="Set a folder and start time — TransitLab will run the full reduction pipeline automatically at the scheduled time."
@@ -76,10 +76,18 @@
 
         <Rectangle Height="1" Fill="{StaticResource BrushSep}" Margin="0,4,0,0"/>
 
-        <Button Content="Close"
-                Command="{Binding CloseSettingsCommand}"
-                HorizontalAlignment="Right"
-                MinWidth="80"/>
+        <!-- Buttons -->
+        <StackPanel Orientation="Horizontal"
+                    HorizontalAlignment="Right"
+                    Spacing="8">
+            <Button Content="Cancel"
+                    Command="{Binding CancelSettingsCommand}"
+                    MinWidth="80"/>
+            <Button Content="Save"
+                    Classes="primary"
+                    Command="{Binding SaveSettingsCommand}"
+                    MinWidth="80"/>
+        </StackPanel>
 
     </StackPanel>
 

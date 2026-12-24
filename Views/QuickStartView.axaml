@@ -5,12 +5,12 @@
     <ScrollViewer HorizontalScrollBarVisibility="Disabled"
                   VerticalScrollBarVisibility="Auto">
 
-        <StackPanel Spacing="0" Margin="36,24,36,28">
+        <StackPanel Spacing="0" Margin="20,14,20,16">
 
             <TextBlock Classes="title" Text="Quick Start" HorizontalAlignment="Left" Margin="0,0,0,6"/>
             <TextBlock TextWrapping="Wrap" Classes="hint"
                        Text="Follow these steps in order. Most fields are filled automatically — click the bold buttons to let TransitLab do the work."
-                       Margin="0,0,0,20"/>
+                       Margin="0,0,0,12"/>
 
             <!-- Step 1 -->
             <TextBlock Classes="h2" Text="Step 1 — Set your FITS directory  (Data tab)" Margin="0,0,0,6"/>
