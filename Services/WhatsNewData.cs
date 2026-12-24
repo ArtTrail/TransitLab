@@ -20,7 +20,7 @@ public static class WhatsNewData
             "New look: a more compact, cleaner layout",
             "Fits a 1366×768 screen",
             "Reads compressed .fz frames",
-            "StarFix: faster, and more accurate positions",
+            "StarFix: faster, more accurate positions (requires StarFix 2.0.0)",
             "Help → Support: email and the Exoplanet Watch Slack",
             "Fallback plate solver: if one solver fails, the other tries",
             "Automatic update check for the EXOTIC 4.3.2 pre-release (dev)",
