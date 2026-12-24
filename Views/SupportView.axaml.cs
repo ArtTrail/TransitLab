@@ -24,9 +24,6 @@ public partial class SupportView : UserControl
 
     private void OnFeedbackClick(object? sender, RoutedEventArgs e) => OpenFeedback?.Invoke();
 
-    private void OnEmailClick(object? sender, RoutedEventArgs e) =>
-        Open($"mailto:{SupportEmail}?subject={Uri.EscapeDataString($"TransitLab {AppInfo.Version} support")}");
-
     private void OnSlackClick(object? sender, RoutedEventArgs e) => Open(SlackInviteUrl);
 
     private async void OnCopyEmailClick(object? sender, RoutedEventArgs e)

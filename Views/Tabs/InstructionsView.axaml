@@ -255,7 +255,7 @@
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="User Guide  — opens this window."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Revision History  — shows what changed in each version."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Check for Updates  — manually checks for a newer version of TransitLab. If an update is available, a banner appears at the top of the window with Download and Skip options. TransitLab also checks automatically each time it starts."/>
-            <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Support  — how to get help: the support email address (click it to start a message, or Copy it), and a link to join the Exoplanet Watch Slack, where the #exotic channel is the place to ask about EXOTIC and TransitLab reductions."/>
+            <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Support  — how to get help: the support email address (Copy it and paste it into your own email app), and a link to join the Exoplanet Watch Slack, where the #exotic channel is the place to ask about EXOTIC and TransitLab reductions."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Submit Feedback  — opens the feedback form to submit a bug report or feature request (see section 13)."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,8" Text="About TransitLab  — version, author, acknowledgements, and release-of-liability notice."/>
 

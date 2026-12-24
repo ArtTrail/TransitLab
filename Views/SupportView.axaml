@@ -28,11 +28,9 @@
                    Text="Two ways to get help with TransitLab. When you write about a problem, attach the diagnostics log (Tools → Diagnostics → Save Log)."/>
 
         <TextBlock Classes="h2" Text="Email" Margin="0,10,0,0"/>
+        <TextBlock TextWrapping="Wrap" Classes="hint" Text="Copy the address and paste it into your own email app."/>
         <WrapPanel Orientation="Horizontal">
-            <Button Classes="link" x:Name="EmailLink" Click="OnEmailClick" Margin="0,0,12,0"
-                    ToolTip.Tip="Open a new message in your email app">
-                <TextBlock Text="art.trail@icloud.com" TextDecorations="Underline" Foreground="{Binding $parent[Button].Foreground}"/>
-            </Button>
+            <SelectableTextBlock Text="art.trail@icloud.com" VerticalAlignment="Center" Margin="0,0,12,0"/>
             <Button x:Name="CopyEmailButton" Content="Copy" Click="OnCopyEmailClick" VerticalAlignment="Center"
                     ToolTip.Tip="Copy the address to the clipboard"/>
             <TextBlock x:Name="CopiedText" Classes="ok" Text="✓ Copied" VerticalAlignment="Center" Margin="8,0,0,0" IsVisible="False"/>
