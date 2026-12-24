@@ -693,6 +693,8 @@ finally
 
 // Issue #100: Archive — naming, and a real archive / verify / delete round trip in a temp folder.
 {
+    Check(ArchiveService.BuildName("{Target}_{Date}_{Filters}", "HAT-P-37 b", "2026-12-19", ["V", "SR"], 120, "12_20_2026") == "HAT-P-37 b_2026-12-19_V-SR",
+          "archive: {Date} token");
     Check(ArchiveService.BuildName("{Target}_{Night}_{Filters}", "HAT-P-37 b", "2026-12-19", ["V", "SR"], 120, "12_20_2026") == "HAT-P-37 b_2026-12-19_V-SR",
           "archive: name from the pattern");
     Check(ArchiveService.BuildName("{Target}:{Frames}", "a/b", "", [], 7, "") == "a_b_7", "archive: characters not allowed in a file name become _");

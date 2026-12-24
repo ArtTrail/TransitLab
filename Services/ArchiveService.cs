@@ -112,8 +112,8 @@ public static class ArchiveService
 
     // ── naming ─────────────────────────────────────────────────────────────────────────
 
-    public const string DefaultPattern = "{Target}_{Night}";
-    public static readonly string[] Tokens = ["{Target}", "{Night}", "{Filters}", "{Frames}", "{Folder}", "{Today}"];
+    public const string DefaultPattern = "{Target}_{Date}";
+    public static readonly string[] Tokens = ["{Target}", "{Date}", "{Filters}", "{Frames}", "{Folder}", "{Today}"];
 
     /// <summary>The archive name from the pattern; characters not allowed in a file name become "_".</summary>
     public static string BuildName(string pattern, string target, string night, IReadOnlyList<string> filters, int frames, string folder)
@@ -121,7 +121,8 @@ public static class ArchiveService
         if (string.IsNullOrWhiteSpace(pattern)) pattern = DefaultPattern;
         var name = pattern
             .Replace("{Target}", target, StringComparison.OrdinalIgnoreCase)
-            .Replace("{Night}", night, StringComparison.OrdinalIgnoreCase)
+            .Replace("{Date}", night, StringComparison.OrdinalIgnoreCase)
+            .Replace("{Night}", night, StringComparison.OrdinalIgnoreCase)   // the token's earlier name
             .Replace("{Filters}", string.Join("-", filters), StringComparison.OrdinalIgnoreCase)
             .Replace("{Frames}", frames.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
             .Replace("{Folder}", folder, StringComparison.OrdinalIgnoreCase)
@@ -260,7 +261,7 @@ public static class ArchiveService
             manifest.AppendLine($"# Created {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv)} by {appName}");
             manifest.AppendLine($"# Source: {src}");
             manifest.AppendLine($"# Target: {target}");
-            manifest.AppendLine($"# Night (evening date): {night}");
+            manifest.AppendLine($"# Date (evening): {night}");
             manifest.AppendLine($"# Frames: {scan.Frames.Count} in {Path.GetFileName(zipFinal)} (verified: size and SHA-256 of every frame)");
             manifest.AppendLine($"# Other files: {scan.Others.Count}, copied beside the zip (verified the same way)");
             manifest.AppendLine("Where,Path,Bytes,SHA256");

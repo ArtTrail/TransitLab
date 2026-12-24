@@ -95,7 +95,9 @@ public partial class ArchiveViewModel : ObservableObject
     {
         _cfg = cfg;
         _loading = true;
-        Pattern = string.IsNullOrWhiteSpace(cfg.ArchivePattern) ? ArchiveService.DefaultPattern : cfg.ArchivePattern;
+        // {Night} was the date token's first name; show it as {Date} ({Night} still works in BuildName).
+        Pattern = string.IsNullOrWhiteSpace(cfg.ArchivePattern) ? ArchiveService.DefaultPattern
+                : System.Text.RegularExpressions.Regex.Replace(cfg.ArchivePattern, @"\{Night\}", "{Date}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         OriginalsMode = cfg.ArchiveOriginals is >= 0 and <= 2 ? cfg.ArchiveOriginals : 0;
         foreach (var r in cfg.ArchiveRows ?? [])
             AddRowInternal(new ArchiveRow { Loading = true, Use = r.Use, Source = r.Source, Target = r.Target, Night = r.Night, ArchiveFolder = r.ArchiveFolder });
@@ -178,7 +180,7 @@ public partial class ArchiveViewModel : ObservableObject
         parts.Add($"{s.Frames.Count} frame(s){(s.Filters.Count > 0 ? $" ({string.Join(", ", s.Filters)})" : "")} + {s.Others.Count} other file(s), {ArchiveService.FormatBytes(s.FrameBytes + s.OtherBytes)}");
         if (s.Frames.Count == 0) parts.Add("⚠ no FITS frames: only the other files would be copied");
         if (s.MixedTargets) parts.Add($"⚠ the frames name more than one target ({string.Join(", ", s.TargetNames.Take(4))})");
-        if (s.Night is null) parts.Add("⚠ no DATE-OBS in the frames: Night is from the folder name, check it (folder dates are often the morning date)");
+        if (s.Night is null) parts.Add("⚠ no DATE-OBS in the frames: Date is from the folder name, check it (folder dates are often the morning date)");
         if (r.NameClash) parts.Add("⚠ another row has the same archive name");
         return string.Join("   ·   ", parts);
     }
@@ -274,8 +276,8 @@ public partial class ArchiveViewModel : ObservableObject
             string arc = Path.TrimEndingDirectorySeparator(Path.GetFullPath(r.ArchiveFolder.Trim()));
             if (IsInside(arc, src) || IsInside(src, arc))
             { Status = $"⚠  {r.Name}: the archive folder can't be inside the source folder (or the other way round)."; return; }
-            if (r.Target.Trim().Length == 0 || r.Night.Trim().Length == 0) { Status = $"⚠  {r.Source}: Target and Night are needed for the name."; return; }
-            if (r.NameClash) { Status = $"⚠  Two rows would make the same archive ({r.Name}). Change a Target, Night or the filename standard."; return; }
+            if (r.Target.Trim().Length == 0 || r.Night.Trim().Length == 0) { Status = $"⚠  {r.Source}: Target and Date are needed for the name."; return; }
+            if (r.NameClash) { Status = $"⚠  Two rows would make the same archive ({r.Name}). Change a Target, Date or the filename standard."; return; }
         }
 
         IsRunning = true;

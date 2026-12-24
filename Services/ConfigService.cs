@@ -236,7 +236,7 @@ public class AppConfig
     public string    ExoticPrereleaseDismissedSha       { get; set; } = "";
     // Issue #100: the Archive tab — rows, filename standard, and what to do with originals (0 ask, 1 delete, 2 keep).
     public List<ArchiveRowConfig>? ArchiveRows { get; set; }
-    public string ArchivePattern { get; set; } = "{Target}_{Night}";
+    public string ArchivePattern { get; set; } = "{Target}_{Date}";
     public int    ArchiveOriginals { get; set; } = 0;
 }
 

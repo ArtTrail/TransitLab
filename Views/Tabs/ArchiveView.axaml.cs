@@ -28,10 +28,10 @@ public partial class ArchiveView : UserControl
         "5. Only then asks whether to delete the originals. Only files that were archived are deleted.\n" +
         "A row that fails or is cancelled removes what it wrote and never touches the originals.\n\n" +
         "THE ARCHIVE: Archive folder \\ Name \\ (the zip, the results, the manifest).\n\n" +
-        "TARGET AND NIGHT are filled in from the frames when you choose the folder: Target from their OBJECT header (the most common one; " +
-        "otherwise the parent folder's name), Night from their DATE-OBS as the evening date (a folder named 12_20_2026 usually holds the " +
+        "TARGET AND DATE are filled in from the frames when you choose the folder: Target from their OBJECT header (the most common one; " +
+        "otherwise the parent folder's name), Date from their DATE-OBS as the evening date (a folder named 12_20_2026 usually holds the " +
         "night of 12/19). Both can be edited.\n\n" +
-        "FILENAME STANDARD: a pattern for the archive's name, from {Target}, {Night} (yyyy-MM-dd), {Filters} (e.g. V-SR-SI), {Frames} " +
+        "FILENAME STANDARD: a pattern for the archive's name, from {Target}, {Date} (yyyy-MM-dd), {Filters} (e.g. V-SR-SI), {Frames} " +
         "(number of frames), {Folder} (the source folder's name) and {Today}. The preview under each row shows the result.\n\n" +
         "If an archive of that name already exists you choose: Replace, Save as _2, or Skip.\n\n" +
         "VariLab has the same tab, so a target archived by either app looks the same.";

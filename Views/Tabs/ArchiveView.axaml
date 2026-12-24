@@ -27,7 +27,7 @@
                 <Grid ColumnDefinitions="Auto,10,Auto,16,*">
                     <TextBlock Grid.Column="0" Text="Filename standard" VerticalAlignment="Center"/>
                     <TextBox Grid.Column="2" Text="{Binding Pattern}" IsEnabled="{Binding CanEdit}" MaxWidth="520" HorizontalAlignment="Left" MinWidth="300"
-                             ToolTip.Tip="The archive's name. Tokens: {Target} {Night} {Filters} {Frames} {Folder} {Today}. Example: {Target}_{Night}_{Filters}"/>
+                             ToolTip.Tip="The archive's name. Tokens: {Target} {Date} {Filters} {Frames} {Folder} {Today}. Example: {Target}_{Date}_{Filters}"/>
                     <TextBlock Grid.Column="4" Text="{Binding TokensHint}" Classes="hint" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </Grid>
 
@@ -39,7 +39,7 @@
                     <TextBlock Grid.Column="0" Text="Use" Classes="hint" HorizontalAlignment="Center"/>
                     <TextBlock Grid.Column="2" Text="Target's folder (frames and results)" Classes="hint"/>
                     <TextBlock Grid.Column="3" Text="Target" Classes="hint" Margin="6,0,0,0" ToolTip.Tip="From the frames' OBJECT header (the most common one), else the parent folder's name. Editable."/>
-                    <TextBlock Grid.Column="4" Text="Night (evening)" Classes="hint" Margin="6,0,0,0" MinWidth="112"
+                    <TextBlock Grid.Column="4" Text="Date (evening)" Classes="hint" Margin="6,0,0,0" MinWidth="112"
                                ToolTip.Tip="The evening date, yyyy-MM-dd, from the frames' DATE-OBS (UT minus 12 h). Editable."/>
                     <TextBlock Grid.Column="5" Text="Archive folder" Classes="hint" Margin="6,0,0,0"/>
                 </Grid>
