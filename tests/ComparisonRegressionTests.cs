@@ -741,8 +741,10 @@ finally
             Check(fz is not null && fz.CompressedLength == fz.Length, "archive: .fz frames are stored without compression");
         }
         Check(ArchiveService.FindArchived(night, Path.Combine(root, "archive")) == name, "archive: found again by its manifest");
-        var (del, changed, kept, failed) = ArchiveService.DeleteOriginals(night, res.ArchivedFiles);
-        Check(del == 3 && changed == 0 && kept == 0 && failed == 0 && !Directory.Exists(night), "archive: deleting the originals removes exactly the archived files");
+        var marked = ArchiveService.MarkArchivedAsync(night).GetAwaiter().GetResult();
+        Check(!Directory.Exists(night) && Path.GetFileName(marked) == ArchiveService.MarkPrefix + Path.GetFileName(night) && Directory.GetFiles(marked, "*", SearchOption.AllDirectories).Length == 3,
+              "archive: the source folder is renamed ARCHIVED_, with every file still in it");
+        Check(ArchiveService.IsMarked(marked) && ArchiveService.IsMarked(Path.Combine(marked, "sub")) && !ArchiveService.IsMarked(night), "archive: an ARCHIVED_ folder, and one inside it, count as archived");
     }
     finally { try { Directory.Delete(root, true); } catch { } }
     Console.WriteLine("Archive checks passed.");

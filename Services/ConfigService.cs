@@ -234,10 +234,9 @@ public class AppConfig
     public DateTime? ExoticPrereleaseLastCheckUtc      { get; set; }
     public string    ExoticPrereleaseLastCheckedVersion { get; set; } = "";
     public string    ExoticPrereleaseDismissedSha       { get; set; } = "";
-    // Issue #100: the Archive tab — rows, filename standard, and what to do with originals (0 ask, 1 delete, 2 keep).
+    // Issue #100: the Archive tab — rows and filename standard.
     public List<ArchiveRowConfig>? ArchiveRows { get; set; }
     public string ArchivePattern { get; set; } = "{Target}_{Date}";
-    public int    ArchiveOriginals { get; set; } = 0;
 }
 
 public class ArchiveRowConfig

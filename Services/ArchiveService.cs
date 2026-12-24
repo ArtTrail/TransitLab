@@ -18,7 +18,8 @@ namespace TransitLab.Services;
 /// folder goes into one zip (.fz stored as is, other FITS compressed); every other file (results, reports,
 /// uploads) is copied beside the zip as plain files, keeping its folders. Everything is verified (size and
 /// SHA-256) before the archive gets its final name, and a manifest lists it all. Replacing an archive that is
-/// already there and deleting the originals are up to the caller, who asks first.
+/// already there is up to the caller, who asks first. The originals are never deleted: the caller renames the
+/// source folder ARCHIVED_<name> (MarkArchivedAsync), and the user deletes it when ready.
 /// This file is shared with VariLab: it has no app-specific dependencies (it reads the FITS headers it
 /// needs, .fz included, itself), so only the namespace line needs to differ. A change here belongs in both copies.
 /// </summary>
@@ -324,9 +325,8 @@ public static class ArchiveService
     public sealed record Result(bool Ok, string ArchiveDir, string? ZipPath, int Frames, int Others, long Bytes,
                                 List<ArchivedFile> ArchivedFiles, string Message, string Note = "", List<ArchivedFile>? Holds = null, string Manifest = "");
 
-    /// <summary>Whether an archive is still as its run left it. Asked right before originals are deleted:
-    /// another row may have replaced it, or somebody may have tidied up or corrected a file in it while the
-    /// question was open.</summary>
+    /// <summary>Whether an archive is still as its run left it. Asked right before the source folder is renamed
+    /// ARCHIVED_: another row may have replaced it, or somebody may have tidied up or corrected a file in it.</summary>
     public static bool IsStillThere(Result r)
     {
         try
@@ -571,7 +571,7 @@ public static class ArchiveService
             var holds = wrote.Select(f => f with { Path = Path.Combine(archiveDir, Rel(work, f.Path)) }).ToList();
             if (replace is not null)
             {
-                var old = DeleteOriginals(aside, replace.Files.Select(f => f with { Path = Path.Combine(aside, Rel(archiveDir, f.Path)) }));
+                var old = DeleteArchivedFiles(aside, replace.Files.Select(f => f with { Path = Path.Combine(aside, Rel(archiveDir, f.Path)) }));
                 int left = old.Changed + old.New + old.Failed;
                 if (Directory.Exists(aside))
                     note = $"some of the old archive is still in {aside}: {(left > 0 ? $"{left} file(s) that are open in another program or changed since you chose Replace" : "a linked folder, or one that is open in another program")}";
@@ -610,7 +610,7 @@ public static class ArchiveService
     }
 
     /// <summary>Writes a new file out of the system's memory, so that a power cut or a pulled cable right
-    /// after the originals were deleted can't cut it short.</summary>
+    /// after the archive is finished can't cut it short.</summary>
     private static void ToDisk(FileStream file)
     {
         try { file.Flush(flushToDisk: true); }
@@ -808,11 +808,40 @@ public static class ArchiveService
         return crc;
     }
 
-    /// <summary>Deletes exactly the archived files that are still as they were when they were read (from several
+    /// <summary>The prefix an archived source folder gets (TransitLab #100). The app never deletes the
+    /// originals: the user deletes an ARCHIVED_ folder when ready.</summary>
+    public const string MarkPrefix = "ARCHIVED_";
+
+    /// <summary>True when the folder, or a folder it lies in, has the ARCHIVED_ prefix.</summary>
+    public static bool IsMarked(string path)
+    {
+        try
+        {
+            for (var d = new DirectoryInfo(FullPath(path)); d?.Parent is not null; d = d.Parent)
+                if (d.Name.StartsWith(MarkPrefix, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or System.Security.SecurityException) { }
+        return false;
+    }
+
+    /// <summary>Renames an archived source folder to ARCHIVED_&lt;its name&gt; beside it, trying again for a few
+    /// seconds while another program has a file in it open. Returns the new path; throws with the reason
+    /// when it can't be renamed.</summary>
+    public static async Task<string> MarkArchivedAsync(string folder, CancellationToken ct = default)
+    {
+        var src = FullPath(folder);
+        var parent = Path.GetDirectoryName(src) ?? throw new IOException("a drive's top folder can't be renamed");
+        var to = Path.Combine(parent, MarkPrefix + Path.GetFileName(src));
+        if (Directory.Exists(to) || File.Exists(to)) throw new IOException($"{Path.GetFileName(to)} already exists there");
+        await RetryAsync(() => Directory.Move(src, to), ct);
+        return to;
+    }
+
+    /// <summary>Replace (TransitLab #100): clears the old archive that was set aside. Deletes exactly the archived files that are still as they were when they were read (from several
     /// archives of one folder: in all of them), then empty folders. Linked folders are left alone. When nothing is
     /// left, the manifests in <paramref name="archiveDirs"/> say so.
     /// Returns (deleted, kept-because-changed-since, kept-because-new, failed) counts.</summary>
-    public static (int Deleted, int Changed, int New, int Failed) DeleteOriginals(string source, IEnumerable<ArchivedFile> archivedFiles, params string[] archiveDirs)
+    private static (int Deleted, int Changed, int New, int Failed) DeleteArchivedFiles(string source, IEnumerable<ArchivedFile> archivedFiles, params string[] archiveDirs)
     {
         int del = 0, changed = 0, failed = 0;
         var byPath = archivedFiles.GroupBy(f => f.Path, PathNames).ToList();

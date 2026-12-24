@@ -22,11 +22,11 @@ static class ArchiveTests
         [
             FoldersOfTheExoticRun,
             ReplaceKeepsTheOnlyCopy, OnlyAnArchiveCanBeReplaced, ReplaceThatFailsOrIsCancelled, ReplaceWhileAFileInItIsOpen, AnInterruptedRunIsPutRight,
-            OnlyItsOwnLeftoversAreRemoved, OnlyWhatIsStillAsArchivedIsDeleted, TwoFilesForOnePlaceInTheArchive, TwoFramesForOnePlaceInTheZip, TheNightItselfByAnotherPath, FramesInSubfolders,
+            OnlyItsOwnLeftoversAreRemoved, TwoFilesForOnePlaceInTheArchive, TwoFramesForOnePlaceInTheZip, TheNightItselfByAnotherPath, FramesInSubfolders,
             NightIsTheEveningAtTheTelescope, NamesComeFromTheLights, NamesFollowTheFrames, RunRightAfterChoosingAFolder, LinkedFoldersAreLeftAlone,
             TwoArchivesOfOneNight, OneOfTwoArchivesFails, NothingWhileExoticRuns, AFailedCopyLeavesNothing, ClosingTheApp, NextRunAfterDeleting, TheNewestArchiveOfAFolder, AFolderThatWasMoved,
-            SeveralNightsInOneFolder, ADrivesRoot, CancelKeepsTheOriginals, DoNotAskAgain, RowsAfterCancel, AFolderWithoutFrames,
-            AFinishedFileIsTaken, TwoWindowsAtOnce, TwoRowsForOneArchive, TheArchiveIsGoneAgain, TheArchiveChangesAgain, OneFolderByTwoPaths, AShortNameThatIsTaken, AnotherProgramReadsTheNewFiles, TheOldArchiveChanges,
+            SeveralNightsInOneFolder, ADrivesRoot, CancelKeepsTheOriginals, RowsAfterCancel, AFolderWithoutFrames,
+            AFinishedFileIsTaken, TwoWindowsAtOnce, TwoRowsForOneArchive, OneFolderByTwoPaths, AShortNameThatIsTaken, AnotherProgramReadsTheNewFiles, TheOldArchiveChanges,
             AFrameChangedInTheZip, AnArchiveThatCannotBeRead, FoldersWithTheSameNames, FramesWithoutNames, LinksToNothing,
             NotesInTheArchive, ReadOnlyFoldersInTheArchive, TheNightInsideTheOldArchive, AnArchiveFolderWithoutItsPath,
         ];
@@ -295,7 +295,7 @@ static class ArchiveTests
         Go(vm);
         Directory.Move(made, aside);
         Go(vm);
-        Check(Zipped(made).Length == 3 && Zipped(aside).Length == 3 && Asked.Count == 1, "a copy called .replaced isn't taken for an interrupted Replace: " + vm.Rows[0].StatusText);
+        Check(Zipped(made).Length == 3 && Zipped(aside).Length == 3 && Asked.Count == 0, "a copy called .replaced isn't taken for an interrupted Replace: " + vm.Rows[0].StatusText);
         Directory.Delete(aside, true);
         Directory.CreateDirectory(Path.Combine(aside, "to do"));
         Go(vm, "Replace");
@@ -381,42 +381,7 @@ static class ArchiveTests
         Check(Zipped(Full("Archive/WASP-12_2026-12-19.partial")).Length == 3 && vm.Rows[0].StatusText.Contains("is a finished archive, and 1 of its files"), "a complete one with the only copy of a frame stays: " + vm.Rows[0].StatusText);
     }
 
-    // ── the originals ────────────────────────────────────────────────────────────────────────
-
-    static void OnlyWhatIsStillAsArchivedIsDeleted()
-    {
-        string src = Night("night", "WASP-12", "2026-12-20T03:00", 3), notes = Write("night/notes.txt", "version 1"), sheet = Write("night/sheet.xlsx", "x");
-        File.SetAttributes(Path.Combine(src, "WASP-12_001.fits"), FileAttributes.ReadOnly);   // doesn't keep it from being deleted
-        var vm = Tab(src);
-        FileStream? open = null;
-        Go(vm, delete: true, meanwhile: () =>
-        {
-            File.WriteAllText(notes, "version 2");
-            Write("night/late.csv", "1");
-            if (OperatingSystem.IsWindows()) open = File.OpenRead(sheet);   // elsewhere an open file can be deleted
-        });
-        open?.Dispose();
-        Check(File.Exists(notes) && File.ReadAllText(notes) == "version 2", "a file edited while the question was open is kept");
-        Check(vm.Rows[0].StatusText.EndsWith($"; {(open is null ? 4 : 3)} original(s) deleted, 1 kept because they changed after they were archived, 1 new file(s) kept (not archived)"
-              + (open is null ? "" : ", 1 couldn't be deleted (open in another program?)")), "the row says what became of each file: " + vm.Rows[0].StatusText);
-        Check(vm.Rows[0].InfoText.Contains($"0 frame(s) + {(open is null ? 2 : 3)} other file(s)"), "and what is left: " + vm.Rows[0].InfoText);
-        Check(!File.ReadAllText(Full("Archive/WASP-12_2026-12-19/archive_manifest.txt")).Contains("Originals deleted"), "the manifest doesn't say that all of them were deleted");
-    }
-
-    static void TheArchiveChangesAgain()
-    {
-        var written = new DateTime(2026, 12, 20, 8, 0, 0, 500, DateTimeKind.Utc);
-        // changed; rounded by the drive to a whole second, or to a hundredth
-        foreach (var (later, stays) in new[] { (1.4, true), (0.5, false), (0.004, false) })
-        {
-            if (Directory.Exists(Full("Archive"))) Directory.Delete(Full("Archive"), true);
-            var src = Night("night", "WASP-12", "2026-12-20T03:00", 3);
-            File.SetLastWriteTimeUtc(Write("night/notes.txt", "version 1"), written);
-            var vm = Tab(src);
-            Go(vm, delete: true, meanwhile: () => File.SetLastWriteTimeUtc(Full("Archive/WASP-12_2026-12-19/notes.txt"), written.AddSeconds(later)));
-            Check(Files("night").Length == (stays ? 4 : 0), $"a file in the archive is {later} s newer than it was when it was written: {vm.Rows[0].StatusText}");
-        }
-    }
+    // ── the source folder after the archive ────────────────────────────────────────────────────────────────────────
 
     static void TwoRowsForOneArchive()
     {
@@ -431,31 +396,6 @@ static class ArchiveTests
         vm = Tab([(Full("night"), Full("Archive")), (Full("night/Lights"), Full("Archive") + "/../Archive/")]);
         Go(vm, "Replace", delete: true);
         Check(vm.Status.Contains("Two rows would make the same archive"), "the same folder written differently is noticed before: " + vm.Status);
-    }
-
-    static void TheArchiveIsGoneAgain()
-    {
-        string src = Night("night", "WASP-12", "2026-12-20T03:00", 3), made = Full("Archive/WASP-12_2026-12-19");
-        File.SetLastWriteTime(Write("night/results/a.csv", "1"), new DateTime(2026, 12, 20, 9, 0, 0));
-        var vm = Tab(src);
-        Go(vm, delete: true, meanwhile: () => Directory.Delete(made, true));
-        Check(Files("night").Length == 4 && vm.Rows[0].IsStatusWarn, "the archive was deleted while the question was open: the originals stay: " + vm.Rows[0].StatusText);
-        Go(vm, delete: true, meanwhile: () => File.Delete(Path.Combine(made, "results", "a.csv")));
-        Check(Files("night").Length == 4 && vm.Rows[0].IsStatusWarn, "or one file of it: " + vm.Rows[0].StatusText);
-        Go(vm, "Replace", delete: true, meanwhile: () => { if (Asked.Count == 2) File.WriteAllText(Path.Combine(made, "results", "a.csv"), "2"); });
-        Check(Files("night").Length == 4 && vm.Rows[0].IsStatusWarn, "or one was changed, and has the same size: " + vm.Rows[0].StatusText);
-        var list = Path.Combine(made, "archive_manifest.txt");
-        Go(vm, "Replace", delete: true, meanwhile: () =>
-        {
-            if (Asked.Count < 2) return;
-            var written = File.GetLastWriteTimeUtc(list);
-            File.WriteAllText(list, File.ReadAllText(list).Replace("WASP-12", "WASP-43"));
-            File.SetLastWriteTimeUtc(list, written);
-        });
-        Check(Files("night").Length == 4 && vm.Rows[0].IsStatusWarn, "or another archive with the same file names and sizes took its place: " + vm.Rows[0].StatusText);
-        Directory.Delete(made, true);
-        Go(vm, delete: true, meanwhile: () => vm.CancelCommand.Execute(null));
-        Check(Files("night").Length == 4 && vm.Rows[0].StatusText.EndsWith("originals kept (cancelled)"), "Cancel while the question is open: " + vm.Rows[0].StatusText);
     }
 
     static void AFinishedFileIsTaken()
@@ -515,14 +455,15 @@ static class ArchiveTests
     {
         string src = Night("night", "WASP-12", "2026-12-20T03:00", 3), copy = Night("copy", "WASP-12", "2026-12-20T03:00", 3);
         var vm = Tab([(src, Full("Local")), (Link("Link to night", src), Full("NAS"))]);
-        Go(vm, delete: true);
+        Go(vm, keep: true);
         Check(Zipped(Full("Local/WASP-12_2026-12-19")).Length == 3 && Zipped(Full("NAS/WASP-12_2026-12-19")).Length == 3, "both archives have every frame: " + vm.Rows[1].StatusText);
-        Check(Asked is [var question] && question.Contains("Delete the 3 original file(s)") && !Directory.Exists(src), "one question for both: " + string.Join("\n", Asked));
-        Check(vm.Rows.All(r => r.IsArchived), "both rows are archived: " + vm.Rows[1].InfoText);
+        Check(Asked.Count == 0 && !Directory.Exists(src) && Files("ARCHIVED_night").Length == 3, "the folder is renamed once, for both rows: " + vm.Rows[1].StatusText);
+        Check(vm.Rows.All(r => r.IsStatusOk && r.StatusText.EndsWith("(nothing deleted)")), "both rows say so: " + vm.Rows[1].StatusText);
         src = Night("night 2", "WASP-12", "2026-12-20T03:00", 3);
         vm = Tab([(src, Full("Local 2")), (copy, Full("NAS 2"))]);
-        Go(vm, delete: true);
-        Check(Asked.Count == 2 && !Directory.Exists(src) && !Directory.Exists(copy) && Directory.GetFiles(_dir, "*.tmp", SearchOption.AllDirectories).Length == 0, "two folders of the same size are two: " + string.Join("\n", Asked));
+        Go(vm, keep: true);
+        Check(Directory.Exists(Full("ARCHIVED_night 2")) && Directory.Exists(Full("ARCHIVED_copy")) && Directory.GetFiles(_dir, "*.tmp", SearchOption.AllDirectories).Length == 0,
+              "two folders of the same size are two: " + vm.Rows[0].StatusText + " / " + vm.Rows[1].StatusText);
     }
 
     static void LinkedFoldersAreLeftAlone()
@@ -532,8 +473,8 @@ static class ArchiveTests
         Link("night/Darks", library);
         var vm = Tab(src);
         var info = vm.Rows[0].InfoText;
-        Go(vm, delete: true);
-        Check(Directory.GetFiles(library).Length == 3 && Directory.Exists(Path.Combine(library, "60 s (to do)")), "a linked library isn't emptied");
+        Go(vm);
+        Check(Directory.GetFiles(library).Length == 3 && Directory.Exists(Path.Combine(library, "60 s (to do)")), "a linked library isn't touched");
         Check(Zipped(Full("Archive/WASP-12_2026-12-19")).Length == 2 && info.Contains("⚠ link(s) left out: Darks"), "it isn't archived either, and the row says so: " + info);
     }
 
@@ -544,19 +485,20 @@ static class ArchiveTests
         File.CreateSymbolicLink(Path.Combine(src, "gone.txt"), Full("nowhere.txt"));
         var vm = Tab([(src, Full("Archive")), (other, Full("Archive"))]);
         var info = vm.Rows[0].InfoText;
-        Go(vm, delete: true);
+        Go(vm, keep: true);
         Check(Zipped(Full("Archive/WASP-12_2026-12-19")).Length == 2 && info.Contains("⚠ link(s) left out: gone.txt"), "a link to a file that is gone stops nothing: " + vm.Rows[0].StatusText);
-        Check(Files("Night") is ["gone.txt"] && !Directory.Exists(other) && Asked.Count == 2, "folders that differ in capitals are two folders: " + vm.Rows[1].StatusText);
+        Check(Directory.Exists(Full("ARCHIVED_Night")) && Directory.Exists(Full("ARCHIVED_night")), "folders that differ in capitals are two folders: " + vm.Rows[1].StatusText);
     }
 
     static void TwoArchivesOfOneNight()
     {
         string src = Night("night", "WASP-12", "2026-12-20T03:00", 3), typed = OperatingSystem.IsWindows() ? src.ToUpperInvariant() : src;
         var vm = Tab([(src, Full("Local")), (typed, Full("NAS"))]);
-        Go(vm, delete: true);
+        Go(vm, keep: true);
         Check(Zipped(Full("Local/WASP-12_2026-12-19")).Length == 3 && Zipped(Full("NAS/WASP-12_2026-12-19")).Length == 3, "both archives have every frame");
-        Check(Asked is [var question] && question.Contains("Delete the 3 original file(s)"), "one question, after the last archive: " + string.Join("\n", Asked));
-        Check(!Directory.Exists(src) && vm.Rows.All(r => r.IsArchived && r.IsStatusOk && r.StatusText.EndsWith("3 original(s) deleted")), "then the originals are deleted: " + vm.Rows[1].StatusText);
+        Check(Asked.Count == 0 && !Directory.Exists(src) && Files("ARCHIVED_night").Length == 3, "no question, and the folder is renamed once, with every file in it: " + string.Join("\n", Asked));
+        Check(vm.Rows.All(r => r.IsStatusOk && r.StatusText.EndsWith("folder renamed ARCHIVED_night (nothing deleted)") && r.Source == Full("ARCHIVED_night")),
+              "after the last archive; both rows say so and show the new name: " + vm.Rows[0].StatusText + " / " + vm.Rows[0].Source);
     }
 
     static void OneOfTwoArchivesFails()
@@ -566,8 +508,8 @@ static class ArchiveTests
         Write("planet/archive_manifest.txt", "");   // so the whole folder can't be archived
         var vm = Tab([(Full("planet/night 1"), Full("NAS")), (Full("planet"), Full("Local"))]);
         Go(vm, delete: true);
-        Check(Files("planet").Length == 5 && vm.Rows[0].StatusText.EndsWith("originals kept, because another row with this folder wasn't archived"),
-              "nothing is deleted before every row with the folder is archived: " + vm.Rows[0].StatusText);
+        Check(Files("planet").Length == 5 && vm.Rows[0].IsStatusWarn && vm.Rows[0].StatusText.EndsWith("folder not renamed, because another row with this folder wasn't archived"),
+              "the folder isn't renamed before every row with it is archived: " + vm.Rows[0].StatusText);
     }
 
     static void FoldersOfTheExoticRun()
@@ -612,10 +554,11 @@ static class ArchiveTests
         Go(vm, delete: true);
         Check(Files("busy").Length == 2 && vm.Rows[0].StatusText.StartsWith("Not archived: EXOTIC is working"), "the night EXOTIC works on stays as it is: " + vm.Rows[0].StatusText);
         Check(vm.Rows[1].IsStatusOk && !Directory.Exists(free), "the other row goes on: " + vm.Rows[1].StatusText);
-        bool started = false;
-        vm.InUseFunc = _ => started ? "EXOTIC" : null;
-        Go(vm, delete: true, meanwhile: () => started = true);
-        Check(Files("busy").Length == 2 && Zipped(Full("Archive/WASP-12_2026-12-19")).Length == 2, "EXOTIC started while the question was open: originals kept: " + vm.Rows[0].StatusText);
+        // EXOTIC starts on the folder after its archive is made, before the folder is renamed
+        vm.InUseFunc = folder => folder == busy && Directory.Exists(Full("Archive/WASP-12_2026-12-19")) ? "EXOTIC" : null;
+        Go(vm, delete: true);
+        Check(Files("busy").Length == 2 && Zipped(Full("Archive/WASP-12_2026-12-19")).Length == 2 && vm.Rows[0].IsStatusWarn
+              && vm.Rows[0].StatusText.EndsWith("folder not renamed, because EXOTIC is working with it"), "EXOTIC started before the rename: the folder keeps its name: " + vm.Rows[0].StatusText);
         vm.InUseFunc = _ => "a plate solve";
         Go(vm, "Replace", delete: true);
         Check(Files("busy").Length == 2 && vm.Rows[0].StatusText.StartsWith("Not archived: a plate solve is working"), "so does the night whose frames are being solved: " + vm.Rows[0].StatusText);
@@ -626,38 +569,25 @@ static class ArchiveTests
         string src = Night("night", "WASP-12", "2026-12-20T03:00", 2);
         Write("night/results.csv", "1");
         var vm = Tab(src);
-        vm.OriginalsMode = 1;   // delete them without asking
         vm.Rows[0].PropertyChanged += (_, e) => { if (e.PropertyName == "StatusText" && vm.Rows[0].StatusText == "Copying file 1 of 1") vm.CancelCommand.Execute(null); };
         Go(vm);
         Check(Files("night").Length == 3 && vm.Rows[0].StatusText.Contains("cancelled"), "Cancel during the last file: " + vm.Rows[0].StatusText);
     }
 
-    static void DoNotAskAgain()
-    {
-        var vm = Tab(Night("night", "WASP-12", "2026-12-20T03:00", 2));
-        Go(vm, remember: true);
-        Go(vm, "Replace", delete: true);
-        Check(Files("night").Length == 2 && Asked.Count == 1 && vm.Rows[0].StatusText.Contains("keep without asking"), "after \"Keep Them\" the next originals are kept without asking: " + vm.Rows[0].StatusText);
-        vm.OriginalsMode = 0;
-        Go(vm, "Replace", delete: true, remember: true);
-        vm.Rows[0].Source = Night("night 2", "WASP-12", "2026-12-21T03:00", 2);
-        Read(vm);
-        Go(vm);
-        Check(Files("night").Length + Files("night 2").Length + Asked.Count == 0, "after \"Delete Originals\" the next ones are deleted without asking: " + vm.Rows[0].StatusText);
-    }
-
     static void NextRunAfterDeleting()
     {
         var vm = Tab(Night("night 1", "WASP-12", "2026-12-20T03:00", 2));
-        Go(vm, delete: true);
-        Check(vm.Rows[0].IsArchived && vm.Rows[0].InfoText.StartsWith("✓ archived as WASP-12_2026-12-19"), "the row says that it is archived: " + vm.Rows[0].InfoText);
-        Go(vm);
-        Check(vm.Status.EndsWith("already archived: nothing to do."), "another Run has nothing to do: " + vm.Status);
+        Go(vm, keep: true);
+        Check(vm.Rows[0].Source == Full("ARCHIVED_night 1") && vm.Rows[0].InfoText.StartsWith("✓ already archived: the folder's name starts with ARCHIVED_"),
+              "the row follows the renamed folder and says that it is archived: " + vm.Rows[0].Source + " " + vm.Rows[0].InfoText);
+        Go(vm, keep: true);
+        Check(vm.Status.EndsWith("already archived: nothing to do.") && Directory.Exists(Full("ARCHIVED_night 1")), "another Run has nothing to do: " + vm.Status);
         vm.AddRowCommand.Execute(null);
         vm.Rows[1].Source = Night("night 2", "WASP-12", "2026-12-21T03:00", 2);
         Read(vm);
-        Go(vm);
-        Check(vm.Rows[0].StatusText == "Already archived: skipped" && Zipped(Full("Archive/WASP-12_2026-12-20")).Length == 2, "the next Run skips it and goes on: " + vm.Status);
+        Go(vm, keep: true);
+        Check(vm.Rows[0].StatusText.StartsWith("already archived") && Zipped(Full("Archive/WASP-12_2026-12-20")).Length == 2 && Directory.Exists(Full("ARCHIVED_night 2")),
+              "the next Run skips it and goes on: " + vm.Rows[0].StatusText);
 
         // the same folder has the next night, which is lost before it was archived
         vm = Tab(Night("night 1", "WASP-12", "2026-12-22T03:00", 2));
@@ -994,8 +924,10 @@ static class ArchiveTests
     static void Read(ArchiveViewModel vm) => Wait(Task.WhenAll(vm.Rows.Select(r => r.Reading)));
 
     /// <summary>Presses Run. When the archive exists, presses the button that starts with this text, or else
-    /// the first one.</summary>
-    static void Go(ArchiveViewModel vm, string button = "", bool delete = false, Action? meanwhile = null, bool remember = false)
+    /// the first one. Afterwards it does what a user would with each folder the run renamed ARCHIVED_: with
+    /// <paramref name="delete"/> it deletes it, otherwise it renames it back, so that the next Run of the row
+    /// works on it again. With <paramref name="keep"/> it leaves the ARCHIVED_ folder as it is.</summary>
+    static void Go(ArchiveViewModel vm, string button = "", bool delete = false, Action? meanwhile = null, bool keep = false)
     {
         Asked.Clear();
         vm.ChooseFunc = (_, text, buttons) =>
@@ -1004,8 +936,34 @@ static class ArchiveTests
             meanwhile?.Invoke();
             return Task.FromResult(Array.FindIndex(buttons, b => b.StartsWith(button)));
         };
-        vm.AskRememberFunc = (_, text, _, _, _) => { Asked.Add(text); meanwhile?.Invoke(); return Task.FromResult((delete, remember)); };
+        var before = vm.Rows.Select(r => r.Source).ToList();
         Wait(vm.RunCommand.ExecuteAsync(null));
+        if (!keep)
+        {
+            var renamed = new List<(string Marked, string Was)>();
+            var moved = new List<int>();
+            for (int i = 0; i < before.Count && i < vm.Rows.Count; i++)
+            {
+                if (vm.Rows[i].Source == before[i] || !ArchiveService.IsMarked(vm.Rows[i].Source)) continue;
+                moved.Add(i);
+                for (var d = new DirectoryInfo(vm.Rows[i].Source); d?.Parent is not null; d = d.Parent)
+                    if (d.Name.StartsWith(ArchiveService.MarkPrefix))
+                    { renamed.Add((d.FullName, Path.Combine(d.Parent.FullName, d.Name[ArchiveService.MarkPrefix.Length..]))); break; }
+            }
+            foreach (var (marked, was) in renamed.Distinct())
+                if (!Directory.Exists(marked)) continue;
+                else if (delete) Directory.Delete(marked, true);
+                else Directory.Move(marked, was);
+            // then the rows, quietly, as the rename itself does: each keeps its Target and Date
+            var loading = typeof(ArchiveRow).GetField("Loading", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            var rescan = typeof(ArchiveViewModel).GetMethod("RescanAsync", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+            foreach (var i in moved)
+            {
+                var row = vm.Rows[i];
+                loading.SetValue(row, true); row.Source = before[i]; loading.SetValue(row, false);
+                row.Reading = (Task)rescan.Invoke(vm, [row])!;
+            }
+        }
         Read(vm);
     }
 

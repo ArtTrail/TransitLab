@@ -70,7 +70,8 @@ public partial class ArchiveRow : ObservableObject
 
 /// <summary>
 /// Issue #100 (shared with VariLab #149) — Archive tab: one row per night. Run zips each night's FITS frames (verified), copies its results beside the
-/// zip as plain files, writes a manifest, and then asks before deleting the originals. See ArchiveService.
+/// zip as plain files, writes a manifest, and then renames the source folder ARCHIVED_<name>. It never deletes
+/// the originals: the user does, when ready. See ArchiveService.
 /// </summary>
 public partial class ArchiveViewModel : ObservableObject
 {
@@ -89,16 +90,9 @@ public partial class ArchiveViewModel : ObservableObject
     public Func<string, string, string, string, Task<bool>>? AskFunc { get; set; }
     /// <summary>(title, message, buttons) → index of the button clicked (-1 = closed).</summary>
     public Func<string, string, string[], Task<int>>? ChooseFunc { get; set; }
-    /// <summary>(title, message, yes, no, don't-ask text) → (yes?, don't ask again?).</summary>
-    public Func<string, string, string, string, string, Task<(bool Yes, bool DontAsk)>>? AskRememberFunc { get; set; }
     /// <summary>Set by the main window's view model: what is working with this folder, or with one in it or
     /// around it, or null.</summary>
     public Func<string, string?>? InUseFunc { get; set; }
-
-    /// <summary>After a verified archive: 0 = ask, 1 = delete the originals, 2 = keep them.</summary>
-    public string[] OriginalsChoices { get; } = ["Ask me each time", "Delete them without asking", "Keep them without asking"];
-    [ObservableProperty] private int _originalsMode;
-    partial void OnOriginalsModeChanged(int value) { if (!_loading && _cfg is not null) { _cfg.ArchiveOriginals = value; ConfigService.Save(_cfg); } }
 
     private CancellationTokenSource? _cts;
     private bool _loading = true;
@@ -112,7 +106,6 @@ public partial class ArchiveViewModel : ObservableObject
         // {Night} was the date token's first name; show it as {Date} ({Night} still works in BuildName).
         Pattern = string.IsNullOrWhiteSpace(cfg.ArchivePattern) ? ArchiveService.DefaultPattern
                 : System.Text.RegularExpressions.Regex.Replace(cfg.ArchivePattern, @"\{Night\}", "{Date}", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-        OriginalsMode = cfg.ArchiveOriginals is >= 0 and <= 2 ? cfg.ArchiveOriginals : 0;
         foreach (var r in cfg.ArchiveRows ?? [])
             AddRowInternal(new ArchiveRow { Loading = true, Use = r.Use, Source = r.Source, Target = r.Target, Night = r.Night, ArchiveFolder = r.ArchiveFolder,
                                             TargetEdited = r.TargetEdited, NightEdited = r.NightEdited });
@@ -233,6 +226,7 @@ public partial class ArchiveViewModel : ObservableObject
         if (r.Source.Trim().Length == 0) return "";
         if (s is null) return "reading the folder";
         if (r.ArchivedName is { } a) return $"✓ archived as {a} (the originals were deleted after the verified archive)";
+        if (ArchiveService.IsMarked(r.Source)) return MarkedText;
         if (s.Gone) return "⚠ " + GoneText(r);
         if (s.Error is not null) return $"⚠ {s.Error}";
         var parts = new List<string> { $"→ {r.Name}" };
@@ -254,6 +248,8 @@ public partial class ArchiveViewModel : ObservableObject
         if (r.NameClash) parts.Add("⚠ another row has the same archive name");
         return string.Join("   ·   ", parts);
     }
+
+    private const string MarkedText = "✓ already archived: the folder's name starts with " + ArchiveService.MarkPrefix + ". Rename it to archive it again";
 
     private static string GoneText(ArchiveRow r) =>
         (r.Scan?.Error is null ? "the folder is empty" : "the folder isn't there now (moved, renamed or not connected?)")
@@ -330,13 +326,15 @@ public partial class ArchiveViewModel : ObservableObject
     private void Cancel() { _cts?.Cancel(); Status = "Cancelling: the current row is being cleaned up"; }
 
     /// <summary>For closing the app: cancels the run and waits until it has cleaned up, or has finished
-    /// deleting originals.</summary>
+    /// renaming the source folder.</summary>
     public async Task StopAsync()
     {
         if (!IsRunning) return;
         Cancel();
         if (RunCommand.ExecutionTask is { } run) await run;
     }
+
+    private readonly List<ArchiveRow> _renamed = [];   // rows whose folder this run renamed ARCHIVED_
 
     [RelayCommand]
     private async Task Run()
@@ -355,7 +353,8 @@ public partial class ArchiveViewModel : ObservableObject
             finally { IsRunning = false; _cts.Dispose(); _cts = null; }
         }
         // a ticked night that is already archived (its folder gone, its archive found) is skipped, not an error
-        var done = ticked.Where(r => r.IsArchived && !Directory.Exists(r.Source.Trim())).ToHashSet();
+        // and so is one whose folder has been renamed ARCHIVED_
+        var done = ticked.Where(r => (r.IsArchived && !Directory.Exists(r.Source.Trim())) || ArchiveService.IsMarked(r.Source)).ToHashSet();
         var used = ticked.Where(r => !done.Contains(r)).ToList();
         if (used.Count == 0)
         {
@@ -383,7 +382,7 @@ public partial class ArchiveViewModel : ObservableObject
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
         foreach (var r in Rows)
-            if (done.Contains(r)) r.SetStatus("ok", "Already archived: skipped");
+            if (done.Contains(r)) r.SetStatus("ok", ArchiveService.IsMarked(r.Source) ? MarkedText[2..] : "Already archived: skipped");
             else if (r.Use && r.Source.Trim().Length > 0) r.SetStatus("wait", "Waiting");
             else r.SetStatus("skip", "Not ticked");
         int good = 0;
@@ -479,7 +478,7 @@ public partial class ArchiveViewModel : ObservableObject
 
                 // only now, the originals; rows that share them have to wait for the last one
                 if (Sharing(r).Count == 1) await FinishAsync([r]);
-                else r.SetStatus("ok", Done(r, "originals kept for now, because another row uses this folder too"));
+                else r.SetStatus("ok", Done(r, "the folder is renamed after the last row that uses it"));
             }
             foreach (var rows in used.Select(Sharing).Where(g => g.Count > 1).DistinctBy(g => g[0])) await FinishAsync(rows);
         }
@@ -488,11 +487,13 @@ public partial class ArchiveViewModel : ObservableObject
         finally
         {
             foreach (var r in used.Where(r => !ended.ContainsKey(r)))
-                if (made.ContainsKey(r)) End(r, "warn", Done(r, "originals kept"));
+                if (made.ContainsKey(r)) End(r, "warn", Done(r, "folder not renamed"));
                 else End(r, "skip", ct.IsCancellationRequested ? "Not run (cancelled)" : "Not run (an error stopped the run, see the log)");
             IsRunning = false;
             _cts?.Dispose(); _cts = null;
             AppendLog("\n══ Summary ══\n" + string.Join("\n", used.Select(r => ended[r])));
+            foreach (var r in _renamed) r.Reading = RescanAsync(r);
+            _renamed.Clear();
             Status = $"{(good == used.Count ? "✓" : "⚠")}  {good} of {used.Count} target(s) archived; see the summary in the log.";
             SessionLogService.Write($"[Archive] {Status}");
         }
@@ -513,7 +514,7 @@ public partial class ArchiveViewModel : ObservableObject
             return $"Archived and verified ({res.Frames} frames, {res.Others} other files){saved}; {originals}";
         }
 
-        // the rows whose folder is the same as this row's, or lies in the same outer one: they share the originals
+        // the rows whose folder is the same as this row's, or lies in the same outer one: they share the folder
         List<ArchiveRow> Sharing(ArchiveRow r)
         {
             string outer = used.Select(o => place[o]).Where(s => ArchiveService.IsInside(place[r], s)).MinBy(s => s.Length)!;
@@ -524,16 +525,12 @@ public partial class ArchiveViewModel : ObservableObject
             && a.Frames.Count == b.Frames.Count && a.Others.Count == b.Others.Count
             && a.FrameBytes == b.FrameBytes && a.OtherBytes == b.OtherBytes;
 
-        // a row's archive, with its originals' paths as the rows that share the folder have them
-        ArchiveService.Result Shared(ArchiveRow r) => place[r] == Src(r) ? made[r]
-            : made[r] with { ArchivedFiles = made[r].ArchivedFiles.Select(f => f with { Path = Path.Combine(place[r], Path.GetRelativePath(Src(r), f.Path)) }).ToList() };
-
         async Task FinishAsync(List<ArchiveRow> rows)
         {
             var ok = rows.Where(made.ContainsKey).ToList();
             if (ok.Count == 0) return;
-            var (tried, fine, originals) = ok.Count < rows.Count ? (false, true, "originals kept, because another row with this folder wasn't archived")
-                : await OriginalsAsync(rows.Select(r => place[r]).MinBy(p => p.Length)!, ok.Select(Shared).ToList(), ct);
+            var (tried, fine, originals) = ok.Count < rows.Count ? (false, false, "folder not renamed, because another row with this folder wasn't archived")
+                : await MarkAsync(rows.Select(r => place[r]).MinBy(p => p.Length)!, ok.Select(r => made[r]).ToList(), ct);
             AppendLog($"→ {originals}");
             foreach (var r in ok)
             {
@@ -564,37 +561,33 @@ public partial class ArchiveViewModel : ObservableObject
         return i < 0 ? "Skip" : buttons[i];
     }
 
-    /// <summary>After the verified archive(s) of a folder: asks about the originals, unless "Don't ask again"
-    /// was ticked earlier, and deletes them or not. Returns whether it tried to delete them, whether all is
-    /// well, and what became of them.</summary>
-    private async Task<(bool Tried, bool Fine, string Text)> OriginalsAsync(string folder, List<ArchiveService.Result> made, CancellationToken ct)
+    /// <summary>After the verified archive(s) of a folder: renames it ARCHIVED_&lt;name&gt;, and points the rows in it
+    /// at the new name. Nothing is deleted. Returns whether it renamed the folder, whether all is well, and what
+    /// became of the folder.</summary>
+    private async Task<(bool Tried, bool Fine, string Text)> MarkAsync(string folder, List<ArchiveService.Result> made, CancellationToken ct)
     {
-        const string cancelled = "originals kept (cancelled)";
-        if (ct.IsCancellationRequested) return (false, true, cancelled);
-        var files = made.SelectMany(m => m.ArchivedFiles).ToList();
-        if (OriginalsMode == 1) AppendLog("Deleting the originals (set on this tab: delete without asking).");
-        else if (OriginalsMode == 2) return (false, true, "originals kept (set on this tab: keep without asking)");
-        else
-        {
-            if (AskRememberFunc is null) return (false, true, "originals kept");
-            var once = files.DistinctBy(f => f.Path, ArchiveService.PathNames).ToList();
-            var (yes, dontAsk) = await AskRememberFunc("Delete the originals?",
-                $"{(made.Count == 1 ? $"The archive of {Path.GetFileName(made[0].ArchiveDir)} was" : $"The {made.Count} archives of this folder were")} verified: every frame in the zip and every copied file matched its original (size and checksum).\n\n{string.Join("\n", made.Select(m => m.ArchiveDir))}\n\nDelete the {once.Count} original file(s) ({ArchiveService.FormatBytes(once.Sum(f => f.Bytes))}) in\n{folder}?\n\nOnly files that were archived are deleted; anything that appeared or changed since is kept.",
-                "Delete Originals", "Keep Them",
-                "Don't ask again (do the same after every verified archive; change it on the Archive tab)");
-            if (dontAsk) OriginalsMode = yes ? 1 : 2;
-            if (!yes) return (false, true, "originals kept");
-            if (ct.IsCancellationRequested) return (false, true, cancelled);
-        }
+        if (ct.IsCancellationRequested) return (false, false, "folder not renamed (cancelled)");
         // all of this may have changed since the archive was made
-        if (InUseFunc?.Invoke(folder) is { } who) return (false, false, $"originals kept, because {who} is working with this folder");
+        if (InUseFunc?.Invoke(folder) is { } who) return (false, false, $"folder not renamed, because {who} is working with it");
         if (await Task.Run(() => made.Find(m => !ArchiveService.IsStillThere(m))) is { } gone)
-            return (false, false, $"originals kept, because {gone.ArchiveDir} is no longer the archive that was made (deleted, moved, replaced or changed since)");
-        var d = await Task.Run(() => ArchiveService.DeleteOriginals(folder, files, made.Select(m => m.ArchiveDir).ToArray()));
-        return (true, d.Changed + d.Failed == 0, $"{d.Deleted} original(s) deleted"
-            + (d.Changed > 0 ? $", {d.Changed} kept because they changed after they were archived" : "")
-            + (d.New > 0 ? $", {d.New} new file(s) kept (not archived)" : "")
-            + (d.Failed > 0 ? $", {d.Failed} couldn't be deleted (open in another program?)" : ""));
+            return (false, false, $"folder not renamed, because {gone.ArchiveDir} is no longer the archive that was made (deleted, moved, replaced or changed since)");
+        string to;
+        try { to = await ArchiveService.MarkArchivedAsync(folder, ct); }
+        catch (OperationCanceledException) { return (false, false, "folder not renamed (cancelled)"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { return (false, false, $"folder not renamed ({ex.Message.TrimEnd('.')}): rename it to {ArchiveService.MarkPrefix}{Path.GetFileName(folder)} yourself, or leave it"); }
+        SessionLogService.Write($"[Archive] {folder} → {to}");
+        // the same folder under its new name: what the user typed for Target and Date stays
+        foreach (var r in Rows)
+            if (r.Source.Trim().Length > 0 && ArchiveService.IsInside(Src(r), folder))
+            {
+                r.Loading = true;
+                r.Source = Path.Combine(to, Path.GetRelativePath(folder, Src(r))).TrimEnd('.', Path.DirectorySeparatorChar);
+                r.Loading = false;
+                _renamed.Add(r);   // read again when the run ends: its name is still needed for the status and the summary
+            }
+        Persist();
+        return (true, true, $"folder renamed {Path.GetFileName(to)} (nothing deleted)");
     }
 
     private static string Src(ArchiveRow r) => ArchiveService.FullPath(r.Source);

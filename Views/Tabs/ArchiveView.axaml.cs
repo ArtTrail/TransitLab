@@ -25,7 +25,10 @@ public partial class ArchiveView : UserControl
         "3. Copies everything else (EXOTIC output, TransitLab results, AAVSO reports, plots, CSV files) beside the zip as plain files, each checked " +
         "the same way, so old results can be found and opened without unzipping.\n" +
         "4. Writes archive_manifest.txt listing every file with its size and checksum.\n" +
-        "5. Only then asks whether to delete the originals. Only files that were archived and haven't changed since are deleted.\n" +
+        "5. Only then renames the target's folder with ARCHIVED_ in front (Tonight becomes ARCHIVED_Tonight), so you can see it is done. " +
+        "TransitLab never deletes the originals: delete an ARCHIVED_ folder yourself when you no longer need it. A row whose folder starts with ARCHIVED_ " +
+        "is skipped; rename the folder back to archive it again. If the folder can't be renamed (a file in it is open, or EXOTIC is working with it), " +
+        "the archive is still complete and the row says why.\n" +
         "All of it is made in a working folder, Name.partial, which gets its final name when everything is checked. " +
         "A row that fails or is cancelled never touches the originals, and removes what it wrote. Only a complete archive that couldn't get its name, " +
         "because another program kept a file in it open, stays: the row says where it is.\n\n" +
@@ -40,9 +43,9 @@ public partial class ArchiveView : UserControl
         "and no longer in the source folder: Replace deletes those for good. It makes and checks the new archive first (there has to be room for both), " +
         "then deletes the old one, which is called Name.replaced meanwhile. " +
         "A folder without archive_manifest.txt isn't an archive, and can't be replaced.\n\n" +
-        "LEFT ALONE: links (such as one to a shared dark library) are neither archived nor emptied. A folder that EXOTIC " +
+        "LEFT ALONE: links (such as one to a shared dark library) aren't archived. A folder that EXOTIC " +
         "is working with is left out: press Run again afterwards.\n\n" +
-        "TWO ARCHIVES of one folder (this PC and a NAS, for example): give it two rows. The question about the originals comes after the last one.\n\n" +
+        "TWO ARCHIVES of one folder (this PC and a NAS, for example): give it two rows. The folder is renamed after the last of them.\n\n" +
         "VariLab has the same tab, and its archives have the same layout.";
 
     private Window? _window;   // remembered for the questions: while another tab is open, this one isn't in any window
@@ -59,12 +62,6 @@ public partial class ArchiveView : UserControl
             vm.PickFolderFunc = PickFolderAsync;
             vm.AskFunc = async (t, m, yes, no) => await ChooseAsync(t, m, [yes, no], null) == 0;
             vm.ChooseFunc = (t, m, b) => ChooseAsync(t, m, b, null);
-            vm.AskRememberFunc = async (t, m, yes, no, d) =>
-            {
-                var box = new CheckBox { Content = new TextBlock { Text = d, TextWrapping = TextWrapping.Wrap } };
-                int i = await ChooseAsync(t, m, [yes, no], box);
-                return (i == 0, i >= 0 && box.IsChecked == true);
-            };
             vm.PropertyChanged += OnVmPropertyChanged;
         };
     }
