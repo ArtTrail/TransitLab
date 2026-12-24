@@ -45,6 +45,9 @@ public sealed class StarFixServerSession : IAsyncDisposable
             StandardOutputEncoding = System.Text.Encoding.UTF8,
         };
         psi.ArgumentList.Add("--server");
+        // Server mode is only used with a solver that has --sip (SupportsTrackModeAsync), so it can
+        // always ask for SIP distortion terms; see PlateSolveService.SolveWithStarFixAsync.
+        psi.ArgumentList.Add("--sip");
         if (!string.IsNullOrWhiteSpace(catalogDir) && Directory.Exists(catalogDir))
             psi.Environment["STARFIX_GAIA_CATALOG_DIR"] = catalogDir;
 

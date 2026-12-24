@@ -587,6 +587,14 @@ else:
         var radiusDeg = (config.SearchRadius / 60.0).ToString("F4", CultureInfo.InvariantCulture);
         psi.ArgumentList.Add("-r"); psi.ArgumentList.Add(radiusDeg);
         psi.ArgumentList.Add("--json");
+        // SIP distortion terms (StarFix 2.0.0+; older solvers reject the option). StarFix fits them
+        // only when the field measurably needs them. Everything that reads the solution reads SIP:
+        // WcsService (#101) and EXOTIC through astropy. Tested 2026-12-24: on a 0.5 m 31′ field
+        // and a 16″ RCOS 24′ field StarFix fitted 3rd-order SIP (match RMS 1.23 → 0.66 px and
+        // 0.79 → 0.49 px; up to 4.4″ at the corners), and WcsService matched astropy within 0.0001″;
+        // MObs and C11 frames stayed linear.
+        if (await StarFixServerSession.SupportsTrackModeAsync(solveExe, ct))
+            psi.ArgumentList.Add("--sip");
         // No --dry-run: solve.exe writes the WCS back into the file in place by default, same as ASTAP.
 
         if (Directory.Exists(StarFixCatalogDir))
