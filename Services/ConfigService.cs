@@ -237,6 +237,8 @@ public class AppConfig
     // Issue #100: the Archive tab — rows and filename standard.
     public List<ArchiveRowConfig>? ArchiveRows { get; set; }
     public string ArchivePattern { get; set; } = "{Target}_{Date}";
+    // the archive folder chosen last: a new or emptied row starts with it, even after every row was removed
+    public string ArchiveLastFolder { get; set; } = "";
 }
 
 public class ArchiveRowConfig

@@ -24,7 +24,7 @@ static class ArchiveTests
             ReplaceKeepsTheOnlyCopy, OnlyAnArchiveCanBeReplaced, ReplaceThatFailsOrIsCancelled, ReplaceWhileAFileInItIsOpen, AnInterruptedRunIsPutRight,
             OnlyItsOwnLeftoversAreRemoved, TwoFilesForOnePlaceInTheArchive, TwoFramesForOnePlaceInTheZip, TheNightItselfByAnotherPath, FramesInSubfolders,
             NightIsTheEveningAtTheTelescope, NamesComeFromTheLights, NamesFollowTheFrames, RunRightAfterChoosingAFolder, LinkedFoldersAreLeftAlone,
-            TwoArchivesOfOneNight, OneOfTwoArchivesFails, NothingWhileExoticRuns, AFailedCopyLeavesNothing, ClosingTheApp, NextRunAfterDeleting, TheNewestArchiveOfAFolder, AFolderThatWasMoved,
+            TwoArchivesOfOneNight, TheLastArchiveFolderIsRemembered, OneOfTwoArchivesFails, NothingWhileExoticRuns, AFailedCopyLeavesNothing, ClosingTheApp, NextRunAfterDeleting, TheNewestArchiveOfAFolder, AFolderThatWasMoved,
             SeveralNightsInOneFolder, ADrivesRoot, CancelKeepsTheOriginals, RowsAfterCancel, AFolderWithoutFrames,
             AFinishedFileIsTaken, TwoWindowsAtOnce, TwoRowsForOneArchive, OneFolderByTwoPaths, AShortNameThatIsTaken, AnotherProgramReadsTheNewFiles, TheOldArchiveChanges,
             AFrameChangedInTheZip, AnArchiveThatCannotBeRead, FoldersWithTheSameNames, FramesWithoutNames, LinksToNothing,
@@ -572,6 +572,30 @@ static class ArchiveTests
         vm.Rows[0].PropertyChanged += (_, e) => { if (e.PropertyName == "StatusText" && vm.Rows[0].StatusText == "Copying file 1 of 1") vm.CancelCommand.Execute(null); };
         Go(vm);
         Check(Files("night").Length == 3 && vm.Rows[0].StatusText.Contains("cancelled"), "Cancel during the last file: " + vm.Rows[0].StatusText);
+    }
+
+    static void TheLastArchiveFolderIsRemembered()
+    {
+        var cfg = new AppConfig();
+        var vm = new ArchiveViewModel();
+        vm.Init(cfg);
+        Check(vm.Rows[0].ArchiveFolder == "", "a first start has no archive folder");
+        vm.Rows[0].ArchiveFolder = Full("NAS");
+        Check(cfg.ArchiveLastFolder == Full("NAS"), "the chosen folder is saved: " + cfg.ArchiveLastFolder);
+        vm.RemoveRowCommand.Execute(vm.Rows[0]);
+        Check(vm.Rows is [var only] && only.ArchiveFolder == Full("NAS"), "removing the only row keeps it: " + vm.Rows[0].ArchiveFolder);
+        vm.Rows[0].ArchiveFolder = "";
+        vm.AddRowCommand.Execute(null);
+        Check(vm.Rows[1].ArchiveFolder == Full("NAS"), "a new row starts with it when the rows above have none: " + vm.Rows[1].ArchiveFolder);
+        cfg.ArchiveRows = [];
+        var again = new ArchiveViewModel();
+        again.Init(cfg);
+        Check(again.Rows[0].ArchiveFolder == Full("NAS"), "and after a restart with no rows: " + again.Rows[0].ArchiveFolder);
+        var older = new AppConfig { ArchiveRows = [new ArchiveRowConfig { Source = "", ArchiveFolder = Full("Local") }] };
+        var old = new ArchiveViewModel();
+        old.Init(older);
+        old.RemoveRowCommand.Execute(old.Rows[0]);
+        Check(old.Rows[0].ArchiveFolder == Full("Local"), "settings saved before this take the last row's folder: " + old.Rows[0].ArchiveFolder);
     }
 
     static void NextRunAfterDeleting()

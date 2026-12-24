@@ -109,7 +109,10 @@ public partial class ArchiveViewModel : ObservableObject
         foreach (var r in cfg.ArchiveRows ?? [])
             AddRowInternal(new ArchiveRow { Loading = true, Use = r.Use, Source = r.Source, Target = r.Target, Night = r.Night, ArchiveFolder = r.ArchiveFolder,
                                             TargetEdited = r.TargetEdited, NightEdited = r.NightEdited });
-        if (Rows.Count == 0) AddRowInternal(new ArchiveRow());
+        // settings saved before ArchiveLastFolder: the last row that has an archive folder
+        _lastArchive = !string.IsNullOrWhiteSpace(cfg.ArchiveLastFolder) ? cfg.ArchiveLastFolder.Trim()
+                     : Rows.Select(r => r.ArchiveFolder.Trim()).LastOrDefault(a => a.Length > 0) ?? "";
+        if (Rows.Count == 0) AddRowInternal(new ArchiveRow { ArchiveFolder = _lastArchive });
         _loading = false;
         foreach (var r in Rows) { r.Loading = false; r.Reading = RescanAsync(r); }
         UpdateNames();
@@ -117,9 +120,19 @@ public partial class ArchiveViewModel : ObservableObject
 
     partial void OnPatternChanged(string value) { UpdateNames(); Persist(); }
 
+    private string _lastArchive = "";   // the archive folder chosen last (Browse or typed)
+
+    /// <summary>What a new row's archive folder starts as: the last row's, or else the one chosen last.</summary>
+    private string NextArchive() => Rows.Select(r => r.ArchiveFolder.Trim()).LastOrDefault(a => a.Length > 0) ?? _lastArchive;
+
     private void AddRowInternal(ArchiveRow r)
     {
         r.Changed = OnRowChanged;
+        r.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(ArchiveRow.ArchiveFolder) && !_loading && !r.Loading && r.ArchiveFolder.Trim().Length > 0)
+            { _lastArchive = r.ArchiveFolder.Trim(); Persist(); }   // the row was saved just before, with the previous one
+        };
         Rows.Add(r);
     }
 
@@ -260,6 +273,7 @@ public partial class ArchiveViewModel : ObservableObject
         if (_loading || _cfg is null) return;
         var cfg = _cfg;
         cfg.ArchivePattern = Pattern;
+        cfg.ArchiveLastFolder = _lastArchive;
         cfg.ArchiveRows = Rows.Select(r => new ArchiveRowConfig { Use = r.Use, Source = r.Source, Target = r.Target, Night = r.Night, ArchiveFolder = r.ArchiveFolder,
                                                                  TargetEdited = r.TargetEdited, NightEdited = r.NightEdited }).ToList();
         ConfigService.Save(cfg);
@@ -272,7 +286,7 @@ public partial class ArchiveViewModel : ObservableObject
     {
         if (IsRunning) return;
         // a new row starts with the previous row's archive folder
-        AddRowInternal(new ArchiveRow { ArchiveFolder = Rows.LastOrDefault()?.ArchiveFolder ?? "" });
+        AddRowInternal(new ArchiveRow { ArchiveFolder = NextArchive() });
         Persist();
     }
 
@@ -280,8 +294,9 @@ public partial class ArchiveViewModel : ObservableObject
     private void RemoveRow(ArchiveRow? r)
     {
         if (IsRunning || r is null) return;
+        var keepArchive = NextArchive();
         Rows.Remove(r);
-        if (Rows.Count == 0) AddRowInternal(new ArchiveRow());
+        if (Rows.Count == 0) AddRowInternal(new ArchiveRow { ArchiveFolder = keepArchive });
         UpdateNames(); Persist();
     }
 
@@ -297,7 +312,7 @@ public partial class ArchiveViewModel : ObservableObject
         if (Rows.Count == 1 && Rows[0].Source.Trim().Length == 0) return;
         if (AskFunc is not null && !await AskFunc("Clear All Rows", $"Remove all {Rows.Count} row(s)? Nothing on disk is touched. One empty row is left.", "Clear All Rows", "Cancel"))
             return;
-        var keepArchive = Rows.LastOrDefault()?.ArchiveFolder ?? "";
+        var keepArchive = NextArchive();
         Rows.Clear();
         AddRowInternal(new ArchiveRow { ArchiveFolder = keepArchive });
         UpdateNames(); Persist();
