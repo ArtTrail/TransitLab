@@ -1,4 +1,4 @@
-TransitLab  v2.8.3
+TransitLab  v3.0.0
 ==================
 © Art Trail 2026
 Powered by EXOTIC (Zellem, Pearson, Blaser et al. 2020, PASP 132)
@@ -14,24 +14,29 @@ EXOTIC, and reviewing the light curve results — all from a single
 tabbed interface.
 
 Additional features include:
-  • Automatic plate solving (astrometry.net or ASTAP) for precise sky
-    coordinate determination
+  • Plate solving with StarFix, ASTAP, NextAstro or astrometry.net,
+    with an optional fallback solver for frames the first one can't solve
+  • Reads compressed FITS frames (.fz: RICE, GZIP1, GZIP2)
   • Automatic NEA target-parameter lookup via the NASA Exoplanet Archive
   • Automatic comparison-star selection (AAVSO VSP, VSP + Stone, or Stone method with PSF validation)
   • Field Scan: searches every Gaia star to G 15 in the night's frames
     for other transit-like dips, with automatic vetting
+  • Archive tab: zips a target's frames, keeps its results beside the
+    zip, checks the zip, then offers to delete the originals
   • Transit geometry visualizer (real-time animated transit preview)
   • Editable submission history table (export CSV/XLSX, import FinalParams JSON)
   • Python & EXOTIC setup wizard (install, upgrade, uninstall)
   • Automation mode for hands-off, time-triggered reduction runs
-  • Automatic update checker with one-click download
-  • In-app feedback submission (Help → Submit Feedback)
+  • Automatic update checker with one-click download, plus a notice when
+    the EXOTIC 4.3.2 pre-release you have installed is out of date
+  • In-app feedback submission (Help → Submit Feedback) and
+    Help → Support (email and the Exoplanet Watch Slack)
 
 
 SYSTEM REQUIREMENTS
 -------------------
 Windows  : Windows 10 (64-bit) or later; Windows 11 fully supported
-macOS    : macOS 11 (Big Sur) or later; Apple Silicon (ARM64)
+macOS    : macOS 11 (Big Sur) or later; Apple Silicon or Intel
 Linux    : Ubuntu 20.04 or later (x64)
 
 .NET runtime : None required — TransitLab is self-contained and
@@ -41,8 +46,8 @@ Disk space   : ~150 MB for TransitLab itself
                ~500 MB additional for Python + EXOTIC
 
 Internet     : Required for NEA queries, AAVSO comp-star lookups,
-               and astrometry.net plate solving
-               (ASTAP plate solving works offline)
+               and astrometry.net or NextAstro plate solving
+               (StarFix and ASTAP plate solving work offline)
 
 
 WINDOWS SECURITY WARNING
@@ -73,15 +78,18 @@ install, or open a GitHub issue.
 
 PYTHON REQUIREMENT
 ------------------
-TransitLab requires Python 3.8–3.10 (Python 3.10.11 recommended).
-Python is NOT included in this package.
+Python is NOT included in this package.  TransitLab keeps two separate
+EXOTIC environments, each with its own Python:
+  • Stable (EXOTIC 4.3.1): Python 3.10.11
+  • Pre-release / Development Build (EXOTIC 4.3.2): Python 3.12.10
 
 Windows / macOS:
-  Open Tools → Python & EXOTIC Setup and click "Download & Install Python".
-  TransitLab will download and install Python 3.10.11 automatically.
+  Open Tools → Python & EXOTIC Setup and click the "Download & Install
+  Python" button on the Stable (or Pre-release) card.  TransitLab
+  downloads and installs that Python automatically.
 
 Linux:
-  Install Python manually before using the Setup wizard:
+  Install Python manually before using the Setup wizard, e.g.:
     sudo apt-get install python3.10 python3.10-venv python3-pip
 
 
@@ -92,8 +100,9 @@ that TransitLab drives.  It is a Python package and is NOT included in
 this package.
 
 To install EXOTIC, open Tools → Python & EXOTIC Setup and click
-"Install EXOTIC".  TransitLab will upgrade pip, install prerequisites,
-and then install EXOTIC from PyPI.
+"Install Environment" on the Stable card (or on the Pre-release card
+for the EXOTIC 4.3.2 development build).  TransitLab creates the
+environment and installs EXOTIC and its prerequisites into it.
 
 EXOTIC project:  https://github.com/rzellem/EXOTIC
 Reference:       Zellem, Pearson, Blaser et al. 2020, PASP 132, 1017
@@ -114,6 +123,7 @@ GETTING STARTED
 
 SUPPORT
 -------
+Help → Support          — support email and the Exoplanet Watch Slack
 Help → Submit Feedback  — submit a bug report or feature request
 Tools → Diagnostics     — view and save the session log for troubleshooting
 For issues with EXOTIC itself, visit https://github.com/rzellem/EXOTIC
