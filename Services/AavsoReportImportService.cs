@@ -35,6 +35,19 @@ public static class AavsoReportImportService
 
     private static readonly Regex HeaderLine = new(@"^#([A-Za-z0-9_/\-]+)=(.*)$", RegexOptions.Compiled);
 
+    /// <summary>A report's "#KEY=value" lines.</summary>
+    public static Dictionary<string, string> ReadHeader(string path)
+    {
+        var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in File.ReadLines(path))
+        {
+            if (!line.StartsWith('#')) continue;
+            var m = HeaderLine.Match(line);
+            if (m.Success) kv[m.Groups[1].Value] = m.Groups[2].Value;
+        }
+        return kv;
+    }
+
     /// <summary>The date of the first measurement, for a report from before EXOTIC 4.3.2, which doesn't name
     /// one; "" if there is none.</summary>
     private static string FirstDate(string path)
@@ -44,15 +57,13 @@ public static class AavsoReportImportService
             ? DateTime.UnixEpoch.AddDays(jd - 2440587.5).ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture).ToUpperInvariant() : "";
     }
 
+    /// <summary>The night a report is of.</summary>
+    public static string NightOf(string path, Dictionary<string, string> header) =>
+        header.GetValueOrDefault("OBSDATE") is { Length: > 0 } date ? date : FirstDate(path);
+
     public static AavsoReportData Parse(string path)
     {
-        var kv = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var line in File.ReadLines(path))
-        {
-            if (!line.StartsWith('#')) continue;
-            var m = HeaderLine.Match(line);
-            if (m.Success) kv[m.Groups[1].Value] = m.Groups[2].Value;
-        }
+        var kv = ReadHeader(path);
 
         if (!kv.TryGetValue("TYPE", out var type) || !type.Equals("EXOPLANET", StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException(
@@ -117,7 +128,7 @@ public static class AavsoReportImportService
             Inc:               PriorValue("inc"),     IncUnc:    PriorUnc("inc"),
             Ecc:               PriorValue("ecc"),
             Tc:                ResultValue("Tc"),      TcUnc:     ResultUnc("Tc"),
-            ObsDate:           kv.GetValueOrDefault("OBSDATE") is { Length: > 0 } date ? date : FirstDate(path),
+            ObsDate:           NightOf(path, kv),
             FileTimeFormat:    kv.GetValueOrDefault("DATE_TYPE", "BJD_TDB"),
             FileUnits:         "flux");  // EXOTIC always writes MEASUREMENT_TYPE=Rnflux (normalized flux) for this file
     }

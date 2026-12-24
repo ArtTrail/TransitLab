@@ -611,17 +611,142 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
           "Without a standard neither setting is written");
     Check(!Build().Contains("HJD_UTC") && et.MidTransitTimeLabel.Contains("BJD_TDB"), "Another value drops the old one's standard");
 
+    // Values EXOTIC 4.3.2 writes as posterior intervals: History takes the best fit with its adjusted uncertainty,
+    // both for a submission's own row and for a FinalParams file imported on the History tab. The lines are those
+    // of two real runs, in the folders EXOTIC writes them to. Later, another planet had a Quick Look.
+    var runs = Path.Combine(Path.GetTempPath(), "tl_finalparams_" + Guid.NewGuid().ToString("N"));
+    string formPlanet = et.PlanetName, formDate = mainVm.Observation.ObsDate, formSave = mainVm.Observation.SaveDir;
+    var pcFormat = System.Globalization.CultureInfo.CurrentCulture;
+    try
+    {
+        string Written(string folder, string file, DateTime time, params string[] lines)
+        {
+            var path = Path.Combine(Directory.CreateDirectory(Path.Combine(runs, folder)).FullName, file);
+            File.WriteAllLines(path, file.EndsWith(".json") ? ["{\"FINAL PLANETARY PARAMETERS\": {", string.Join(",\n", lines), "}}"] : lines);
+            File.SetLastWriteTime(path, time);
+            return path;
+        }
+        var night = DateTime.Now.AddHours(-3); var later = night.AddHours(1);
+        const string run432 = "WASP-2 b_08-June-2017_Results1_4.3.2", run431 = "WASP-43 b_15-December-2026_Results1_4.3.1", look = "HAT-P-32 b_15-DEC-2026_Results1_4.3.2";
+        var final432 = Written(run432, "FinalParams_WASP-2b_08-June-2017.json", night,
+            """ "Mid-Transit Time (Tmid)": "2457912.8926 -0.0074/+0.0060 BJD_TDB" """,
+            """ "Ratio of Planet to Stellar Radius (Rp/R*)": "0.136 -0.025/+0.022" """,
+            """ "Radius-ratio area depth (Rp/R*)^2": "1.86 +/- 0.90 [%]" """,
+            """ "Orbital Inclination (inc)": "84.82 -0.18/+0.18 deg; > 84.54 deg (95%)" """,
+            """ "Residual scatter around full model fit": "1.7989 %" """,
+            """ "Transit Duration (day)": "0.0747 +/- 0.0064" """,
+            """ "Mid-Transit Time (Tmid) best-fit with adjusted uncertainty": "2457912.894 +/- 0.015 BJD_TDB" """,
+            """ "Ratio of Planet to Stellar Radius (Rp/R*) best-fit with adjusted uncertainty": "0.144 +/- 0.031" """,
+            """ "Orbital Inclination (inc) best-fit with adjusted uncertainty": "84.96 +/- 0.20 " """);
+        Written(Path.Combine(run432, "AAVSO_Files"), "AAVSO_WASP-2b_08-June-2017.txt", night, "#TYPE=EXOPLANET", "#OBSDATE=08-June-2017", "#EXOPLANET_NAME=WASP-2 b", "2457912.79,1.0,0.01,1.1");
+        var final431 = Written(Path.Combine(run431, "temp"), "FinalParams_WASP-43 b_15-December-2026.json", night,
+            """ "Mid-Transit Time (Tmid)": "2461389.9496 +/- 0.0015 BJD_TDB" """,
+            """ "Ratio of Planet to Stellar Radius (Rp/R*)": "0.158 +/- 0.016" """,
+            """ "Transit depth (Rp/Rs)^2": "2.49 +/- 0.49 [%]" """,
+            """ "Orbital Inclination (inc)": "81.99 +/- 1.27 " """,
+            """ "Scatter in the residuals of the lightcurve fit is": "0.87 %" """,
+            """ "Transit Duration (day)": "0.0503 +/- 0.0044" """);
+        Written(run431, "AAVSO_WASP-43 b_15-December-2026.txt", night, "#TYPE=EXOPLANET", "#EXOPLANET_NAME=WASP-43 b", "#DATE,DIFF,ERR,DETREND_1,DETREND_2", "2461389.8838022,1.0118586,0.0089576,1.9850172,1.0092937");
+        foreach (var place in new[] { look, Path.Combine(run432, look) })   // beside both, and inside the first
+            Written(Path.Combine(place, "QuickLook"), "FinalParams_HAT-P-32b_15-DEC-2026.json", later, """ "Mid-Transit Time (Tmid)": "2461390.7 +/- 0.1 BJD_TDB" """);
+
+        var history = new HistoryViewModel();
+        vmType.GetField("<History>k__BackingField", fields)!.SetValue(mainVm, history);
+        TransitLab.Models.HistoryEntry Added(string what, Action add)
+        {
+            int rows = history.Entries.Count;
+            add();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Check(history.Entries.Count == rows + 1, $"{what}: one more History row, not {history.Entries.Count - rows}");
+            return history.Entries[0];
+        }
+        TransitLab.Models.HistoryEntry Submit(string? folder) => Added("Submit " + folder, () =>
+        {
+            var submitted = new ResultsViewModel();
+            if (folder is not null) submitted.ScanOutputFiles(Path.Combine(runs, folder));
+            vmType.GetField("<Results>k__BackingField", fields)!.SetValue(mainVm, submitted);
+            vmType.GetMethod("RecordSubmissionFromFinalParams", fields)!.Invoke(mainVm, null);
+        });
+        TransitLab.Models.HistoryEntry Import(string file) => Added("Import " + file, () =>
+        {
+            history.OpenJsonFunc = () => Task.FromResult<string?>(file);
+            history.ImportJsonCommand.ExecuteAsync(null).Wait();
+        });
+        static string Numbers(TransitLab.Models.HistoryEntry row) => $"{row.Tmid} {row.TmidUnc}, {row.RpRs} {row.RpRsUnc} {row.Snr}, {row.Depth}, {row.Inc}, {row.Duration}, {row.Scatter}";
+
+        et.PlanetName = "Form b"; mainVm.Observation.ObsDate = "01-JAN-2020";
+        foreach (var (version, place, file, numbers, planet, date) in new[]
+        {
+            ("4.3.2", run432, final432, "2457912.894 0.015, 0.144 0.031 4.6, 1.86, 84.96, 0.0747, 1.7989", "WASP-2 b", "08-June-2017"),
+            ("4.3.1", run431, final431, "2461389.9496 0.0015, 0.158 0.016 9.9, 2.49, 81.99, 0.0503, 0.87", "WASP-43 b", "15-DEC-2026"),
+        })
+        {
+            var row = Submit(place);
+            Check(Numbers(row) == numbers, $"A submission of {version} has its own run's numbers, with the adjusted uncertainties: {Numbers(row)}");
+            Check(row.Planet == planet && row.ObsDate == date, $"A submission of {version} has the report's planet and date, not the form's: {row.Planet}, {row.ObsDate}");
+            Check(Numbers(Import(file)) == numbers, $"Importing that FinalParams file of {version} gives the same numbers: {Numbers(history.Entries[0])}");
+        }
+
+        // A blank adjusted value, an adjusted one alone, no Rp/R*, and one with fewer decimals than its uncertainty; none of these reports names a planet or a date.
+        foreach (var (what, file, line, numbers) in new[]
+        {
+            ("A blank adjusted value leaves the plain one in use", "FinalParams_blank.json",
+             """ "Orbital Inclination (inc)": "82.1 +/- 0.3", "Orbital Inclination (inc) best-fit with adjusted uncertainty": "" """, "2461389.9496 0.0015,   , , 82.1, , "),
+            ("An adjusted value needs no plain one", "FinalParams_alone.json",
+             """ "Mid-Transit Time (Tmid) best-fit with adjusted uncertainty": "2461389.9496 +/- 0.0015 BJD_TDB" """, "2461389.9496 0.0015,   , , , , "),
+            ("Without Rp/R* the depth is kept with its uncertainty", "FinalParams_depth.json",
+             """ "Transit depth (Rp/Rs)^2": "2.54 +/- 0.11 [%]" """, "2461389.9496 0.0015, 0.025400 0.001100 23.1, 2.54, , , "),
+            ("EXOTIC 4.3.1 leaves out a zero at the end", "FinalParams_ratio.json",
+             """ "Ratio of Planet to Stellar Radius (Rp/R*)": "0.16 +/- 0.016" """, "2461389.9496 0.0015, 0.16 0.016 10.0, , , , "),
+        })
+        {
+            var place = $"{Path.GetFileNameWithoutExtension(file)}_Results1";
+            var path = Written(place, file, night, line.Contains("(Tmid)") ? [line] : [""" "Mid-Transit Time (Tmid)": "2461389.9496 +/- 0.0015 BJD_TDB" """, line]);
+            Written(place, "AAVSO_x.txt", night, "#TYPE=EXOPLANET", "#EXOPLANET_NAME=", "#OBSDATE=");
+            var row = Submit(place);
+            Check(Numbers(row) == numbers, $"{what}: {Numbers(row)}");
+            Check(row.Planet == "Form b" && row.ObsDate == "01-JAN-2020", $"The form's planet and date stay when the report has none: {row.Planet}, {row.ObsDate}");
+            Check(Numbers(Import(path)) == numbers, $"{what}, imported: {Numbers(history.Entries[0])}");
+        }
+
+        mainVm.Observation.SaveDir = Path.Combine(runs, run431);
+        Check(Submit(null).Tmid == "2461389.9496", "Without a scanned report, Save Plots is searched: " + history.Entries[0].Tmid);
+
+        // A PC with a decimal comma reads EXOTIC's numbers too.
+        System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+        mainVm.Observation.ObsDate = "";
+        double Read(string number) => NumericParseService.TryParse(number, out var value) ? value : double.NaN;
+        var comma = Submit("FinalParams_depth_Results1");
+        Check(Read(comma.RpRs) == 0.0254 && Read(comma.RpRsUnc) == 0.0011, $"Decimal comma: the depth as (Rp/R*)²: {comma.RpRs} {comma.RpRsUnc}");
+        Check(comma.ObsDate.StartsWith("15-D") && comma.ObsDate.EndsWith("-2026"), "Decimal comma: the date from the mid-transit time: " + comma.ObsDate);
+        Check(Read(Submit("FinalParams_ratio_Results1").Snr) == 10, "Decimal comma: the S/N: " + history.Entries[0].Snr);
+    }
+    finally
+    {
+        System.Globalization.CultureInfo.CurrentCulture = pcFormat;
+        et.PlanetName = formPlanet; mainVm.Observation.ObsDate = formDate; mainVm.Observation.SaveDir = formSave;
+        Directory.Delete(runs, true);
+    }
 
     // A Quick Look keeps its files, the log included, in a QuickLook subfolder.
-    var qlRun = Path.Combine(Path.GetTempPath(), "tl-quicklook-" + Guid.NewGuid().ToString("N"));
+    var qlRun = Path.Combine(Path.GetTempPath(), "tl-quicklook-" + Guid.NewGuid().ToString("N"), "WASP-43 b_Results1");
     try
     {
         var qlLogs = Directory.CreateDirectory(Path.Combine(qlRun, "QuickLook", "Diagnostics")).FullName;
+        File.WriteAllText(Path.Combine(qlRun, "QuickLook", "ComparisonEnsemble.json"), """{"partial":true,"warning":"Partial comparison ensemble: omitted Comp 2."}""");
         File.WriteAllText(Path.Combine(qlLogs, "EXOTIC_RunLog_20261223T162705_720316_pid1.log"), "");
+        var quick = new ResultsViewModel();
+        quick.ScanOutputFiles(qlRun);
+        Check(quick.EnsembleWarning.Contains("omitted Comp 2"), "Quick Look shows which comparison star was left out");
+        quick.ScanOutputFiles(Path.GetDirectoryName(qlRun)!);
+        Check(quick.EnsembleWarning.Length == 0, "Another run's omission isn't this one's: " + quick.EnsembleWarning);
+        File.WriteAllText(Path.Combine(qlRun, "ComparisonEnsemble.json"), """{"partial":true,"warning":"Partial comparison ensemble: omitted Comp 3."}""");
+        quick.ScanOutputFiles(qlRun);
+        Check(quick.EnsembleWarning.Contains("omitted Comp 3"), "The run's own file comes before its Quick Look's: " + quick.EnsembleWarning);
         var findLog = vmType.GetMethod("FindExoticErrorLogPath", BindingFlags.NonPublic | BindingFlags.Static)!;
         Check((string?)findLog.Invoke(null, [qlRun]) is { } found && found.StartsWith(qlLogs), "Find a failed Quick Look's own log");
     }
-    finally { Directory.Delete(qlRun, true); }
+    finally { Directory.Delete(Path.GetDirectoryName(qlRun)!, true); }
     Console.WriteLine("EXOTIC 4.3.2 file checks passed.");
 }
 
@@ -631,7 +756,12 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
     var ob = mainVm.Observation;
     var work = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "tl-run-" + Guid.NewGuid().ToString("N"))).FullName;
     string Dir(params string[] parts) => Directory.CreateDirectory(Path.Combine([work, .. parts])).FullName;
-    void Touch(string file) => File.WriteAllText(file, Path.GetFileName(file));
+    void Touch(string file, DateTime? written = null)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, Path.GetFileName(file));
+        if (written is { } t) File.SetLastWriteTime(file, t);
+    }
     System.Text.Json.Nodes.JsonObject Inits() => (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, [null])!;
     try
     {
@@ -855,6 +985,119 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
 
         ob.Latitude = "-33.85"; ob.Longitude = "151.2"; ob.Elevation = "10";
         Check((string?)Inits()["user_info"]!["Obs. Latitude"] == "-33.85", "The form's site for everything else");
+
+        // After a restart the save folder holds every run: the report and its picture come from one run.
+        var run1 = Dir("save", "WASP-43 b_Results1"); var run2 = Dir("save", "HAT-P-32 b_Results1");
+        var early = DateTime.Now.AddHours(-2);
+        Touch(Path.Combine(run1, "inits_1.json")); Touch(Path.Combine(run2, "inits_2.json"));
+        Touch(Path.Combine(run1, "AAVSO_Files", "AAVSO_WASP-43b.txt"), early); Touch(Path.Combine(run1, "FinalLightCurve_WASP-43b.png"), early);
+        Touch(Path.Combine(run2, "QuickLook", "FinalLightCurve_HAT-P-32b.png"));
+        Check(ResultsViewModel.LatestReportRun(Path.Combine(work, "save")) == run1, "The newest report's run");
+        var view = new ResultsViewModel();
+        view.ScanOutputFiles(ResultsViewModel.LatestReportRun(Path.Combine(work, "save")));
+        Check(view.ReportFile.Contains("WASP-43b") && view.ImageFile.Contains("WASP-43b"), $"One night's files: {view.ReportFile}, {view.ImageFile}");
+        Check(ResultsViewModel.LatestReportRun(run1) == run1 && ResultsViewModel.LatestReportRun(run2) == run2, "A run folder is its own run");
+        Check(ResultsViewModel.LatestReportRun(Dir("no results yet")) == Dir("no results yet"), "A folder without results is scanned itself");
+        Touch(Path.Combine(run1, "AAVSO_Files", "AID_AAVSO_WASP-43.txt"), early);
+        Touch(Path.Combine(work, "save", "HAT-P-32 b_Results2", "AAVSO_Files", "AID_AAVSO_HAT-P-32.txt"));   // a variability-only run's: it writes no report
+        Touch(Path.Combine(work, "save", "HAT-P-32 b_Results2", "variables", "AAVSO_Files", "AID_AAVSO_FortuitousVariables.txt"), DateTime.Now.AddMinutes(1));   // the field variables', not the target's
+        ConfigService.Save(new AppConfig { LastUi = new() { SaveDir = Path.Combine(work, "save") } });
+        var restarted = new MainWindowViewModel().Results;
+        Check(restarted.ReportFile.Contains("WASP-43b") && restarted.ImageFile.Contains("WASP-43b"), $"The same when TransitLab starts: {restarted.ReportFile}, {restarted.ImageFile}");
+        Check(restarted.AidFile.EndsWith("AID_AAVSO_HAT-P-32.txt"), "And the target's newest AID file, whichever run wrote it: " + restarted.AidFile);
+        Check(ResultsViewModel.TargetFiles(Path.Combine(work, "save"), "FinalLightCurve_*.png").Count == 2, "The folder that holds the runs has the pictures of both");
+
+        // What Save inits.json Only puts beside the runs doesn't make their folder a run.
+        var looks = Dir("quick looks only"); var look1 = Path.Combine(looks, "WASP-43 b_Results1");
+        Touch(Path.Combine(look1, "inits_3.json")); Touch(Path.Combine(look1, "QuickLook", "FinalLightCurve_WASP-43b.png"));
+        Touch(Path.Combine(looks, "inits_20261226_090000.json"));
+        view = new ResultsViewModel();
+        view.ScanOutputFiles(ResultsViewModel.LatestReportRun(looks));
+        Check(view.ImageFile.Contains("WASP-43b") && view.ReportFile.EndsWith("—"), $"A saved inits file hides no run's picture: {view.ImageFile}, {view.ReportFile}");
+
+        // Save Plots can be a run's own folder: after loading its settings.
+        Touch(Path.Combine(look1, "QuickLook", "FinalLightCurve_WASP-43b.png"), early);
+        Touch(Path.Combine(look1, "HAT-P-32 b_Results1", "QuickLook", "FinalLightCurve_HAT-P-32b.png"));
+        view.ScanOutputFiles(ResultsViewModel.LatestReportRun(look1));
+        Check(view.ImageFile.Contains("HAT-P-32b"), "Without any report, the newest picture: " + view.ImageFile);
+        Touch(Path.Combine(looks, "WASP-43 b_Results2", "FinalLightCurve_WASP-43b.png"));
+        Touch(Path.Combine(looks, "WASP-43 b_Results3", "Diagnostics", "comp1", "FinalLightCurve_WASP-43b.png"), DateTime.Now.AddMinutes(1));
+        Check(ResultsViewModel.LatestReportRun(looks) == Path.Combine(looks, "WASP-43 b_Results2"), "Of several runs without a report, the one with the newest picture, not a trial fit's: " + ResultsViewModel.LatestReportRun(looks));
+
+        // The folders TransitLab makes are runs; one the user names isn't, also when it lies in a folder with a run's name.
+        foreach (var (name, isRun) in new[] { ("WASP-43 b_15-DEC-2026_Results12_4.3.2", true), ("WASP-43 b_15-DEC-2026_Results1_unknown", true), ("WASP-43 b_Results1", true),
+                                              ("pre_import_20261226_093000", true), ("EXOTIC_Results", false), ("Results 2026", false) })
+        {
+            var parent = Dir("night_Results1", "save"); var made = Path.Combine(parent, name);
+            Touch(Path.Combine(made, "AAVSO_WASP-43b.txt"));
+            Check(ResultsViewModel.LatestReportRun(parent) == (isRun ? made : parent), $"{name} is {(isRun ? "" : "not ")}a run's folder: {ResultsViewModel.LatestReportRun(parent)}");
+            Directory.Delete(parent, true);
+        }
+
+        // Loading a run's settings and running again puts the new run inside the old one's folder.
+        var inner = Path.Combine(run1, "WASP-43 b_Results1");
+        Touch(Path.Combine(inner, "inits_3.json")); Touch(Path.Combine(inner, "QuickLook", "FinalLightCurve_WASP-43b.png"));
+        Check(ResultsViewModel.TargetFiles(run1, "FinalLightCurve_*.png").SequenceEqual([Path.Combine(run1, "FinalLightCurve_WASP-43b.png")])
+              && ResultsViewModel.TargetFiles(inner, "FinalLightCurve_*.png").Count == 1, "Each run shows its own picture");
+        foreach (var typed in new[] { run1 + Path.DirectorySeparatorChar, run1.Replace('\\', '/') })
+            Check(ResultsViewModel.TargetFiles(typed, "FinalLightCurve_*.png").SequenceEqual([Path.Combine(run1, "FinalLightCurve_WASP-43b.png")]), $"However the folder is written: {typed}");
+
+        // After a restart that run's report comes with its own picture, not with the old run's.
+        var later = DateTime.Now.AddMinutes(1);
+        Touch(Path.Combine(inner, "AAVSO_Files", "AAVSO_WASP-43b_again.txt"), later); Touch(Path.Combine(inner, "FinalLightCurve_WASP-43b_again.png"), later);
+        Check(ResultsViewModel.LatestReportRun(Path.Combine(work, "save")) == inner, "The newest report's run is the one inside: " + ResultsViewModel.LatestReportRun(Path.Combine(work, "save")));
+        view.ScanOutputFiles(ResultsViewModel.LatestReportRun(Path.Combine(work, "save")));
+        Check(view.ReportFile.Contains("again") && view.ImageFile.Contains("again"), $"The run inside shows its own files: {view.ReportFile}, {view.ImageFile}");
+        view.ScanOutputFiles(run1);
+        Check(!view.ReportFile.Contains("again") && !view.ImageFile.Contains("again"), $"And the outer one its own: {view.ReportFile}, {view.ImageFile}");
+
+        // A re-fit of a 4.3.2 report is a run inside the old one's AAVSO_Files.
+        var refit = Path.Combine(run1, "AAVSO_Files", "pre_import_20261226_093000");
+        Touch(Path.Combine(refit, "AAVSO_Files", "AAVSO_WASP-43b_refit.txt"), later.AddMinutes(1)); Touch(Path.Combine(refit, "FinalLightCurve_WASP-43b_refit.png"), later.AddMinutes(1));
+        Check(ResultsViewModel.LatestReportRun(Path.Combine(work, "save")) == refit && ResultsViewModel.TargetFiles(run1, "*_refit.*").Count == 0,
+              "A re-fit is a run of its own: " + ResultsViewModel.LatestReportRun(Path.Combine(work, "save")));
+
+        // The target's own files only, however deep; any other folder in a run is part of it.
+        foreach (var folder in new[] { "variables", Path.Combine("QuickLook", "variables"), Path.Combine("QuickLook", "Diagnostics", "comp1") })
+            Touch(Path.Combine(run1, folder, "FinalLightCurve_field.png"), later);
+        Touch(Path.Combine(run1, "kept", "FinalParams_x.json")); Touch(Path.Combine(run1, "kept", "FinalLightCurve_kept.png"));
+        Check(ResultsViewModel.TargetFiles(run1, "FinalLightCurve_*.png").Select(Path.GetFileName).SequenceEqual(["FinalLightCurve_WASP-43b.png", "FinalLightCurve_kept.png"]),
+              "Pictures of the target: " + string.Join(", ", ResultsViewModel.TargetFiles(run1, "FinalLightCurve_*.png")));
+
+        // EXOTIC tries every comparison star first and saves those fits under the final names.
+        var stopped = Dir("stopped");
+        Touch(Path.Combine(stopped, "Diagnostics", "comp1", "FinalLightCurve_WASP-43b.png")); Touch(Path.Combine(stopped, "Diagnostics", "comp1", "FinalParams_WASP-43b.json"));
+        view = new ResultsViewModel();
+        view.ScanOutputFiles(stopped);
+        var realOutput = vmType.GetMethod("HasRealExoticOutput", BindingFlags.NonPublic | BindingFlags.Static)!;
+        Check(!view.ImageFile.Contains("FinalLightCurve"), "A trial fit is not the result: " + view.ImageFile);
+        Check(!(bool)realOutput.Invoke(null, [stopped])!, "A run with trial fits only has produced nothing");
+
+        // A variability-only run without a catalog magnitude has only its differential plot
+        // (the names a real run of EXOTIC 4.3.2 wrote).
+        var sv = Dir("sv");
+        Touch(Path.Combine(sv, "DifferentialMagnitude_WASP-43b_15-December-2026.png"));
+        Touch(Path.Combine(sv, "Stellar_Variability_DifferentialMagnitude.png"));
+        Touch(Path.Combine(sv, "working_artifacts", "Stellar_Variability_DifferentialMagnitude.png"));
+        var svResults = new ResultsViewModel();
+        svResults.ScanOutputFiles(sv, stellarVariabilityOnly: true);
+        Check(svResults.ImageFile.Contains("Stellar_Variability_DifferentialMagnitude"), "Show the differential plot: " + svResults.ImageFile);
+        svResults = new ResultsViewModel();
+        svResults.ScanOutputFiles(sv);
+        Check(svResults.ImageFile.EndsWith("—"), "A transit run doesn't show it: " + svResults.ImageFile);
+
+        // The pictures on the tab: a trial fit isn't shown, the differential plot is.
+        Avalonia.Skia.SkiaPlatform.Initialize();   // reads the files; nothing is drawn
+        var dot = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        foreach (var png in new[] { Path.Combine(stopped, "Diagnostics", "comp1", "FinalLightCurve_WASP-43b.png"), Path.Combine(sv, "Stellar_Variability_DifferentialMagnitude.png") })
+            File.WriteAllBytes(png, dot);
+        view.LoadOutputImages(stopped);
+        Check(!view.HasLightCurve, "A trial fit isn't shown as the light curve");
+        svResults.LoadOutputImages(sv, stellarVariabilityOnly: true);
+        Check(svResults.HasLightCurve, "The differential plot is shown");
+        Touch(Path.Combine(sv, "FinalLightCurve_WASP-43b.png"), early);
+        svResults.ScanOutputFiles(sv, stellarVariabilityOnly: true);
+        Check(svResults.ImageFile.Contains("FinalLightCurve"), "The light curve comes before the differential plot: " + svResults.ImageFile);
 
         // Limb darkening: names with a dot on every PC, and only files the server has.
         var culture = System.Globalization.CultureInfo.CurrentCulture;
@@ -1347,6 +1590,8 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
                 if (worker != 0 || System.Text.RegularExpressions.Regex.Match(view.GetLogText(), @"worker (\d+)") is not { Success: true } m) return;
                 worker = int.Parse(m.Groups[1].Value);
                 during = $"{Path.GetDirectoryName(ob.SaveDir)}, {File.Exists(excluded)}";
+                et.StellarVariabilityOnly = true;
+                File.WriteAllText(Path.Combine(ob.SaveDir, "Stellar_Variability_DifferentialMagnitude.png"), "");
                 if (what == "Save & Run")
                 {
                     mainVm.IsPrereleaseActive = true;
@@ -1374,6 +1619,9 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
                 Check(logged, "Log the interrupted run");
                 Check(SpinWait.SpinUntil(() => !Alive(), TimeSpan.FromSeconds(5)), $"{what}: closing ends EXOTIC");
             }, $"{what}: closing during a run", mainVm);
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();   // the results are shown after the run
+            et.StellarVariabilityOnly = false;
+            Check(view.ImageFile.Contains("Stellar_Variability_DifferentialMagnitude"), $"{what}: a variability-only run's differential plot: {view.ImageFile}");
             Check(blocked, "No second launch while EXOTIC runs");
             Check(during == $"{runs}, {what[0] == 'I'}", $"{what}: during the run its own folder, and no excluded frame: {during} {string.Join(", ", dialogs)}\n{view.GetLogText()}");
             Check(ob.SaveDir == saved && config.LastUi.SaveDir == saved && File.Exists(excluded), $"{what}: afterwards the user's: {ob.SaveDir}, saved as {config.LastUi.SaveDir}, the excluded frame: {File.Exists(excluded)}");
