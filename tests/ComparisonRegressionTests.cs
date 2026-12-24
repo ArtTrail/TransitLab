@@ -391,6 +391,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
 {
     var et = mainVm.EquipmentTarget;
     var ob = mainVm.Observation;
+    var inv = System.Globalization.CultureInfo.InvariantCulture;
     var applyInits = vmType.GetMethod("ApplyInits", fields)!;
     void Load(string json) => applyInits.Invoke(mainVm, [System.Text.Json.Nodes.JsonNode.Parse(json)!.AsObject()]);
     string Build() => ((System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!).ToJsonString();
@@ -611,7 +612,12 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
           "Without a standard neither setting is written");
     Check(!Build().Contains("HJD_UTC") && et.MidTransitTimeLabel.Contains("BJD_TDB"), "Another value drops the old one's standard");
 
-    // What the archive answers.
+    // The archive's transit time keeps every digit.
+    var archiveNumber = typeof(NeaService).GetMethod("F", BindingFlags.NonPublic | BindingFlags.Static)!;
+    var tranmid = (string)archiveNumber.Invoke(null, [System.Text.Json.Nodes.JsonNode.Parse("2457202.184881")])!;
+    Check(tranmid == "2457202.184881", "Archive mid-transit time is not rounded: " + tranmid);
+
+    // The archive gives the transit depth in percent; it stands in for a missing or impossible Rp/Rs.
     // (Shortened rows. The archive has no TIC candidate, only ExoFOP does, and "55 Cnc e" has no transit time here.)
     string? Archive(string url)
     {
@@ -621,11 +627,16 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         var values = planet switch
         {
             "55 Cnc e" => "\"pl_orbper\":0.7365,\"pl_ratror\":null,\"pl_trandep\":0.036,\"pl_trandeperr1\":0.002",
-            _          => "\"pl_orbper\":0.8135,\"pl_ratror\":0.1594,\"pl_tranmid\":2457650.409",
+            "HATS-3 b" => "\"pl_orbper\":3.5479,\"pl_ratror\":10.1,\"pl_trandep\":1.02,\"pl_tranmid\":2456155.96734",
+            _          => "\"pl_orbper\":0.8135,\"pl_ratror\":0.1594,\"pl_tranmid\":2457650.409087",
         };
         return $"[{{\"pl_name\":\"{planet}\",{values}}}]";
     }
     new CannedWeb(Archive).InPlaceOf(typeof(NeaService), typeof(ExoFopService));
+    var fromDepth = NeaService.FetchAsync("55 Cnc e").Result!;
+    Check(Math.Abs(double.Parse(fromDepth.RpRs, inv) - 0.018974) < 1e-6 && Math.Abs(double.Parse(fromDepth.RpRsUnc, inv) - 0.000527) < 1e-6 && fromDepth.RpRsWarning.Length == 0, $"Rp/Rs from a depth of 0.036 ± 0.002%: {fromDepth.RpRs} ± {fromDepth.RpRsUnc} ({fromDepth.RpRsWarning})");
+    fromDepth = NeaService.FetchAsync("HATS-3 b").Result!;
+    Check(Math.Abs(double.Parse(fromDepth.RpRs, inv) - 0.10100) < 1e-5 && fromDepth.RpRsWarning.Contains("transit depth"), $"Rp/Rs 10.1 is replaced from a depth of 1.02%: {fromDepth.RpRs} ({fromDepth.RpRsWarning})");
 
     // A report's published transit time, not the night's own fit; and its filter range.
     var report = Path.GetTempFileName();
@@ -693,7 +704,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
             "#FILTER-XC={\"name\":\"L\",\"desc\":\"Luminance\",\"fwhm\":[{\"value\":\"402.5\",\"units\":\"nm\"},{\"value\":\"698.5\",\"units\":\"nm\"}]}"]);
         var stable = AavsoReportImportService.Parse(report);
         Check(stable.Tc is null && stable.FittedTc == 2461389.94992 && stable.WlMin == 402.5 && stable.WlMax == 698.5, "A 4.3.1 report has no published time; its fwhm list still reads");
-        Check(((Task<bool>)applyReport.Invoke(mainVm, [stable])!).Result && et.MidTransitTime == "2457650.409", "Then the archive's is used: " + et.MidTransitTime);
+        Check(((Task<bool>)applyReport.Invoke(mainVm, [stable])!).Result && et.MidTransitTime == "2457650.409087", "Then the archive's is used: " + et.MidTransitTime);
         foreach (var planet in new[] { "55 Cnc e", "TIC 220432308 b" })
         {
             et.HostStarName = "WASP-43"; et.MidTransitTime = "2457650.409087"; et.Teff = "4500"; et.Logg = "4.6";
