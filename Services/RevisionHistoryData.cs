@@ -36,6 +36,7 @@ public static class RevisionHistoryData
             "• Changed: plate solving with StarFix 2.0.0 or later now asks StarFix for lens-distortion (SIP) terms, in single solves and Solve All Frames. StarFix adds them only when the field measurably needs them, which in tests meant large fields: on a 31′ field the solution moved by up to 4″ at the corners and the star-match error halved, while MicroObservatory frames stayed plain. TransitLab (issue #101) and EXOTIC both read these terms. Older StarFix versions are solved as before.",
             "• Changed: the Diagnostics window wraps long log lines to the window width, so a whole line can be read without scrolling sideways. Before, each line ran off the right edge.",
             "• Changed: the User Guide describes StarFix as one of the four plate solvers, with how to set it up (install, Gaia catalog, Auto-detect) and what it needs to solve. It also recommends StarFix for MicroObservatory frames; the guide still said a warning about them appears with ASTAP, which was removed in 2.10.4.",
+            "• Fix: the Plate Solve Setup window shows the Search radius whenever ASTAP or StarFix is the active or fallback solver. It was inside the ASTAP settings, so with StarFix alone it was hidden even though StarFix uses it.",
         ]),
         new("2.10.4", "2026-12-13",
         [

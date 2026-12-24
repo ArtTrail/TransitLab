@@ -228,23 +228,13 @@
 
                     <!-- Parameters -->
                     <TextBlock Text="Solve parameters" FontWeight="SemiBold"/>
-                    <Grid ColumnDefinitions="220,130" RowDefinitions="Auto,6,Auto">
+                    <Grid ColumnDefinitions="220,130" RowDefinitions="Auto">
 
-                        <!-- Search radius -->
+                        <!-- Downsample (Search radius is in its own section below, shared with StarFix) -->
                         <TextBlock Grid.Row="0" Grid.Column="0"
-                                   Text="Search radius (arcminutes)"
-                                   VerticalAlignment="Center"/>
-                        <NumericUpDown Grid.Row="0" Grid.Column="1"
-                                       Value="{Binding SearchRadius}"
-                                       Minimum="10" Maximum="600" Increment="10"
-                                       FormatString="0"
-/>
-
-                        <!-- Downsample -->
-                        <TextBlock Grid.Row="2" Grid.Column="0"
                                    Text="Downsample (0 = auto)"
                                    VerticalAlignment="Center"/>
-                        <NumericUpDown Grid.Row="2" Grid.Column="1"
+                        <NumericUpDown Grid.Row="0" Grid.Column="1"
                                        Value="{Binding Downsample}"
                                        Minimum="0" Maximum="8" Increment="1"
                                        FormatString="0"
@@ -253,12 +243,34 @@
 
                     <!-- Parameter hints -->
                     <TextBlock Classes="hint" TextWrapping="Wrap"
-                               Text="Search radius: arcminutes of sky to search around the image center (10ʹ–600ʹ). Typical values: 30–60ʹ for known fields, 120–300ʹ for blind solves. Downsample: reduce image resolution before solving — use 0 (auto) for most cameras, 2–4 for very wide-field or high-resolution images."/>
+                               Text="Downsample: reduce image resolution before solving — use 0 (auto) for most cameras, 2–4 for very wide-field or high-resolution images."/>
 
                 </StackPanel>
             </Border>
 
-            <!-- ── Solve scope — shared by all three solvers, not ASTAP-specific ──── -->
+            <!-- ── Search radius — used by ASTAP and StarFix (active or fallback) ──── -->
+            <Border IsVisible="{Binding ShowSearchRadius}"
+                    BorderBrush="{StaticResource BrushSep}"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    Padding="10,8,10,10">
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="h2" Text="Search radius"/>
+                    <Grid ColumnDefinitions="220,130">
+                        <TextBlock Grid.Column="0"
+                                   Text="Search radius (arcminutes)"
+                                   VerticalAlignment="Center"/>
+                        <NumericUpDown Grid.Column="1"
+                                       Value="{Binding SearchRadius}"
+                                       Minimum="10" Maximum="600" Increment="10"
+                                       FormatString="0"/>
+                    </Grid>
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
+                               Text="Used by ASTAP and StarFix: how far from the frame's header position (or the Target RA/Dec) to search, 10ʹ–600ʹ. Typical values: 30–60ʹ when the header position is good, 120–300ʹ when it is rough."/>
+                </StackPanel>
+            </Border>
+
+            <!-- ── Solve scope — shared by all solvers, not ASTAP-specific ──── -->
             <Border BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
                     CornerRadius="2"

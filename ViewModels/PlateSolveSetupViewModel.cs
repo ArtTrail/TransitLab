@@ -82,11 +82,14 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
 
     public bool ShowAstapSettings   => UseAstap   || SelectedFallback == "ASTAP";
     public bool ShowStarFixSettings => UseStarFix || SelectedFallback == "StarFix";
+    /// <summary>Search radius is used by ASTAP and StarFix (active or fallback), not the online solvers.</summary>
+    public bool ShowSearchRadius    => ShowAstapSettings || ShowStarFixSettings;
 
     partial void OnSelectedFallbackChanged(string value)
     {
         OnPropertyChanged(nameof(ShowAstapSettings));
         OnPropertyChanged(nameof(ShowStarFixSettings));
+        OnPropertyChanged(nameof(ShowSearchRadius));
     }
 
     private string ActiveSolverKey => UseAstap ? "ASTAP" : UseNextAstro ? "NextAstro" : UseStarFix ? "StarFix" : "AstrometryNet";
@@ -113,6 +116,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             : $"{string.Join(" and ", missing)} can be the fallback once {(missing.Count == 1 ? "it is" : "they are")} set up: select {(missing.Count == 1 ? "it" : "each")} as the active solver once to install or locate {(missing.Count == 1 ? "it" : "them")}.";
         OnPropertyChanged(nameof(ShowAstapSettings));
         OnPropertyChanged(nameof(ShowStarFixSettings));
+        OnPropertyChanged(nameof(ShowSearchRadius));
     }
 
     // ── Radio button change handlers ──────────────────────────────────────────
