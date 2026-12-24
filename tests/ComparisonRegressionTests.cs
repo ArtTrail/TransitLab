@@ -555,3 +555,16 @@ finally
     Console.WriteLine("Fallback solver checks passed.");
 }
 
+
+// Issue #96: EXOTIC pre-release update check — version parsing (the GitHub call is checked live by hand).
+{
+    Check(ExoticPrereleaseCheckService.InstalledHash("4.3.2.dev130+g6efeab8f1.d20260829") == "6efeab8f1", "pre-release check: hash from a dirty-build version");
+    Check(ExoticPrereleaseCheckService.InstalledHash("4.3.2.dev234+g202e5a333") == "202e5a333", "pre-release check: hash from a clean-build version");
+    Check(ExoticPrereleaseCheckService.InstalledHash("4.3.1") is null, "pre-release check: stable has no hash, no check");
+    Check(ExoticPrereleaseCheckService.InstalledHash("4.3.2.dev5") is null, "pre-release check: no hash, no check");
+    Check(ExoticPrereleaseCheckService.InstalledHash("4.3.3.dev1+gabcdef12") is null, "pre-release check: only 4.3.2.dev builds");
+    var behind = new ExoticPrereleaseCheckService.CheckResult(ExoticPrereleaseCheckService.State.Behind, "a1b2c3d4e5", new DateTime(2026, 12, 20), 7);
+    Check(ExoticPrereleaseCheckService.Describe(behind) == "Your EXOTIC pre-release is 7 commits behind the latest dev branch (latest: 2026-12-20).",
+          "pre-release check: behind message");
+    Console.WriteLine("EXOTIC pre-release check checks passed.");
+}

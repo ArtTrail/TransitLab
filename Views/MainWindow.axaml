@@ -120,6 +120,36 @@
             </StackPanel>
         </Border>
 
+        <!-- ── EXOTIC pre-release update notice (issue #96) ──────────────── -->
+        <Border DockPanel.Dock="Top"
+                IsVisible="{Binding IsExoticPrereleaseNoticeVisible}"
+                Background="#4a3a12"
+                Padding="8,6">
+            <StackPanel Spacing="6">
+                <TextBlock Text="{Binding ExoticPrereleaseNoticeText}"
+                           Foreground="#ffd98a"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"/>
+                <WrapPanel Orientation="Horizontal">
+                <Button Content="Update"
+                        Command="{Binding UpdateExoticPrereleaseCommand}"
+                        Classes="primary" Margin="0,0,8,0"
+                        ToolTip.Tip="Opens Python &amp; EXOTIC Setup and reinstalls the pre-release from its branch (asks first)."/>
+                <Button Content="What changed"
+                        Command="{Binding OpenExoticPrereleaseCommitsCommand}"
+                        Classes="toolbar" Margin="0,0,8,0"
+                        ToolTip.Tip="Opens the branch's commit list on GitHub. Updating can change how EXOTIC behaves."/>
+                <Button Content="Don't remind me about this version"
+                        Command="{Binding DismissExoticPrereleaseVersionCommand}"
+                        Classes="toolbar" Margin="0,0,8,0"
+                        ToolTip.Tip="Hides this notice until the branch has a newer commit."/>
+                <Button Content="Not now"
+                        Command="{Binding HideExoticPrereleaseNoticeCommand}"
+                        Classes="toolbar"/>
+                </WrapPanel>
+            </StackPanel>
+        </Border>
+
         <!-- ── Update banner: downloading ───────────────────────────────── -->
         <Border DockPanel.Dock="Top"
                 IsVisible="{Binding IsUpdateDownloading}"

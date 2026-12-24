@@ -882,10 +882,34 @@ public partial class ExoticSetupViewModel : ViewModelBase
         ConfigSaveCallback?.Invoke();
     }
 
+    /// <summary>Raised after a successful pre-release install from a branch (issue #96 hides its notice).</summary>
+    public Action? PrereleaseInstalled { get; set; }
+
     [RelayCommand]
     private async Task CheckPrereleaseVersion()
     {
         if (string.IsNullOrWhiteSpace(BranchUrl)) return;
+
+        // Issue #96: for the pinned pre-release branch, compare the installed commit with the
+        // branch HEAD on GitHub — a few seconds, and says how far behind. Anything it can't
+        // answer falls through to the pip check below.
+        if (IsWbom(BranchUrl) && ExoticPrereleaseCheckService.InstalledHash(_prereleaseCachedVersion) is not null)
+        {
+            PrereleaseVersionCheckStatus = "⟳  Checking GitHub…";
+            var gh = await ExoticPrereleaseCheckService.CheckAsync(_prereleaseCachedVersion);
+            SessionLogService.Write($"[EXOTIC pre-release] Manual check: installed {_prereleaseCachedVersion}, branch HEAD {gh.HeadShort}: {gh.State}" +
+                                    (gh.Message.Length > 0 ? $" ({gh.Message})" : ""));
+            if (gh.State != ExoticPrereleaseCheckService.State.CouldNotCheck)
+            {
+                PrereleaseVersionCheckStatus = gh.State switch
+                {
+                    ExoticPrereleaseCheckService.State.UpToDate => ExoticPrereleaseCheckService.Describe(gh),
+                    ExoticPrereleaseCheckService.State.Behind   => "⚠  " + ExoticPrereleaseCheckService.Describe(gh) + " Click Install Environment to update.",
+                    _                                           => "⚠  " + ExoticPrereleaseCheckService.Describe(gh),
+                };
+                return;
+            }
+        }
         var pythonForCheck = !string.IsNullOrEmpty(_prereleasePythonExe) ? _prereleasePythonExe : _prereleasePythonBaseExe;
         if (pythonForCheck is null) { PrereleaseVersionCheckStatus = "✗  Python 3.12+ is not detected. Run Check System on the Pre-release card first."; return; }
 
@@ -971,6 +995,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
             if (!string.IsNullOrWhiteSpace(note)) Log(note.Trim());
 
             ConfigSaveCallback?.Invoke();
+            PrereleaseInstalled?.Invoke();
         }
         catch (OperationCanceledException) { HeadlineText = "Cancelled."; }
         catch (Exception ex)              { HeadlineText = $"Error: {ex.Message}"; Log($"ERROR: {ex.Message}"); }

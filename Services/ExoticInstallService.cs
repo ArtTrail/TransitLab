@@ -54,6 +54,7 @@ public static class ExoticInstallService
         Path.Combine(Path.GetTempPath(), PyInstallerName312);
 
     private const string PrereleaseBranch = "michael_fitzgeralds_wonderful_branch_of_magic";
+    public  const string PrereleaseBranchName = PrereleaseBranch;   // issue #96: the update check compares against this branch
     private const string PrereleaseRepository = "git+https://github.com/rzellem/EXOTIC";
     internal const string DefaultPrereleaseUrl = PrereleaseRepository + ".git@" + PrereleaseBranch;
     private const string PrereleaseWheelhouseUrl =

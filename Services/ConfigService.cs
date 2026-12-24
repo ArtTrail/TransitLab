@@ -230,6 +230,10 @@ public class AppConfig
     // Update checker — "Skip" means "don't ask about this specific version again," not "not
     // now," so it has to persist (both across the daily re-check and across relaunches).
     public string SkippedUpdateVersion { get; set; } = "";
+    // Issue #96: automatic EXOTIC pre-release update check (once a day; a dismissed branch HEAD stays quiet).
+    public DateTime? ExoticPrereleaseLastCheckUtc      { get; set; }
+    public string    ExoticPrereleaseLastCheckedVersion { get; set; } = "";
+    public string    ExoticPrereleaseDismissedSha       { get; set; } = "";
 }
 
 public class SessionRecord

@@ -26,6 +26,7 @@ public partial class MainWindow : Window
                 vm.OpenAavsoFilePickerFunc         = OpenAavsoFileAsync;
                 vm.BrowseExoticFunc                = BrowseExoticAsync;
                 vm.SelectTabFunc                   = idx => MainTabs.SelectedIndex = idx;
+                vm.UpdateExoticPrereleaseFunc      = () => UpdateExoticPrereleaseFromNoticeAsync(vm);
                 vm.ShowErrorFunc                   = ShowErrorAsync;
                 vm.ShowConfirmFunc                 = ShowConfirmAsync;
                 vm.BrowseUpdateFolderFunc          = BrowseUpdateFolderAsync;
@@ -98,6 +99,27 @@ public partial class MainWindow : Window
     private void OnExoticSetupClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel vm) return;
+        // Auto-detect both environments' Python + EXOTIC status as soon as the window is up,
+        // so each card shows current state without the user having to click Check System first.
+        OpenExoticSetupWindow(vm);
+        _ = vm.ExoticSetup.DetectAllAsync();
+    }
+
+    /// <summary>Issue #96: the pre-release update notice's Update button — the Setup window's own
+    /// reinstall-from-branch path (Install Environment, which asks before it starts).</summary>
+    private async Task UpdateExoticPrereleaseFromNoticeAsync(MainWindowViewModel vm)
+    {
+        OpenExoticSetupWindow(vm);
+        await vm.ExoticSetup.DetectAllAsync();
+        vm.ExoticSetup.BranchUrl = ExoticSetupViewModel.WbomBranchUrl;
+        if (vm.ExoticSetup.InstallBranchCommand.CanExecute(null))
+            await vm.ExoticSetup.InstallBranchCommand.ExecuteAsync(null);
+        else
+            vm.ExoticSetup.HeadlineText = "Couldn't start the update — the Pre-release environment's Python wasn't found. Click Check System on the Pre-release card, then Install Environment.";
+    }
+
+    private Window OpenExoticSetupWindow(MainWindowViewModel vm)
+    {
         var win = new Window
         {
             Title     = "Python & EXOTIC Setup",
@@ -114,10 +136,7 @@ public partial class MainWindow : Window
         vm.ExoticSetup.ShowConfirmAsync = (title, message) => ShowSetupConfirmAsync(win, title, message);
 
         win.Show(this);
-
-        // Auto-detect both environments' Python + EXOTIC status as soon as the window is up,
-        // so each card shows current state without the user having to click Check System first.
-        _ = vm.ExoticSetup.DetectAllAsync();
+        return win;
     }
 
     private static async Task<bool> ShowSetupConfirmAsync(Window owner, string title, string message)

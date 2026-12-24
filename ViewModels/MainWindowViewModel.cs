@@ -209,7 +209,11 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (DateTime.UtcNow.Date <= _lastAutoUpdateCheckUtcDate) return;
             _lastAutoUpdateCheckUtcDate = DateTime.UtcNow.Date;
-            Avalonia.Threading.Dispatcher.UIThread.Post(async () => await RunAutomaticUpdateCheckAsync());
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                await RunAutomaticUpdateCheckAsync();
+                await CheckExoticPrereleaseAsync();
+            });
         }, null, interval, interval);
     }
 
@@ -417,6 +421,89 @@ public partial class MainWindowViewModel : ViewModelBase
         OnPropertyChanged(nameof(QuickLookTooltip));
     }
 
+    // ── EXOTIC pre-release update notice (issue #96) ─────────────────────────
+    [ObservableProperty] private bool   _isExoticPrereleaseNoticeVisible;
+    [ObservableProperty] private string _exoticPrereleaseNoticeText = "";
+    private string? _activeExoticVersion;
+    private string  _exoticPrereleaseNoticeSha = "";
+    private int     _exoticPrereleaseCheckRunning;
+
+    /// <summary>Set by the main window: opens Python &amp; EXOTIC Setup and reinstalls the pre-release from its branch.</summary>
+    public Func<Task>? UpdateExoticPrereleaseFunc { get; set; }
+
+    /// <summary>
+    /// When the active environment is the EXOTIC 4.3.2 pre-release from the pinned branch, checks
+    /// at most once a day (and again after the installed version changes) whether it is behind
+    /// the branch, and shows a notice if so. Silent on Stable and on any failure (logged).
+    /// </summary>
+    private async Task CheckExoticPrereleaseAsync()
+    {
+        var version = _activeExoticVersion;
+        if (!ExoticPrereleaseCheckService.IsPrerelease(version)) { IsExoticPrereleaseNoticeVisible = false; return; }
+
+        var pre = _cfg.ExoticEnvironments.FirstOrDefault(e => e.Name == "Pre-release");
+        var src = pre?.SourceBranchUrl;
+        if (!string.IsNullOrWhiteSpace(src) &&
+            !src.TrimEnd('/').EndsWith("@" + ExoticInstallService.PrereleaseBranchName, StringComparison.OrdinalIgnoreCase))
+        {
+            SessionLogService.Write($"[EXOTIC pre-release] Update check skipped — installed from another branch ({src}).");
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (_cfg.ExoticPrereleaseLastCheckUtc?.Date == now.Date && _cfg.ExoticPrereleaseLastCheckedVersion == version) return;
+        if (Interlocked.Exchange(ref _exoticPrereleaseCheckRunning, 1) == 1) return;
+        try
+        {
+            var r = await ExoticPrereleaseCheckService.CheckAsync(version);
+            SessionLogService.Write($"[EXOTIC pre-release] Installed {version}; branch HEAD {r.HeadShort}: {r.State}" +
+                                    (r.State == ExoticPrereleaseCheckService.State.Behind ? $", {r.CommitsBehind} commits behind" : "") +
+                                    (r.Message.Length > 0 ? $" ({r.Message})" : ""));
+            if (r.State == ExoticPrereleaseCheckService.State.CouldNotCheck) return;   // try again next time
+
+            _cfg.ExoticPrereleaseLastCheckUtc       = now;
+            _cfg.ExoticPrereleaseLastCheckedVersion = version!;
+            ConfigService.Save(_cfg);
+
+            if (r.State == ExoticPrereleaseCheckService.State.Behind && r.HeadSha != _cfg.ExoticPrereleaseDismissedSha)
+            {
+                _exoticPrereleaseNoticeSha       = r.HeadSha;
+                ExoticPrereleaseNoticeText       = ExoticPrereleaseCheckService.Describe(r) + " Update?";
+                IsExoticPrereleaseNoticeVisible  = true;
+            }
+            else IsExoticPrereleaseNoticeVisible = false;
+        }
+        catch (Exception ex) { SessionLogService.Write($"[EXOTIC pre-release] Update check failed: {ex.Message}"); }
+        finally { Interlocked.Exchange(ref _exoticPrereleaseCheckRunning, 0); }
+    }
+
+    [RelayCommand]
+    private async Task UpdateExoticPrereleaseAsync()
+    {
+        SessionLogService.Write("[EXOTIC pre-release] User clicked Update on the update notice.");
+        IsExoticPrereleaseNoticeVisible = false;
+        if (UpdateExoticPrereleaseFunc is not null) await UpdateExoticPrereleaseFunc();
+    }
+
+    [RelayCommand]
+    private void DismissExoticPrereleaseVersion()
+    {
+        _cfg.ExoticPrereleaseDismissedSha = _exoticPrereleaseNoticeSha;
+        ConfigService.Save(_cfg);
+        IsExoticPrereleaseNoticeVisible = false;
+        SessionLogService.Write($"[EXOTIC pre-release] Won't remind about branch HEAD {_exoticPrereleaseNoticeSha} again.");
+    }
+
+    [RelayCommand]
+    private void HideExoticPrereleaseNotice() => IsExoticPrereleaseNoticeVisible = false;
+
+    [RelayCommand]
+    private void OpenExoticPrereleaseCommits()
+    {
+        try { Process.Start(new ProcessStartInfo(ExoticPrereleaseCheckService.CommitsUrl) { UseShellExecute = true }); }
+        catch (Exception ex) { SessionLogService.Write($"[EXOTIC pre-release] Could not open {ExoticPrereleaseCheckService.CommitsUrl}: {ex.Message}"); }
+    }
+
     /// <summary>
     /// Detects whether the active EXOTIC environment is the 4.3.2 pre-release dev build, for
     /// gating Quick Look mode and the Advanced settings' CLI switches. Called at startup and
@@ -431,11 +518,14 @@ public partial class MainWindowViewModel : ViewModelBase
                 ? await ExoticInstallService.GetExoticVersionAsync(pythonExe)
                 : null;
             IsPrereleaseActive = version?.StartsWith("4.3.2.dev", StringComparison.OrdinalIgnoreCase) == true;
+            _activeExoticVersion = version;
         }
         catch
         {
             IsPrereleaseActive = false;
+            _activeExoticVersion = null;
         }
+        _ = CheckExoticPrereleaseAsync();
 
         if (IsPrereleaseActive && !_cfg.HasSeenWbomFeaturesAlert)
         {
@@ -475,6 +565,11 @@ public partial class MainWindowViewModel : ViewModelBase
         ExoticSetup.ActiveEnvironmentChanged = envName =>
         {
             SaveExoticSetupLists();
+            _ = RefreshPrereleaseGatingAsync();
+        };
+        ExoticSetup.PrereleaseInstalled = () =>
+        {
+            IsExoticPrereleaseNoticeVisible = false;
             _ = RefreshPrereleaseGatingAsync();
         };
         FrameAnalysis.FitsDirFunc      = () => Observation.FitsDir;
