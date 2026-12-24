@@ -15,7 +15,7 @@ namespace TransitLab.Services;
 /// (<c>{"file","ra","dec","radius"}</c>) and answers with one JSON line on stdout — the same fields
 /// as one-shot <c>--json</c>, plus <c>"ok"</c> — writing the WCS into the file as one-shot mode does.
 /// It keeps the Python imports and catalog cache loaded, and carries each frame's solution into the
-/// next (StarFix ≥ 1.2.0 "track mode"), so frames after the first take well under a second. A frame
+/// next (StarFix ≥ 2.0.0 "track mode"), so frames after the first take well under a second. A frame
 /// that fails answers <c>{"ok": false, "error"}</c> and never ends the session. Closing stdin ends it.
 /// Ported from StarFix's own Services/BatchSolverSession.cs.
 /// </summary>
@@ -143,12 +143,12 @@ public sealed class StarFixServerSession : IAsyncDisposable
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _capable = new();
 
     /// <summary>
-    /// True when this solve.exe is recent enough for server mode to be worth using (StarFix ≥ 1.2.0).
+    /// True when this solve.exe is recent enough for server mode to be worth using (StarFix ≥ 2.0.0).
     /// Measured 2026-12-23 on 24 C11 frames: StarFix 1.0–1.1's server mode seeds each frame from
     /// the previous one through a path that refines to a degraded solution (pixel scale drifting
-    /// 0.5%, up to 8″ off at the corners against 2.6″ for a fresh solve per frame); 1.2.0's
+    /// 0.5%, up to 8″ off at the corners against 2.6″ for a fresh solve per frame); 2.0.0's
     /// track mode matched a fresh solve to within ~0.4″ while 8× faster. StarFix's own version
-    /// stamp can't tell them apart (1.2.0's exe still reports 1.0.0) and the solver has no
+    /// stamp can't tell them apart (2.0.0's exe still reports 1.0.0) and the solver has no
     /// --version, so the test is the --sip option, which arrived with the same solver build.
     /// Cached per exe for the app session.
     /// </summary>

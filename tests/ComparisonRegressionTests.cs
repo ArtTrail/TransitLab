@@ -496,9 +496,9 @@ finally
     var junk = StarFixServerSession.ParseResponse("Traceback (most recent call last):");
     Check(!junk.Ok && junk.Message.StartsWith("unreadable reply"), "StarFix server: a non-JSON line is a failed frame, not a crash");
     Check(!StarFixServerSession.HelpShowsTrackMode("usage: solve [-h] [--ra RA] [--json] [--server] [file]"),
-          "StarFix server: a pre-1.2.0 solver (no --sip) is not used in server mode");
+          "StarFix server: a pre-2.0.0 solver (no --sip) is not used in server mode");
     Check(StarFixServerSession.HelpShowsTrackMode("usage: solve [-h] [--json] [--server] [--sip | --no-sip] [file]"),
-          "StarFix server: a 1.2.0 solver is used in server mode");
+          "StarFix server: a 2.0.0 solver is used in server mode");
     Console.WriteLine("StarFix server-mode checks passed.");
 }
 

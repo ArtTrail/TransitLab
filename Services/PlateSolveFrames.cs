@@ -169,7 +169,7 @@ public static partial class PlateSolveService
     }
 
     /// <summary>
-    /// StarFix, one frame at a time. For a run of more than one frame with StarFix ≥ 1.2.0 it keeps
+    /// StarFix, one frame at a time. For a run of more than one frame with StarFix ≥ 2.0.0 it keeps
     /// one solve.exe --server process (#102); if that can't start or stops, it goes on with one
     /// process per frame.
     /// </summary>
@@ -186,7 +186,7 @@ public static partial class PlateSolveService
             if (!File.Exists(solveExe)) return;   // the per-frame solve reports "not found"
             if (!await StarFixServerSession.SupportsTrackModeAsync(solveExe, ct))
             {
-                SessionLogService.Write("[PlateSolve/StarFix] This StarFix solver predates 1.2.0 — solving one process per frame. " +
+                SessionLogService.Write("[PlateSolve/StarFix] This StarFix solver predates 2.0.0 — solving one process per frame. " +
                                         "Updating StarFix makes Solve All Frames several times faster.");
                 return;
             }
