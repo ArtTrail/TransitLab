@@ -7,6 +7,10 @@
 
     <DockPanel Margin="7,8,7,8">
 
+        <!-- ── Experimental label ─────────────────────────────────────────── -->
+        <TextBlock DockPanel.Dock="Top" Text="Experimental" FontWeight="SemiBold"
+                   Foreground="{StaticResource BrushWarn}" Margin="0,0,0,4"/>
+
         <!-- ── Controls ───────────────────────────────────────────────────── -->
         <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,4">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">

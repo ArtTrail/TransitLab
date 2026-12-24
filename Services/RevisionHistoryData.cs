@@ -32,6 +32,7 @@ public static class RevisionHistoryData
             "• Fix: StarFix now starts its search from each frame's own header position (RA/DEC, or OBJCTRA/OBJCTDEC), and uses the Target RA/Dec only for frames without one. Before, it always used the Target RA/Dec, which could still hold the previous target's position while a new target was loading, so every frame of a night could fail to solve. The log now says where each StarFix solve started its search.",
             "• Changed: the Plate Solve Setup window has the compact look of the main window and opens shorter, with its settings in a scrolling area that always shows its scroll bar. Save and Close stay at the bottom, outside the scrolling area, so they are always visible.",
             "• Changed: every settings window (Settings, Comp Stars, Advanced, Automation, Plate Solve Setup) ends with the same two buttons in the same place, Cancel then Save at the bottom right. Automation had only Close, and Plate Solve Setup had Save then Close. Cancel in Automation puts the monitor folder and start time back as they were. The sub-windows (these, About, Tip of the Day, Submit Feedback, Revision History, Previous Versions, Support, Quick Start, ldtk download, exclusion sessions) now use the compact spacing of the main window.",
+            "• Changed: the Field Scan tab is marked \"Experimental\" at the top.",
         ]),
         new("2.10.4", "2026-12-13",
         [
