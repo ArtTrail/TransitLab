@@ -46,6 +46,11 @@
         </Button>
         <TextBlock TextWrapping="Wrap" Classes="hint"
                    Text="If the invite link has expired: the workspace is uol-ets.slack.com, and NASA's Exoplanet Watch web page links to a current invite."/>
+        <TextBlock Classes="h2" Text="Bugs and feature ideas" Margin="0,10,0,0"/>
+        <TextBlock TextWrapping="Wrap"
+                   Text="Please use Submit Feedback (Help → Submit Feedback) to report a suspected bug or suggest a new feature. It goes straight to the TransitLab issue list, so it can be tracked and fixed."/>
+        <Button Content="Submit Feedback" Click="OnFeedbackClick" HorizontalAlignment="Left" Margin="0,4,0,0"
+                ToolTip.Tip="Open the Submit Feedback window"/>
         <TextBlock x:Name="OpenErrorText" Classes="err" TextWrapping="Wrap" IsVisible="False"/>
     </StackPanel>
     </ScrollViewer>

@@ -19,6 +19,11 @@ public partial class SupportView : UserControl
 
     public SupportView() => InitializeComponent();
 
+    /// <summary>Set by the main window: opens Help → Submit Feedback.</summary>
+    public Action? OpenFeedback { get; set; }
+
+    private void OnFeedbackClick(object? sender, RoutedEventArgs e) => OpenFeedback?.Invoke();
+
     private void OnEmailClick(object? sender, RoutedEventArgs e) =>
         Open($"mailto:{SupportEmail}?subject={Uri.EscapeDataString($"TransitLab {AppInfo.Version} support")}");
 

@@ -235,6 +235,7 @@ public partial class MainWindow : Window
     // Issue #93: Help → Support.
     private void OnSupportClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        var view = new SupportView();
         var win = new Window
         {
             Title                 = "Support",
@@ -243,8 +244,9 @@ public partial class MainWindow : Window
             MinWidth              = 360,
             CanResize             = true,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content               = new SupportView(),
+            Content               = view,
         };
+        view.OpenFeedback = () => { win.Close(); OnBugReportClick(null, new Avalonia.Interactivity.RoutedEventArgs()); };
         win.Show(this);
     }
 
