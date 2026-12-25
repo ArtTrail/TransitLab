@@ -964,6 +964,8 @@ static class ArchiveTests
         Wait(vm.RunCommand.ExecuteAsync(null));
         if (!keep)
         {
+            // the run reads a renamed folder again when it ends, and a folder with a frame open can't be renamed
+            Read(vm);
             var renamed = new List<(string Marked, string Was)>();
             var moved = new List<int>();
             for (int i = 0; i < before.Count && i < vm.Rows.Count; i++)

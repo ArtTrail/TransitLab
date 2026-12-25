@@ -420,20 +420,29 @@ static partial class PlateSolveTests
     {
         if (!OperatingSystem.IsWindows()) return;
         var frame = Frames("f1")[0];
+        var folder = Path.GetDirectoryName(frame)!;
+        var changed = File.ReadAllBytes(frame);
+        changed[4000] = 0xAB;
         Task saving;
         using (new FileStream(frame, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
         {
             saving = Task.Run(() => WriteWcs(frame, Solution(AstapRa)));
-            await Task.Delay(400);   // it has read the frame, and is waiting for it to be closed
-            using var other = new FileStream(frame, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            other.Seek(4000, SeekOrigin.Begin);
-            other.WriteByte(0xAB);
+            // Its new file lies beside the frame: it has read the frame, and is waiting for it to be closed.
+            Check(SpinWait.SpinUntil(() => Directory.GetFiles(folder).Length == 2, 5000), "saving didn't get as far as waiting");
+            // It tries every 100 ms. The change comes between two tries, and the frame is closed before the next one,
+            // which has to look at the frame once more before it replaces it.
+            await Task.Delay(150);   // also a later time of writing than the frame's own
+            using (var other = new FileStream(frame, FileMode.Open, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                other.Seek(4000, SeekOrigin.Begin);
+                other.WriteByte(0xAB);
+            }
+            await Task.Delay(30);    // a try that had already looked at the frame has normally failed by now
         }
-        var changed = File.ReadAllBytes(frame);
         var error = await ErrorOf(saving);
         Check(error is not null && error.Message.Contains("another program has changed the file meanwhile"), $"the message is \"{error?.Message}\"");
-        Check(changed[4000] == 0xAB && File.ReadAllBytes(frame).SequenceEqual(changed), "the other program's change is lost");
-        Check(Directory.GetFiles(Path.GetDirectoryName(frame)!).Length == 1, "another file is left in the folder");
+        Check(File.ReadAllBytes(frame).SequenceEqual(changed), "the other program's change is lost");
+        Check(Directory.GetFiles(folder).Length == 1, "another file is left in the folder");
     }
 
     private static async Task FrameReplacedMeanwhile()
