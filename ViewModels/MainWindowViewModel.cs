@@ -1991,6 +1991,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// Diagnostics\EXOTIC_RunLog_*.log (the Pre-release build's separate, distinct convention —
     /// Stable never writes here and Pre-release never writes exotic.log). Returns null if neither
     /// exists, e.g. the process never got far enough to create either.
+    /// A Quick Look has its Diagnostics folder inside QuickLook\, hence the recursive search.
     /// </summary>
     private static string? FindExoticErrorLogPath(string dir)
     {
@@ -1999,9 +2000,7 @@ public partial class MainWindowViewModel : ViewModelBase
             var exoticLog = Path.Combine(dir, "exotic.log");
             if (File.Exists(exoticLog)) return exoticLog;
 
-            var diagDir = Path.Combine(dir, "Diagnostics");
-            if (!Directory.Exists(diagDir)) return null;
-            return Directory.GetFiles(diagDir, "EXOTIC_RunLog_*.log")
+            return Directory.GetFiles(dir, "EXOTIC_RunLog_*.log", SearchOption.AllDirectories)
                 .OrderByDescending(File.GetLastWriteTime)
                 .FirstOrDefault();
         }
@@ -2015,23 +2014,28 @@ public partial class MainWindowViewModel : ViewModelBase
     /// traceback's own final "SomeException: message" line (matched separately since a raw
     /// traceback line has no "Error:"-prefixed log_info wrapper at all — it's Python's own
     /// unformatted output appended straight to the log).
+    /// The message can be absent, as in "MemoryError". EXOTIC 4.3.1's log also holds what numba
+    /// and others write, code with "ValueError:" in it included, so only a message that starts
+    /// with "Error:" counts outside a traceback.
     /// </summary>
     private static string? TryReadLastErrorFromLog(string logPath)
     {
+        const string entry = @"^(\d{4}-\d{2}-\d{2}T.*?\] +\w+ +\S+ - |[A-Z]+:[\w.]+:)";
         try
         {
             var lines = File.ReadAllLines(logPath);
+            // The first line after a traceback's header that isn't indented names the exception.
+            var traceback = Array.FindLastIndex(lines, l => l.StartsWith("Traceback (most recent call last)", StringComparison.Ordinal));
+            var exception = traceback < 0 ? -1 : Array.FindIndex(lines, traceback + 1, l => l.Length > 0 && !char.IsWhiteSpace(l[0]));
             for (int i = lines.Length - 1; i >= 0; i--)
             {
-                var trimmed  = lines[i].TrimStart();
-                var excMatch = System.Text.RegularExpressions.Regex.Match(trimmed, @"^[A-Za-z_][\w.]*(Error|Exception):\s");
-                var idx      = lines[i].IndexOf("Error:", StringComparison.Ordinal);
-                if (!excMatch.Success && idx < 0) continue;
+                var msg = Regex.Replace(lines[i], entry, "").Trim();
+                msg = Regex.Replace(msg, @"^\[\d\d:\d\d\] ", "");
+                if (i != exception && !msg.StartsWith("Error:", StringComparison.Ordinal)) continue;
 
-                var msg = excMatch.Success ? trimmed : lines[i][idx..].Trim();
                 // The message can continue as plain indented text on following lines
                 // (no further "timestamp [thread] LEVEL" prefix) — fold those in too.
-                for (int j = i + 1; j < lines.Length && !System.Text.RegularExpressions.Regex.IsMatch(lines[j], @"^\d{4}-\d{2}-\d{2}T"); j++)
+                for (int j = i + 1; j < lines.Length && !Regex.IsMatch(lines[j], entry); j++)
                     msg += " " + lines[j].Trim();
                 return msg;
             }
@@ -2303,6 +2307,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _exoticInputXY = _exoticCalculatedXY = null;
         _ldtkNetworkFailureDetected = false;
         var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(runtime.Version);
+        var succeeded  = false;
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -2335,13 +2340,14 @@ public partial class MainWindowViewModel : ViewModelBase
                 CreateNoWindow         = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding  = Encoding.UTF8,
+                StandardInputEncoding  = new UTF8Encoding(false),   // PYTHONIOENCODING below covers all three
             };
 
             // Advanced switches (Settings → Advanced) — all four only exist in the EXOTIC
             // 4.3.2 pre-release dev build; Stable errors on an unrecognized argument, so these
             // are only appended when the runtime actually resolved to that build, regardless
             // of whether the toggle happens to be on.
-            if (runtime.Version?.StartsWith("4.3.2.dev", StringComparison.OrdinalIgnoreCase) == true)
+            if (prerelease)
             {
                 if (_cfg.NonInteractiveRun)
                     psi.ArgumentList.Add("--non-interactive-run");
@@ -2372,11 +2378,18 @@ public partial class MainWindowViewModel : ViewModelBase
             proc.Start();
 
             // Stderr: simple background thread
+            // EXOTIC 4.3.1 leaves an error that ends it to Python, which prints it here and
+            // nowhere else: the first line after the traceback that isn't indented.
+            string? crash = null;
             var stderrTask = Task.Run(() =>
             {
                 string? line;
+                bool inTraceback = false, ignored = false;
                 while ((line = proc.StandardError.ReadLine()) is not null)
                 {
+                    if (line.StartsWith("Traceback (most recent call last)", StringComparison.Ordinal)) inTraceback = !ignored;
+                    else if (inTraceback && line.Length > 0 && !char.IsWhiteSpace(line[0])) { crash = line.Trim(); inTraceback = false; }
+                    ignored = line.StartsWith("Exception ignored", StringComparison.Ordinal);
                     CheckCoordinateMismatch(line);
                     CheckLdtkCorruption(line);
                     AppendLog(line + "\n");
@@ -2395,13 +2408,15 @@ public partial class MainWindowViewModel : ViewModelBase
             await Task.Run(() => proc.WaitForExit());
 
             var rc              = proc.ExitCode;
+            succeeded           = rc == 0;
             var producedRealOutput = rc != 0 || HasRealExoticOutput(psi.WorkingDirectory);
             var errorLogPath    = FindExoticErrorLogPath(psi.WorkingDirectory);
+            var logged          = errorLogPath is not null ? TryReadLastErrorFromLog(errorLogPath) : null;
+            var reason          = succeeded || prerelease ? logged ?? crash : crash ?? logged;
 
             if (rc == 0 && !producedRealOutput)
             {
                 AppendLog("\n⚠  EXOTIC exited normally, but produced no report, light curve, or fitted parameters.\n");
-                var reason = errorLogPath is not null ? TryReadLastErrorFromLog(errorLogPath) : null;
                 AppendLog(reason is not null
                     ? $"   Likely cause (from EXOTIC's own run log): {reason}\n"
                     : "   Check that run's Diagnostics folder for EXOTIC's own run log — it may explain why nothing was produced.\n");
@@ -2413,12 +2428,9 @@ public partial class MainWindowViewModel : ViewModelBase
                     : $"\n✗  EXOTIC exited with code {rc}.\n");
             }
             if (rc != 0 && errorLogPath is not null)
-            {
                 AppendLog($"   Detailed error log: {errorLogPath}\n");
-                var reason = TryReadLastErrorFromLog(errorLogPath);
-                if (reason is not null)
-                    AppendLog($"   Likely cause: {reason}\n");
-            }
+            if (rc != 0 && reason is not null)
+                AppendLog($"   Likely cause: {reason}\n");
         }
         catch (OperationCanceledException)
         {
@@ -2573,6 +2585,7 @@ public partial class MainWindowViewModel : ViewModelBase
             catch (OperationCanceledException)
             {
                 // 250 ms timeout — no chars arrived; check for a prompt
+                FlushSpinnerFrame();
                 if (buf.Length > 0)
                 {
                     var text = buf.ToString();
@@ -2623,20 +2636,11 @@ public partial class MainWindowViewModel : ViewModelBase
                             // No alternate extension needed — avoids re-entering calibration loop
                             response = "n";
                         }
-                        else if (stripped.Contains("directory path where Darks"))
-                        {
-                            response = Observation.DarksDir ?? "";
-                        }
-                        else if (stripped.Contains("directory path where Flats"))
-                        {
-                            response = Observation.FlatsDir ?? "";
-                        }
-                        else if (stripped.Contains("directory path where Bias"))
-                        {
-                            response = Observation.BiasDir ?? "";
-                        }
                         else
                         {
+                            // This includes "Enter the directory path where Darks files are located":
+                            // EXOTIC asks it only after turning down the folder it was given, so
+                            // sending the same folder again would go round in circles.
                             response = await Results.RequestPromptAsync(text);
                         }
 
@@ -2648,6 +2652,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 continue;
             }
 
+            if (ch != '\n') FlushSpinnerFrame();
             buf.Append(ch);
             if (ch == '\n')
             {
@@ -2657,17 +2662,21 @@ public partial class MainWindowViewModel : ViewModelBase
                 AppendLog(line);
                 buf.Clear();
             }
-            else if (ch == '\r')
-            {
-                // Carriage return: EXOTIC spinner frame — update UI in place, no session log
-                var frame = buf.ToString().TrimEnd('\r');
-                if (!string.IsNullOrWhiteSpace(frame))
-                    UpdateSpinnerLine(frame);
-                buf.Clear();
-            }
+        }
+
+        // Carriage return on its own: EXOTIC spinner frame — update UI in place, no session log.
+        // Followed by a line feed it is how every line ends on Windows.
+        void FlushSpinnerFrame()
+        {
+            if (buf.Length == 0 || buf[^1] != '\r') return;
+            var frame = buf.ToString().TrimEnd('\r');
+            if (!string.IsNullOrWhiteSpace(frame))
+                UpdateSpinnerLine(frame);
+            buf.Clear();
         }
 
         // Flush any partial line that did not end with \n
+        FlushSpinnerFrame();
         if (buf.Length > 0) AppendLog(buf.ToString());
 
         try { proc.StandardInput.Close(); } catch { }
@@ -2753,7 +2762,8 @@ public partial class MainWindowViewModel : ViewModelBase
             _sawLdtkTracebackFrame = true;
         }
 
-        if (!_ldtkCorruptionAlerted && line.Contains("Empty or corrupt FITS file"))
+        // Without an ldtk frame before it, this is about one of the user's own images.
+        if (!_ldtkCorruptionAlerted && _sawLdtkTracebackFrame && line.Contains("Empty or corrupt FITS file"))
         {
             _ldtkCorruptionAlerted = true;
             if (ShowErrorFunc is not null)
@@ -2789,6 +2799,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void AppendLog(string text)
     {
+        text = ResultsViewModel.StripAnsi(text);
         foreach (var line in text.Split('\n'))
         {
             var trimmed = line.TrimEnd('\r');
@@ -2805,7 +2816,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     private void UpdateSpinnerLine(string text) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            Results.UpdateSpinnerLine(text));
+            Results.UpdateSpinnerLine(ResultsViewModel.StripAnsi(text)));
 
     private void RecordSession(string path)
     {

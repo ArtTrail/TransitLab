@@ -14,6 +14,7 @@ public static class SessionLogService
     private static readonly string LogDir = Path.Combine(ConfigService.AppDataDir, "logs");
 
     private static string _logPath = "";
+    private static readonly object WriteLock = new();   // solvers, downloads and the UI all write here
 
     public static string CurrentLogPath => _logPath;
 
@@ -57,7 +58,7 @@ public static class SessionLogService
         var line = string.IsNullOrEmpty(message)
             ? ""
             : $"[{DateTime.Now:HH:mm:ss}]  {message}";
-        try { File.AppendAllText(_logPath, line + Environment.NewLine); }
+        try { lock (WriteLock) File.AppendAllText(_logPath, line + Environment.NewLine); }
         catch { }
         LineWritten?.Invoke(line);
     }

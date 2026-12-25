@@ -47,8 +47,92 @@ static void Finish(Task task, Action? meanwhile = null, string what = "It", Main
 // Prints what EXOTIC prints on Windows; the inits file's name, or TL_TEST_EXOTIC_RUN, says which run to play.
 static void PlayExotic(string inits)
 {
+    var utf8 = new System.Text.UTF8Encoding(false);
+    var stdout = Console.OpenStandardOutput();
+    void Print(string s) { stdout.Write(utf8.GetBytes(s)); stdout.Flush(); }
+    string? Ask(string question) { Print(question); return new StreamReader(Console.OpenStandardInput(), utf8).ReadLine(); }
+    void RunLog(string s)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(inits)!, "QuickLook", "Diagnostics"));
+        File.WriteAllText(Path.Combine(dir.FullName, "EXOTIC_RunLog_1.log"), "2026-12-23T17:08:18.795 [MainThread  ] DEBUG  log_info:9889 - [17:08] Error: Could not create the seeing plot.\r\n" + s);
+    }
+    const string crash = "2026-12-23T17:08:19.001 [MainThread  ] ERROR  _log_exception_with_fallback:10361 - Unhandled exception during EXOTIC run\r\n" +
+                         "Traceback (most recent call last):\r\n  File \"exotic.py\", line 42600, in main\r\n    return _main_impl()\r\n           ^^^^^^^^^^^^\r\n";
     switch (Environment.GetEnvironmentVariable("TL_TEST_EXOTIC_RUN") ?? Path.GetFileNameWithoutExtension(inits))
     {
+        case "steps":   // the inits file has this run's steps
+            foreach (var step in File.ReadAllLines(inits))
+                if (step.StartsWith("write ")) File.WriteAllText(step[6..], "");
+                else if (step.StartsWith("list ")) Print($"In the folder: {string.Join(", ", Directory.GetFiles(step[5..]).Select(Path.GetFileName))}.\r\n");
+                else if (step.StartsWith("exit ")) Environment.Exit(int.Parse(step[5..]));
+                else Print(step + "\r\n");
+            break;
+        case "stop-4.3.1" or "crash-4.3.1":   // Python prints the reason; the log has none, but numba's own text with "ValueError:" in it
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(inits)!, "exotic.log"), "DEBUG:numba.core.ssa:on stmt: $230load_global.0 = global(ValueError: <class 'ValueError'>)\n" +
+                                                                                         "    $102load_global.0 = global(ZeroDivisionError: <class 'ZeroDivisionError'>) ['$102load_global.0']\n");
+            if (inits.Contains("crash"))
+                Console.Error.Write("Traceback (most recent call last):\r\n  File \"exotic.py\", line 2172, in main\r\n    imageData = hdul[extension].data\r\n                ^^^^^^^^^^^^^^^^^^^^\r\n" +
+                                    "ValueError: cannot reshape array of size 161280 into shape (500,650)\r\n" +
+                                    "Exception ignored in: <function Pool.__del__ at 0x000001>\r\nTraceback (most recent call last):\r\n  File \"pool.py\", line 271, in __del__\r\nOSError: [WinError 6] The handle is invalid\r\n");
+            Environment.Exit(1);
+            break;
+        case "talk":
+            Print("Line one\r\n\x1b[33mWarning: line two\x1b[0m\r\n");
+            foreach (var c in "|/-") { Print($"\rThinking {c} ... \r"); Thread.Sleep(110); }
+            Print("\rThinking ... DONE!\r\n");
+            Print($"Answer: {Ask("Your notes: ")}\r\n");
+            break;
+        case "late":
+            // One pipeful fits before exit. The reader is still logging the short lines
+            // when it reaches EOF on stdout, with the exception at the very end of stderr.
+            Console.Error.Write(string.Concat(Enumerable.Repeat("x\n", 1500)) + "Traceback (most recent call last):\nValueError: late\n");
+            Environment.Exit(1);
+            break;
+        case "switches":
+            Print(string.Join(" ", Environment.GetCommandLineArgs()) + "\r\n");
+            break;
+        case "two-streams":
+            Parallel.Invoke(
+                () => { for (int i = 0; i < 3000; i++) Print($"stdout {i}\r\n"); },
+                () => { for (int i = 0; i < 3000; i++) Console.Error.WriteLine($"stderr {i}"); });
+            break;
+        case "log-only" or "no-result":
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(inits)!, "exotic.log"), "Error: from log\n");
+            if (Path.GetFileNameWithoutExtension(inits) == "log-only") Environment.Exit(1);
+            Console.Error.WriteLine("Traceback (most recent call last):\nValueError: from stderr");
+            break;
+        case "both":
+            RunLog(crash + "ValueError: from log\r\n");
+            Console.Error.WriteLine("Traceback (most recent call last):\nValueError: from stderr");
+            Environment.Exit(1);
+            break;
+        case "idle":
+            Print("\x1b[33mIdle spinner\x1b[0m\r");
+            SpinWait.SpinUntil(() => File.Exists(inits + ".seen"), TimeSpan.FromSeconds(10));
+            Print("Next line\r\n");
+            break;
+        case "last":
+            Print("Last spinner\r");
+            break;
+        case "folders":
+            foreach (var kind in new[] { "Darks", "Flats", "Bias" })
+                Print($"Answer for {kind}: {Ask($"Enter the directory path where {kind} files are located: ")}\r\n");
+            break;
+        case "apart" or "close" or "manual":   // as EXOTIC 4.3.1 prints them, which gives whole numbers
+            Print("\x1b[33m \r\nWarning: The X Pixel Coordinate entered does not match the target's Right Ascension.\x1b[0m\r\n");
+            Print("Your input pixel coordinates: [445, 232]\r\n");
+            Print($"EXOTIC's calculated pixel coordinates: [{(inits.Contains("apart") ? "378, 229" : "446, 233")}]\r\n");
+            Print($"Answer: {Ask("Would you like to re-enter the pixel coordinates? (y/n): ")}\r\n");
+            break;
+        case "pool":   RunLog(crash + "concurrent.futures.process.BrokenProcessPool: A process ended abruptly\r\n"); Environment.Exit(1); break;
+        case "memory": RunLog(crash + "MemoryError\r\n"); Environment.Exit(1); break;
+        case "stop":   RunLog("2026-12-23T17:08:19.001 [MainThread  ] DEBUG  log_info:9889 - Error: every comparison star was rejected.\r\n"); break;
+        case "damaged-image":
+            Print("Corrupted file night1.FITS (Empty or corrupt FITS file) --removed from reduction\r\n");
+            break;
+        case "damaged-cache":
+            Print("Traceback (most recent call last):\r\n  File \"C:\\env\\Lib\\site-packages\\ldtk\\ldtk.py\", line 1, in __init__\r\nOSError: Empty or corrupt FITS file\r\n");
+            break;
         case "workers":   // like a virtual environment's python.exe: only a launcher for the real Python
             using (var python = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, $"real-python {Environment.ProcessId}") { UseShellExecute = false })!)
                 python.WaitForExit();
@@ -498,6 +582,17 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
           "Without a standard neither setting is written");
     Check(!Build().Contains("HJD_UTC") && et.MidTransitTimeLabel.Contains("BJD_TDB"), "Another value drops the old one's standard");
 
+
+    // A Quick Look keeps its files, the log included, in a QuickLook subfolder.
+    var qlRun = Path.Combine(Path.GetTempPath(), "tl-quicklook-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var qlLogs = Directory.CreateDirectory(Path.Combine(qlRun, "QuickLook", "Diagnostics")).FullName;
+        File.WriteAllText(Path.Combine(qlLogs, "EXOTIC_RunLog_20261223T162705_720316_pid1.log"), "");
+        var findLog = vmType.GetMethod("FindExoticErrorLogPath", BindingFlags.NonPublic | BindingFlags.Static)!;
+        Check((string?)findLog.Invoke(null, [qlRun]) is { } found && found.StartsWith(qlLogs), "Find a failed Quick Look's own log");
+    }
+    finally { Directory.Delete(qlRun, true); }
     Console.WriteLine("EXOTIC 4.3.2 file checks passed.");
 }
 
@@ -757,8 +852,10 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         File.WriteAllLines(inits, steps);
         var view = new ResultsViewModel();
         vmType.GetField("<Results>k__BackingField", fields)!.SetValue(mainVm, view);
+        if (what == "manual") view.AutoAnswerPrompts = false;
         sessionLog.SetValue(null, Path.Combine(dir, "session.log"));
-        Finish((Task)launch.Invoke(mainVm, [inits, false, "-ql", new ExoticRuntime(self, null, exotic)])!, () => meanwhile?.Invoke(view), what, mainVm);
+        var task = (Task)launch.Invoke(mainVm, [inits, false, "-ql", new ExoticRuntime(self, null, exotic)])!;
+        Finish(task, () => meanwhile?.Invoke(view), what, mainVm, expectsPrompt: what is "talk" or "apart" or "manual" or "folders");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Check(!mainVm.IsExoticRunning && !view.IsExoticRunning && mainVm.ExoticStatusText.Length == 0, $"{what}: nothing is shown as running afterwards");
         return view.GetLogText();
@@ -768,9 +865,99 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
 
     try
     {
+        var log = Run("talk", view =>
+        {
+            if (!view.IsPromptActive) return;
+            view.PromptInput = "Föhn wind, 12°C";
+            view.SendPromptCommand.Execute(null);
+        });
+        Check(log.Contains("Line one\nWarning: line two\nThinking - ... \nThinking ... DONE!\nYour notes: \nAnswer: Föhn wind, 12°C\n"),
+              "Show Windows line ends as single lines, the spinner in place, no color codes, and send answers as typed:\n" + log);
+        var session = File.ReadAllText(Path.Combine(work, "talk", "session.log"));
+        Check(session.Contains("[EXOTIC] Line one") && session.Contains("[EXOTIC] Warning: line two") && !session.Contains("Thinking -"),
+              "The session log has what EXOTIC printed, without the spinner:\n" + session);
+
+        Run("two-streams");
+        var numbered = File.ReadLines(SessionLogService.CurrentLogPath)
+            .Select(entry => entry.Split("[EXOTIC] ").Last()).ToHashSet();
+        int Lines(string stream) => Enumerable.Range(0, 3000).Count(i => numbered.Contains($"{stream} {i}"));
+        int output = Lines("stdout");
+        int errors = Lines("stderr");
+        Check(output == 3000 && errors == 3000, $"Concurrent output: {output} stdout and {errors} stderr lines of 3000 each");
+
+        // EXOTIC prints two positions before its pixel question, and they end in CR LF like
+        // every line. They have to reach the check that decides whether Auto prompts may answer.
+        void AnswerYes(ResultsViewModel view)
+        {
+            if (!view.IsPromptActive) return;
+            view.PromptInput = "y";
+            view.SendPromptCommand.Execute(null);
+        }
+        log = Run("apart", AnswerYes, exotic: "4.3.1");
+        Check(log.Contains("Answer: y\n"), "Auto prompts: with the positions far apart the pixel question is the user's:\n" + log);
+        log = Run("close", exotic: "4.3.1");
+        Check(log.Contains("Answer: n\n"), "Auto prompts: with the positions close together the pixel question is answered:\n" + log);
+        log = Run("manual", AnswerYes);
+        Check(log.Contains("Answer: y\n"), "Manual prompts: the pixel question is the user's, also with the positions close together:\n" + log);
+
+        foreach (var (what, cause) in new[] { ("pool", "concurrent.futures.process.BrokenProcessPool: A process ended abruptly"), ("memory", "MemoryError"),
+                                              ("stop", "Error: every comparison star was rejected.") })
+        {
+            log = Run(what);
+            Check(log.Contains("Likely cause: " + cause + "\n") || log.Contains("Likely cause (from EXOTIC's own run log): " + cause + "\n"),
+                  $"{what}: name what stopped EXOTIC:\n" + log);
+        }
+        log = Run("crash-4.3.1", exotic: "4.3.1");
+        Check(log.Contains("Likely cause: ValueError: cannot reshape array of size 161280 into shape (500,650)\n"), "4.3.1: name what stopped EXOTIC:\n" + log);
+        log = Run("stop-4.3.1", exotic: "4.3.1");
+        Check(log.Contains("exotic.log") && !log.Contains("Likely cause"), "What numba writes isn't the cause:\n" + log);
+
+        var read = vmType.GetMethod("TryReadLastErrorFromLog", BindingFlags.Static | BindingFlags.NonPublic)!;
+        string? Cause(params string[] lines)
+        {
+            var path = Path.Combine(work, "test.log");
+            File.WriteAllLines(path, lines);
+            return (string?)read.Invoke(null, [path]);
+        }
+        const string trace = "Traceback (most recent call last):";
+        Check(Cause(trace, "One", trace, "  file", "Two") == "Two", "The last traceback");
+        Check(Cause("[12:34] Error: stopped", "  here", "INFO:module:next") == "Error: stopped here", "Keep just the message and its continuation");
+        Check(Run("both", exotic: "4.3.1").Contains("Likely cause: ValueError: from stderr"), "Stable prefers the traceback on stderr");
+        Check(Run("both").Contains("Likely cause: ValueError: from log"), "The pre-release prefers the run log");
+        Check(Run("crash-4.3.1").Contains("Likely cause: ValueError: cannot reshape"), "Pre-release falls back to stderr");
+        Check(Run("log-only", exotic: "4.3.1").Contains("Likely cause: Error: from log"), "Stable falls back to exotic.log");
+        Check(Run("no-result", exotic: "4.3.1").Contains("Likely cause (from EXOTIC's own run log): Error: from log"),
+              "Stable without a result prefers the log on exit zero");
+        Check(Run("late", exotic: "4.3.1").Contains("Likely cause: ValueError: late"), "Read stderr to its end after stdout closes");
+        config.NonInteractiveRun = true;
+        Check(!Run("switches", exotic: "4.3.1").Contains("--non-interactive-run") && Run("switches").Contains("--non-interactive-run"), "Advanced switches on the pre-release only");
+        config.NonInteractiveRun = false;
+        var seen = Path.Combine(work, "idle", "idle.json.seen");
+        log = Run("idle", view =>
+        {
+            if (view.GetLogText().Contains("Idle spinner") && !File.Exists(seen)) File.WriteAllText(seen, "");
+        });
+        Check(File.Exists(seen) && log.Contains("Idle spinner\n") && !log.Contains('\x1b') && !File.ReadAllText(SessionLogService.CurrentLogPath).Contains("Idle spinner"), "Show the idle spinner without logging it");
+        Check(Run("last").Contains("Last spinner") && !File.ReadAllText(SessionLogService.CurrentLogPath).Contains("Last spinner"), "A spinner at EOF stays out of the session log");
+        vmType.GetField("_isAutomationRunning", fields)!.SetValue(mainVm, true);
+        log = Run("folders", view =>
+        {
+            if (!view.IsPromptActive) return;
+            view.PromptInput = "replacement";
+            view.SendPromptCommand.Execute(null);
+        });
+        vmType.GetField("_isAutomationRunning", fields)!.SetValue(mainVm, false);
+        foreach (var kind in new[] { "Darks", "Flats", "Bias" })
+            Check(log.Contains($"Answer for {kind}: replacement"), $"{kind} asks for a replacement during automation: {log}");
+
+        Run("damaged-image");
+        Check(dialogs.Count == 0, "A damaged image is not a limb-darkening cache problem");
+        Run("damaged-cache");
+        Check(dialogs.SequenceEqual(["Limb-Darkening Cache Corrupted"]), "A damaged limb-darkening file is: " + string.Join(", ", dialogs));
+
         int worker = 0;
         System.Diagnostics.Process? launcher = null;
-        var log = Run("workers", view =>
+        log = Run("workers", view =>
         {
             if (worker != 0 || System.Text.RegularExpressions.Regex.Match(view.GetLogText(), @"worker (\d+)") is not { Success: true } m) return;
             worker = int.Parse(m.Groups[1].Value);
