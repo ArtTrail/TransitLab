@@ -555,6 +555,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private bool                      _ldtkNetworkFailureDetected;
     // what EXOTIC works on; set when it starts, because the next night can be picked meanwhile
     private string[]?                 _runFolders;
+    private (string Own, string Run)? _saveDirs;
 
     private AppConfig _cfg;
     private string?   _detectedExoticVersion;
@@ -564,6 +565,8 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         _cfg = ConfigService.Load();
         Archive.InUseFunc = FindFolderUser;
+        Observation.IsReadByRunFunc = folder => IsExoticRunning && (_runFolders ?? []).Any(d => !string.IsNullOrWhiteSpace(d)
+            && ArchiveService.SamePlace(ArchiveService.FullPath(folder), ArchiveService.FullPath(d), orIn: true));
         Archive.Init(_cfg);
         Observation.EquipmentTarget    = EquipmentTarget;
         Observation.ConfigSaveCallback = SaveObservationLists;
@@ -584,8 +587,9 @@ public partial class MainWindowViewModel : ViewModelBase
             var hn = EquipmentTarget.HostStarName;
             return string.IsNullOrWhiteSpace(hn) ? EquipmentTarget.PlanetName : hn;
         };
-        // VSP Star field is populated by FrameAnalysisViewModel.ScanFiles() when
-        // images are loaded — no push needed here from the NEA callback.
+        // The VSP Star field is populated by FrameAnalysisViewModel.ScanFiles() when images
+        // are loaded, and follows when another target is looked up on the same images.
+        EquipmentTarget.TargetNameChanged = FrameAnalysis.SuggestVspStar;
 
         // Wire transit visualizer to equipment target
         Transit.Connect(EquipmentTarget);
@@ -635,13 +639,10 @@ public partial class MainWindowViewModel : ViewModelBase
         // Late-bound closures: ShowConfirmFunc may be assigned by the View after this
         // constructor runs, so forward to whatever it is at call time, not wiring time.
         Observation.ShowConfirmFunc = (title, msg) => ShowConfirmFunc?.Invoke(title, msg) ?? Task.FromResult(false);
-        Observation.TriggerScanFramesFunc = () => FrameAnalysis.ScanFilesCommand.ExecuteAsync(null);
+        Observation.TriggerScanFramesFunc = () => FrameAnalysis.ScanAsync();
         MObs.UseDataCallback = (scienceDir, darksDir) =>
         {
-            Observation.FitsDir  = scienceDir;
-            Observation.DarksDir = darksDir;
-            Observation.BiasDir  = "";  // MObs "Use this data" only provides science + darks — clear any
-            Observation.FlatsDir = "";  // stale bias/flats from a prior reduction (wrong camera/dimensions)
+            Observation.UseLights(scienceDir, darksDir);   // no stale bias/flats from a prior reduction (wrong camera/dimensions)
             Observation.SaveDir  = scienceDir;  // override parent-default; save plots into the science folder
             SelectTabFunc?.Invoke(0); // stay on Data=0
         };
@@ -661,44 +662,7 @@ public partial class MainWindowViewModel : ViewModelBase
         };
 
         // Clear all session fields when the user browses a new FITS directory
-        Observation.ClearSessionFieldsCallback = () =>
-        {
-            Observation.ObsDate   = "";
-            Observation.Latitude  = "";
-            Observation.Longitude = "";
-            Observation.Elevation = "";
-            EquipmentTarget.PlanetName         = "";
-            EquipmentTarget.HostStarName       = "";
-            EquipmentTarget.TargetRa           = "";
-            EquipmentTarget.TargetDec          = "";
-            EquipmentTarget.RpRs               = "";
-            EquipmentTarget.RpRsUnc            = "";
-            EquipmentTarget.ARs                = "";
-            EquipmentTarget.ARsUnc             = "";
-            EquipmentTarget.Inclination        = "";
-            EquipmentTarget.InclinationUnc     = "";
-            EquipmentTarget.Eccentricity       = "";
-            EquipmentTarget.ArgPeriastron      = "";
-            EquipmentTarget.OrbitalPeriod      = "";
-            EquipmentTarget.OrbitalPeriodUnc   = "";
-            EquipmentTarget.MidTransitTime     = "";
-            EquipmentTarget.MidTransitTimeUnc  = "";
-            EquipmentTarget.Teff               = "";
-            EquipmentTarget.TeffPlus           = "";
-            EquipmentTarget.TeffMinus          = "";
-            EquipmentTarget.Logg               = "";
-            EquipmentTarget.LoggPlus           = "";
-            EquipmentTarget.LoggMinus          = "";
-            EquipmentTarget.Metallicity        = "";
-            EquipmentTarget.MetallicityPlus    = "";
-            EquipmentTarget.MetallicityMinus   = "";
-            EquipmentTarget.StarDistance       = "";
-            EquipmentTarget.PmRa               = "";
-            EquipmentTarget.PmDec              = "";
-            EquipmentTarget.TargetXY           = "";
-            EquipmentTarget.CompXY             = "";
-            EquipmentTarget.ClearSessionStatuses();
-        };
+        Observation.ClearSessionFieldsCallback = () => ClearPreviousNight();
         ApplyConfig(_cfg);
         RefreshRecentSessions();
 
@@ -836,9 +800,10 @@ public partial class MainWindowViewModel : ViewModelBase
         SessionLogService.Write("[Automation] ── Sequence start ──");
 
         // 1. Set FITS directory from the monitored folder
+        Observation.SkipOpenQuestion();
         if (!string.IsNullOrEmpty(Automation.MonitorFolder))
         {
-            Observation.FitsDir = Automation.MonitorFolder;
+            Observation.UseAutomationLights(Automation.MonitorFolder);
             SessionLogService.Write($"[Automation] FitsDir set to monitor folder: {Automation.MonitorFolder}");
         }
 
@@ -846,6 +811,19 @@ public partial class MainWindowViewModel : ViewModelBase
         Observation.DarksDir = "";
         FrameAnalysis.IsDarkSubtract = false;
         SessionLogService.Write("[Automation] Cleared DarksDir, disabled dark subtract");
+
+        // Raw color frames are debayered before the scan: the frames to leave out are found
+        // among those that EXOTIC gets.
+        Observation.UseDebayeredFrames();
+        if (Observation.HasUnhandledOscData())
+        {
+            Automation.AutomationStatus = "Running sequence: debayering the color frames…";
+            if (!await Observation.EnsureOscResolvedForRunAsync(autoProceed: true))
+            {
+                AbortAutomation($"raw one-shot-color frames were not debayered. {Observation.WhyNotDebayered}".TrimEnd());
+                return;
+            }
+        }
 
         // Wait for any scan triggered by the IsDarkSubtract toggle to start and finish
         // (HandleDarkSubtractToggledAsync fires fire-and-forget and calls ScanFiles when
@@ -931,12 +909,24 @@ public partial class MainWindowViewModel : ViewModelBase
         await EquipmentTarget.FetchCompsCommand.ExecuteAsync(null);
         SessionLogService.Write($"[Automation] Comp fetch result: {EquipmentTarget.AavsoCompStatus}");
 
-        // 9. Save & Run EXOTIC
+        // 9. Save & Run EXOTIC. From here on a folder that is chosen is the user's choice, for another run.
+        while (IsExoticRunning)
+        {
+            Automation.AutomationStatus = "Running sequence: waiting for the EXOTIC run that is still on…";
+            await Task.Delay(500);
+        }
+        EquipmentTarget.IsAutomationRunning = false;
         Automation.AutomationStatus = "Running sequence: launching EXOTIC…";
         SessionLogService.Write("[Automation] Triggering Save & Run EXOTIC…");
         await SaveAndRunCommand.ExecuteAsync(null);
 
         SessionLogService.Write("[Automation] ── Sequence complete ──");
+    }
+
+    private void AbortAutomation(string reason)
+    {
+        SessionLogService.Write($"[Automation] Aborted — {reason}");
+        Automation.AutomationStatus = $"⚠  Sequence aborted — {reason}";
     }
 
     private void SaveObservationLists()
@@ -1064,7 +1054,7 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             // Directories
             FitsDir        = Observation.FitsDir,
-            SaveDir        = Observation.SaveDir,
+            SaveDir        = OwnSaveDir,
             SaveDirUserSet = Observation.SaveDirUserSet,
             DarksDir  = Observation.DarksDir,
             FlatsDir  = Observation.FlatsDir,
@@ -1148,6 +1138,8 @@ public partial class MainWindowViewModel : ViewModelBase
         // — or worse, get mis-parsed via the wrong decimal/thousands separator — on a non-US
         // Windows locale, writing JSON null into inits.json with no visible error anywhere.
         static JsonNode? NF(string s) => NumericParseService.TryParse(s, out var d) ? JsonValue.Create(d) : null;
+        // A report that is fitted again has no frames: the folders on the form are another night's.
+        bool hasFrames = preReduced is null;
 
         var et = EquipmentTarget;
         var ob = Observation;
@@ -1189,7 +1181,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         var ui = new JsonObject
         {
-            ["Directory with FITS files"]  = N(ob.FitsDir),
+            ["Directory with FITS files"]  = hasFrames ? N(ob.FitsDir) : null,
             ["Directory to Save Plots"]    = N(ob.SaveDir),
             ["AAVSO Observer Code (blank if none)"]      = N(ob.AavsoCode),
             ["Secondary Observer Codes (blank if none)"] = N(ob.SecondaryCode),
@@ -1216,9 +1208,9 @@ public partial class MainWindowViewModel : ViewModelBase
             ["Comparison Star(s) X & Y Pixel"] = N(et.CompXY),
             ["Demosaic Format"]            = null,
             ["Demosaic Output"]            = null,
-            ["Directory of Flats"]         = N(ob.FlatsDir),
-            ["Directory of Darks"]         = N(ob.DarksDir),
-            ["Directory of Biases"]        = N(ob.BiasDir),
+            ["Directory of Flats"]         = hasFrames ? N(ob.FlatsDir) : null,
+            ["Directory of Darks"]         = hasFrames ? N(ob.DarksDir) : null,
+            ["Directory of Biases"]        = hasFrames ? N(ob.BiasDir) : null,
         };
 
         // "Debayer color-camera frames with: EXOTIC" — only when the run staged the raw lights
@@ -1318,7 +1310,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private string InitsDefaultPath()
     {
-        var saveDir = Observation.SaveDir;
+        var saveDir = OwnSaveDir;
         if (!string.IsNullOrWhiteSpace(saveDir) && Directory.Exists(saveDir))
             return saveDir;
         if (!string.IsNullOrWhiteSpace(_cfg.LastInitsDir) && Directory.Exists(_cfg.LastInitsDir))
@@ -1326,11 +1318,14 @@ public partial class MainWindowViewModel : ViewModelBase
         return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
     }
 
-    private void WriteInits(string path, PreReducedExtras? preReduced = null)
+    /// <param name="forLater">Not for the run that is on, whose results folder is in the Save
+    /// Plots field for now.</param>
+    private void WriteInits(string path, PreReducedExtras? preReduced = null, bool forLater = false)
     {
-        var opts = new JsonSerializerOptions { WriteIndented = true };
-        var json = BuildInits(preReduced).ToJsonString(opts);
-        File.WriteAllText(path, json);
+        var opts  = new JsonSerializerOptions { WriteIndented = true };
+        var inits = BuildInits(preReduced);
+        if (forLater && _saveDirs is not null) inits["user_info"]!["Directory to Save Plots"] = OwnSaveDir;
+        File.WriteAllText(path, inits.ToJsonString(opts));
         _cfg.LastInitsDir = Path.GetDirectoryName(path) ?? _cfg.LastInitsDir;
         SnapshotToConfig();
         ConfigService.Save(_cfg);
@@ -1356,24 +1351,33 @@ public partial class MainWindowViewModel : ViewModelBase
 
         // A run made with "Debayer with EXOTIC" recorded its temporary staged-lights folder,
         // which is deleted after the run — map it back to the folder the user works with.
-        Observation.FitsDir       = ExoticDebayerService.MapStagedPathBack(S(ui["Directory with FITS files"]));
+        var lastFolder            = Observation.FitsDir;
+        var folder                = ExoticDebayerService.MapStagedPathBack(S(ui["Directory with FITS files"]));
+        // The file's values are about its folder's frames. When they aren't there (it is another computer's,
+        // or they were moved), they are about the ones in the folder that is chosen next.
+        bool isHere               = ObservationViewModel.HasFrames(folder);
+        Observation.SetLights(folder, isHere ? folder : null, fileLacksFolder: !isHere && !string.IsNullOrEmpty(S(ui["Directory with FITS files"])));
+        // Nothing of the previous target stays beside the file's: no status, no comparison stars, no
+        // lookup that is still running.
+        EquipmentTarget.ClearSessionStatuses();
+        EquipmentTarget.ClearPlanet();
+        if (Observation.FitsDir != lastFolder) EquipmentTarget.ResetFrameValues();
         Observation.SaveDir       = S(ui["Directory to Save Plots"]);
-        Observation.DarksDir      = S(ui["Directory of Darks"]);
-        Observation.FlatsDir      = S(ui["Directory of Flats"]);
-        Observation.BiasDir       = S(ui["Directory of Biases"]);
+        Observation.UseCalibration(S(ui["Directory of Darks"]), S(ui["Directory of Flats"]), S(ui["Directory of Biases"]));
+        Observation.RecordMobsNight();
         Observation.AavsoCode     = S(ui["AAVSO Observer Code (blank if none)"]);
         Observation.SecondaryCode = S(ui["Secondary Observer Codes (blank if none)"]);
         Observation.ObsDate       = S(ui["Observation date"]);
-        Observation.Latitude      = SF(ui["Obs. Latitude"]);
-        Observation.Longitude     = SF(ui["Obs. Longitude"]);
+        Observation.ClearSite();
+        Observation.Latitude      = InitsReader.SiteDegrees(ui["Obs. Latitude"]);
+        Observation.Longitude     = InitsReader.SiteDegrees(ui["Obs. Longitude"]);
         Observation.Elevation     = SF(ui["Obs. Elevation (meters; Note: leave blank if unknown)"]);
+        Observation.RecordGivenSite();
 
         EquipmentTarget.CameraType  = S(ui["Camera Type (CCD or DSLR)"]);
         EquipmentTarget.Binning     = S(ui["Pixel Binning"]);
         EquipmentTarget.Filter      = S(ui["Filter Name (aavso.org/filters)"]);
         EquipmentTarget.Notes       = S(ui["Observing Notes"]);
-        EquipmentTarget.TargetXY    = S(ui["Target Star X & Y Pixel"]);
-        EquipmentTarget.CompXY      = S(ui["Comparison Star(s) X & Y Pixel"]);
         EquipmentTarget.FilterMin   = SF(op["Filter Minimum Wavelength (nm)"]);
         EquipmentTarget.FilterMax   = SF(op["Filter Maximum Wavelength (nm)"]);
         EquipmentTarget.PixelScale  = S(op["Pixel Scale (Ex: 5.21 arcsecs/pixel)"]);
@@ -1382,6 +1386,9 @@ public partial class MainWindowViewModel : ViewModelBase
         EquipmentTarget.PlanetName       = S(pp["Planet Name"]);
         EquipmentTarget.TargetRa         = SF(pp["Target Star RA"]);
         EquipmentTarget.TargetDec        = SF(pp["Target Star Dec"]);
+        // After the RA: setting a new RA clears the pixel position as belonging to another target.
+        EquipmentTarget.TargetXY         = S(ui["Target Star X & Y Pixel"]);
+        EquipmentTarget.CompXY           = S(ui["Comparison Star(s) X & Y Pixel"]);
         EquipmentTarget.HostStarName     = S(pp["Host Star Name"]);
         EquipmentTarget.OrbitalPeriod    = SF(pp["Orbital Period (days)"]);
         EquipmentTarget.OrbitalPeriodUnc = SF(pp["Orbital Period Uncertainty"]);
@@ -1407,6 +1414,7 @@ public partial class MainWindowViewModel : ViewModelBase
         EquipmentTarget.StarDistance     = SF(pp["Star Distance (pc)"]);
         EquipmentTarget.PmRa             = SF(pp["Star Proper Motion RA (mas/yr)"]);
         EquipmentTarget.PmDec            = SF(pp["Star Proper Motion DEC (mas/yr)"]);
+        EquipmentTarget.RecordLoadedPlanet();
     }
 
     // ── Toolbar commands ──────────────────────────────────────────────────────
@@ -1441,7 +1449,7 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         bool Uses(params string?[] dirs) => dirs.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => ArchiveService.FullPath(d!))
             .Any(d => ArchiveService.SamePlace(folder, d, orIn: true) || ArchiveService.SamePlace(d, folder, orIn: true));
-        return IsExoticRunning && Uses(_runFolders ?? FormFolders()) ? "EXOTIC" : null;
+        return IsExoticRunning && Uses(_runFolders ?? FormFolders()) ? "EXOTIC" : Uses(PlateSolveService.WorkingIn) ? "a plate solve" : null;
     }
 
     private async Task SaveAndRunAsync(string mode)
@@ -1452,7 +1460,7 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             if (_isAutomationRunning)
             {
-                SessionLogService.Write("[Automation] Aborted — FITS directory changed since last header read; Read FITS Header is required.");
+                AbortAutomation("FITS directory changed since last header read; Read FITS Header is required.");
                 return;
             }
             if (ShowErrorFunc is not null)
@@ -1462,27 +1470,42 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
+        // The user can choose another folder during the debayering, or while Python is asked.
+        var clickedFolder = Observation.FitsDir;
+        async Task<bool> IsAnotherNightAsync()
+        {
+            if (Observation.IsStillAbout(clickedFolder)) return false;
+            await TellNotStartedAsync();
+            return true;
+        }
+
         // ── One-shot-color gate ──────────────────────────────────────────────────
         // If any loaded directory still holds raw Bayer data, debayer it now — BEFORE the run —
         // so the color prompt can never surface mid-run and EXOTIC never gets debayered Lights
         // mixed with raw calibration frames (which silently corrupts the calibration). Show the
         // Data tab first so the debayer progress bar is visible during any wait.
+        Observation.UseDebayeredFrames();
         if (Observation.HasUnhandledOscData())
         {
             SelectTabFunc?.Invoke(0); // Data tab — debayer progress + status are shown here
             var oscOk = await Observation.EnsureOscResolvedForRunAsync(autoProceed: _isAutomationRunning);
             if (!oscOk)
             {
+                var why = Observation.WhyNotDebayered;
                 Observation.DebayerStatus =
-                    "⚠  Run cancelled — raw color frames were not debayered. Debayer them (or clear that directory) before running.";
+                    $"⚠  Run cancelled — raw color frames were not debayered. {(string.IsNullOrEmpty(why) ? "Debayer them (or clear that directory) before running." : why)}";
                 if (_isAutomationRunning)
-                    SessionLogService.Write("[Automation] Aborted — raw one-shot-color frames were not debayered.");
+                    AbortAutomation($"raw one-shot-color frames were not debayered. {why}".TrimEnd());
                 return;
             }
         }
+        if (Observation.FitsDir != clickedFolder && Observation.IsStillAbout(clickedFolder))
+            await FrameAnalysis.ScanExcludeAndGetFirstAsync();   // the frames to exclude are now the debayered ones
 
         // Switch to Results tab immediately so the user lands there for validation messages and the live log
         SelectTabFunc?.Invoke(3);
+
+        if (await IsAnotherNightAsync()) return;
 
         // ── Validate all required fields before writing inits.json ───────────────
         // RequireNumeric catches a field that's non-blank but won't actually parse as a
@@ -1559,7 +1582,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SessionLogService.Write($"[Run] Validation failed — missing fields: {missingFlat}");
             if (_isAutomationRunning)
             {
-                SessionLogService.Write($"[Automation] Aborted — required fields are empty: {missingFlat}");
+                AbortAutomation($"required fields are empty or need a correction: {missingFlat}");
                 return;
             }
             if (ShowErrorFunc is not null)
@@ -1614,8 +1637,6 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
 
-        var ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-
         // Resolve the ACTIVE environment's EXOTIC runtime ONCE, here, fresh for every run —
         // and reuse this exact same resolution for the actual EXOTIC launch below. This used
         // to be two independent lookups (a quick direct check here for the version, versus
@@ -1638,21 +1659,7 @@ public partial class MainWindowViewModel : ViewModelBase
             Results.ExoticVersion  = $"EXOTIC {resolvedRuntime.Version}";
         }
 
-        // Each run writes into its own "{Target}_{ObsDate}_Results{n}_{ExoticVersion}" subfolder
-        // of the configured Save Plots directory (inits.json included, so a run's full record stays
-        // together), rather than overwriting the same output files on every run — ob.SaveDir itself
-        // is restored to the user's base directory afterward.
-        var baseSaveDir     = ob.SaveDir;
-        var originalSaveDir = baseSaveDir;
-        string? runSaveDir  = null;
-        if (!string.IsNullOrWhiteSpace(baseSaveDir))
-        {
-            runSaveDir = Path.Combine(baseSaveDir, BuildRunResultsDirName(baseSaveDir));
-            Directory.CreateDirectory(runSaveDir);
-            ob.SaveDir = runSaveDir;
-        }
-
-        var path = Path.Combine(runSaveDir ?? InitsDefaultPath(), $"inits_{ts}.json");
+        if (await IsAnotherNightAsync()) return;
 
         // ── Confirm excluded frames with the user ─────────────────────────────
         // (Asked before inits.json is written, so the EXOTIC-debayer staging below never
@@ -1663,7 +1670,7 @@ public partial class MainWindowViewModel : ViewModelBase
             var list = string.Join("\n", excludedInfo.Select(x => $"  Frame {x.Number}:  {x.Filename}"));
             var proceed = await ShowConfirmFunc("Excluded Frames",
                 $"{excludedInfo.Count} frame{(excludedInfo.Count == 1 ? "" : "s")} will be temporarily moved out of the FITS directory before EXOTIC runs:\n\n{list}");
-            if (!proceed) { ob.SaveDir = originalSaveDir; return; }
+            if (!proceed) return;
         }
         else if (excludedInfo.Count > 0 && _isAutomationRunning)
         {
@@ -1676,17 +1683,53 @@ public partial class MainWindowViewModel : ViewModelBase
         _exoticDebayerPlan = null;
         if (_cfg.DebayerWith == "EXOTIC" && ExoticDebayerService.RawSourceFor(ob.FitsDir, out _) is not null)
         {
+            var settings   = BuildInits().ToJsonString();
+            var scanStatus = FrameAnalysis.ScanStatus;
             FrameAnalysis.ScanStatus = "⟳  Preparing raw color frames for EXOTIC to debayer…";
             var (plan, reason) = await ExoticDebayerService.PrepareAsync(
                 ob.FitsDir, ob.DarksDir, ob.FlatsDir, ob.BiasDir, excludedPaths);
+            if (FrameAnalysis.ScanStatus.StartsWith("⟳  Preparing")) FrameAnalysis.ScanStatus = scanStatus;
+            bool isChanged     = BuildInits().ToJsonString() != settings;   // copying the frames takes a while
+            if (isChanged || !Observation.IsStillAbout(clickedFolder))
+            {
+                ExoticDebayerService.Cleanup(plan);
+                await TellNotStartedAsync();
+                return;
+            }
             _exoticDebayerPlan = plan;
             SessionLogService.Write(plan is not null
                 ? $"[Debayer/EXOTIC] EXOTIC will calibrate the raw frames and debayer them (pattern {plan.Pattern}, green). Staged lights: {plan.StagedLightsDir}"
                 : $"[Debayer/EXOTIC] Using TransitLab's debayered frames for this run instead — {reason}.");
         }
 
+        if (await IsAnotherNightAsync()) return;
+        var ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+
+        // Each run writes into its own "{Target}_{ObsDate}_Results{n}_{ExoticVersion}" subfolder
+        // of the configured Save Plots directory (inits.json included, so a run's full record stays
+        // together), rather than overwriting the same output files on every run — ob.SaveDir itself
+        // is restored to the user's base directory afterward.
+        var baseSaveDir     = ob.SaveDir;
+        var originalSaveDir = baseSaveDir;
+        string? runSaveDir  = null;
+        if (!string.IsNullOrWhiteSpace(baseSaveDir))
+        {
+            runSaveDir = Path.Combine(baseSaveDir, BuildRunResultsDirName(baseSaveDir));
+            try { Directory.CreateDirectory(runSaveDir); }
+            catch
+            {
+                ExoticDebayerService.Cleanup(_exoticDebayerPlan);
+                _exoticDebayerPlan = null;
+                throw;
+            }
+            ob.SaveDir = runSaveDir;
+            _saveDirs  = (originalSaveDir, runSaveDir);
+        }
+
+        var path = Path.Combine(runSaveDir ?? InitsDefaultPath(), $"inits_{ts}.json");
         WriteInits(path);
         RecordSession(path);
+        ob.SetLights(ob.FitsDir, ob.FitsDir);   // typed by hand or not, the values are about this folder's frames from now on
         SessionLogService.Write($"[Run] Starting EXOTIC — planet: \"{et.PlanetName}\", FITS: {_exoticDebayerPlan?.StagedLightsDir ?? ob.FitsDir}, inits: {path}");
 
         // ── Move excluded files out before EXOTIC sees them ───────────────────
@@ -1721,7 +1764,8 @@ public partial class MainWindowViewModel : ViewModelBase
 
             // ── Scan the run's own output subfolder after EXOTIC finishes ─────
             var saveDir = runSaveDir;
-            ob.SaveDir  = originalSaveDir;
+            ob.SaveDir = OwnSaveDir;
+            _saveDirs  = null;
             if (!string.IsNullOrEmpty(saveDir))
             {
                 FixAavsoSecondaryObscodes(saveDir);
@@ -1735,6 +1779,22 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
     }
+
+    /// <summary>The form was changed between the click and the start: EXOTIC would get another night's
+    /// frames, or values nobody has checked.</summary>
+    private async Task TellNotStartedAsync()
+    {
+        const string why = "the FITS directory or other values were changed while the run was being prepared.";
+        if (_isAutomationRunning) { AbortAutomation(why); return; }
+        SessionLogService.Write("[Run] Aborted — " + why);
+        if (ShowErrorFunc is not null)
+            await ShowErrorFunc("Run Not Started",
+                "The FITS Files Directory or other values were changed while the run was being prepared, so EXOTIC wasn't started.\n\n" +
+                "Check the form, then start the run again. If you have chosen another folder, click 'Read FITS Header' on the Parameters tab first.");
+    }
+
+    /// <summary>The user's own Save Plots folder, also while a run has its results folder in that field.</summary>
+    private string OwnSaveDir => _saveDirs is { } dirs && Observation.SaveDir == dirs.Run ? dirs.Own : Observation.SaveDir;
 
     // ── AAVSO output post-processing ──────────────────────────────────────────
 
@@ -1967,6 +2027,8 @@ public partial class MainWindowViewModel : ViewModelBase
         var ob = Observation;
         if (string.IsNullOrWhiteSpace(ob.FitsDir) || !Directory.Exists(ob.FitsDir))
             return (null, "Set the FITS Files Directory on the Parameters tab first.");
+        if (ob.FitsDirNeedsHeaderRead)
+            return (null, "The FITS Files Directory has changed. Click Read FITS Header on the Parameters tab first.");
         if (!NumericParseService.TryParse(EquipmentTarget.TargetRa, out var ra) ||
             !NumericParseService.TryParse(EquipmentTarget.TargetDec, out var dec))
             return (null, "Your target's RA/Dec are not set (Parameters tab), so Field Scan can't tell which star is your target.");
@@ -2532,11 +2594,19 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         SessionLogService.Write("[Session] User clicked Save inits Only");
         if (SaveFilePickerFunc is null) return;
+        if (Observation.HasPreviousFolderValues)
+        {
+            if (ShowErrorFunc is not null)
+                await ShowErrorFunc("Read FITS Header Required",
+                    "The values on the form are still those of the previous FITS Files Directory.\n\n" +
+                    "Please click 'Read FITS Header' on the Parameters tab, then save the file.");
+            return;
+        }
         var ts  = DateTime.Now.ToString("yyyyMMdd_HHmmss");
         var dir = InitsDefaultPath();
         var path = await SaveFilePickerFunc($"inits_{ts}.json", dir);
         if (path is null) return;
-        WriteInits(path);
+        WriteInits(path, forLater: true);
     }
 
     [RelayCommand]
@@ -2590,21 +2660,88 @@ public partial class MainWindowViewModel : ViewModelBase
             return;
         }
 
+        if (!await ApplyReportAsync(data)) return;
         var et = EquipmentTarget;
         var ob = Observation;
 
+        var preReduced = new PreReducedExtras(
+            PreredFilePath: path,
+            FileTimeFormat: data.FileTimeFormat,
+            FileUnits:      data.FileUnits,
+            Exposure:       data.Exposure,
+            CompStarRa:     data.CompStarRa, CompStarDec: data.CompStarDec,
+            CompStarX:      data.CompStarX,  CompStarY:   data.CompStarY);
+
+        // Output into a fresh subfolder next to the source file — never overwrite the
+        // AAVSO report being imported (a rerun would reproduce an identically-named file).
+        var originalSaveDir = ob.SaveDir;
+        var reimportDir = Path.Combine(
+            Path.GetDirectoryName(path) ?? InitsDefaultPath(),
+            $"pre_import_{DateTime.Now:yyyyMMdd_HHmmss}");
+        Directory.CreateDirectory(reimportDir);
+        ob.SaveDir = reimportDir;
+        _saveDirs  = (originalSaveDir, reimportDir);
+
+        var initsPath = Path.Combine(reimportDir, $"inits_{DateTime.Now:yyyyMMdd_HHmmss}.json");
+        WriteInits(initsPath, preReduced);
+        RecordSession(initsPath);
+        SessionLogService.Write($"[Run] Import AAVSO Report — starting EXOTIC -pre — planet: \"{et.PlanetName}\", source: {path}, output: {reimportDir}");
+
+        Results.IsQuickLookRun = false;
+
+        try
+        {
+            await LaunchExoticAsync(initsPath, mode: "-pre");
+        }
+        finally
+        {
+            ob.SaveDir = OwnSaveDir;
+            _saveDirs  = null;
+            FixAavsoSecondaryObscodes(reimportDir);
+            CreateWebObsCompatibleAidFile(reimportDir);
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                Results.LoadOutputImages(reimportDir, EquipmentTarget.StellarVariabilityOnly);
+                Results.ScanOutputFiles(reimportDir);
+            });
+        }
+    }
+
+    /// <summary>Fills the form from a report and the archive; false if the archive can't supply the
+    /// star's values.</summary>
+    private async Task<bool> ApplyReportAsync(AavsoReportImportService.AavsoReportData data)
+    {
+        var et = EquipmentTarget;
+        var ob = Observation;
+
+        // Nothing on the form is about the frames in the Lights folder from here on: neither the previous night's date and
+        // site nor its planet, whose values would stay wherever the archive has none for this one.
+        ob.SetLights(ob.FitsDir, "");
+        ob.FitsHeaderStatus = "";
+        // EXOTIC 4.3.1 asks for a site even where it doesn't use it, as here, and its reports have none.
+        // (4.3.2 takes the report's own, and would write any other one into the new report.)
+        ClearPreviousNight(keepSite: !IsPrereleaseActive);
+        ob.ObsDate    = data.ObsDate;
         et.PlanetName = data.PlanetName;
-        await et.FetchFromNeaAsync();
+        if (!await et.FetchFromNeaAsync())
+        {
+            SessionLogService.Write("[Run] Import AAVSO Report — stopped: another target was loaded during the NEA lookup");
+            if (ShowErrorFunc is not null)
+                await ShowErrorFunc("Import Stopped",
+                    $"Another target was loaded while NASA's archive was asked about \"{data.PlanetName}\". To fit the report again, import it once more.");
+            return false;
+        }
 
         if (et.NeaStatus.StartsWith('✗'))
         {
+            ob.RecordPreviousValues();
             SessionLogService.Write($"[Run] Import AAVSO Report — aborted, NEA lookup failed for stellar parameters: {et.NeaStatus}");
             if (ShowErrorFunc is not null)
                 await ShowErrorFunc("Can't Import This File",
                     $"The orbital solution was recovered from the file, but a NASA Exoplanet Archive lookup for " +
                     $"\"{data.PlanetName}\" (needed only for stellar Teff/logg/FeH, which drive limb-darkening) failed:\n\n{et.NeaStatus}\n\n" +
                     "Correct the planet name in this file or try again once NEA is reachable.");
-            return;
+            return false;
         }
 
         static string S(double v)  => v.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -2633,46 +2770,9 @@ public partial class MainWindowViewModel : ViewModelBase
         et.FilterMax   = SU(data.WlMax) ?? "";
         ob.AavsoCode      = data.ObsCode;
         ob.SecondaryCode  = data.SecondaryObsCodes;
-
-        var preReduced = new PreReducedExtras(
-            PreredFilePath: path,
-            FileTimeFormat: data.FileTimeFormat,
-            FileUnits:      data.FileUnits,
-            Exposure:       data.Exposure,
-            CompStarRa:     data.CompStarRa, CompStarDec: data.CompStarDec,
-            CompStarX:      data.CompStarX,  CompStarY:   data.CompStarY);
-
-        // Output into a fresh subfolder next to the source file — never overwrite the
-        // AAVSO report being imported (a rerun would reproduce an identically-named file).
-        var originalSaveDir = ob.SaveDir;
-        var reimportDir = Path.Combine(
-            Path.GetDirectoryName(path) ?? InitsDefaultPath(),
-            $"pre_import_{DateTime.Now:yyyyMMdd_HHmmss}");
-        Directory.CreateDirectory(reimportDir);
-        ob.SaveDir = reimportDir;
-
-        var initsPath = Path.Combine(reimportDir, $"inits_{DateTime.Now:yyyyMMdd_HHmmss}.json");
-        WriteInits(initsPath, preReduced);
-        RecordSession(initsPath);
-        SessionLogService.Write($"[Run] Import AAVSO Report — starting EXOTIC -pre — planet: \"{et.PlanetName}\", source: {path}, output: {reimportDir}");
-
-        Results.IsQuickLookRun = false;
-
-        try
-        {
-            await LaunchExoticAsync(initsPath, mode: "-pre");
-        }
-        finally
-        {
-            ob.SaveDir = originalSaveDir;
-            FixAavsoSecondaryObscodes(reimportDir);
-            CreateWebObsCompatibleAidFile(reimportDir);
-            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                Results.LoadOutputImages(reimportDir, EquipmentTarget.StellarVariabilityOnly);
-                Results.ScanOutputFiles(reimportDir);
-            });
-        }
+        et.RecordLoadedPlanet();
+        ob.RecordPreviousValues();
+        return true;
     }
 
     private void RecordSubmissionFromFinalParams()
@@ -2808,7 +2908,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private void ClearAllFields()
     {
         SessionLogService.Write("[Session] User clicked Clear All Fields");
-        Observation.FitsDir        = "";
+        Observation.SetLights("", null);
         Observation.SaveDir        = "";
         Observation.SaveDirUserSet = false;
         Observation.DarksDir      = "";
@@ -2816,38 +2916,22 @@ public partial class MainWindowViewModel : ViewModelBase
         Observation.BiasDir       = "";
         Observation.ObsDate       = "";
 
-        EquipmentTarget.PlanetName    = "";
-        EquipmentTarget.TargetRa      = "";
-        EquipmentTarget.TargetDec     = "";
-        EquipmentTarget.HostStarName  = "";
-        EquipmentTarget.OrbitalPeriod = "";
-        EquipmentTarget.OrbitalPeriodUnc  = "";
-        EquipmentTarget.MidTransitTime    = "";
-        EquipmentTarget.MidTransitTimeUnc = "";
-        EquipmentTarget.RpRs          = "";
-        EquipmentTarget.RpRsUnc       = "";
-        EquipmentTarget.ARs           = "";
-        EquipmentTarget.ARsUnc        = "";
-        EquipmentTarget.Inclination   = "";
-        EquipmentTarget.InclinationUnc= "";
-        EquipmentTarget.Eccentricity  = "";
-        EquipmentTarget.ArgPeriastron = "";
-        EquipmentTarget.Teff          = "";
-        EquipmentTarget.TeffPlus      = "";
-        EquipmentTarget.TeffMinus     = "";
-        EquipmentTarget.Metallicity   = "";
-        EquipmentTarget.MetallicityPlus  = "";
-        EquipmentTarget.MetallicityMinus = "";
-        EquipmentTarget.Logg          = "";
-        EquipmentTarget.LoggPlus      = "";
-        EquipmentTarget.LoggMinus     = "";
-        EquipmentTarget.StarDistance  = "";
-        EquipmentTarget.PmRa          = "";
-        EquipmentTarget.PmDec         = "";
-        EquipmentTarget.TargetXY      = "";
-        EquipmentTarget.CompXY        = "";
+        EquipmentTarget.ClearPlanet();
+        EquipmentTarget.ResetFrameValues();
+        EquipmentTarget.ClearSessionStatuses();
         EquipmentTarget.Notes         = "";
         EquipmentTarget.PixelScale    = "";
+    }
+
+    /// <summary>The user has gone on to another night's frames: the previous one's date, site, planet
+    /// and results go.</summary>
+    private void ClearPreviousNight(bool keepSite = false)
+    {
+        Observation.ObsDate   = "";
+        if (!keepSite) Observation.ClearSite();
+        EquipmentTarget.ClearPlanet();
+        EquipmentTarget.ResetFrameValues();
+        EquipmentTarget.ClearSessionStatuses();
     }
 
     [RelayCommand]

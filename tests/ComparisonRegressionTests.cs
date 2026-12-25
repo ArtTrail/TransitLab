@@ -24,6 +24,7 @@ var testData = Path.Combine(Path.GetTempPath(), "tl_test_data_" + Guid.NewGuid()
 AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(testData, true); } catch { } };
 if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR")))
     Environment.SetEnvironmentVariable("TRANSITLAB_DATA_DIR", Path.Combine(testData, "settings"));
+CannedWeb.NoNetwork();
 
 Check(PsfService.EstimateSaturation(Header(("SATURATE", "12000"))) == 12000, "Read detector saturation from SATURATE");
 Check(PsfService.EstimateSaturation(Header(("TELESCOP", " Cecilia "), ("BITPIX", "16"))) == 4096, "Recognize Cecilia's 12-bit detector");

@@ -648,8 +648,9 @@ public static class ArchiveService
     /// <summary>Makes the waits for other programs shorter, for the tests.</summary>
     public static double WaitScale = 1;
 
-    /// <summary>Renames and deletes fail while another program has a file open: tries again for that many seconds. Calls waiting when it takes longer than one.</summary>
-    private static async Task RetryAsync(Action act, CancellationToken ct = default, double seconds = 5, Action? waiting = null)
+    /// <summary>Renames and deletes fail while another program has a file open: tries again for that many
+    /// seconds. Calls waiting when it takes longer than one.</summary>
+    internal static async Task RetryAsync(Action act, CancellationToken ct = default, double seconds = 5, Action? waiting = null)
     {
         for (var clock = Stopwatch.StartNew(); ;)
         {

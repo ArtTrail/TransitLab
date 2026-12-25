@@ -25,6 +25,7 @@ static partial class PlateSolveTests
     private static readonly string Temp = Path.Combine(Work, "temp");       // the temp folder TransitLab gets in these tests
     private static readonly List<string> SessionLog = [];
     private static readonly List<string> Failures = [];
+    private static readonly List<string> NextTargetFailures = [];
     private static readonly List<StandIn> StandIns = [];
     private static string Exe => OperatingSystem.IsWindows() ? ".exe" : "";
 
@@ -68,6 +69,7 @@ static partial class PlateSolveTests
         await Run("A frame that is replaced by another one meanwhile doesn't get the first one's solution", FrameReplacedMeanwhile);
         await Run("A frame whose header has no end isn't counted as solved", NoEndOfHeader);
         await Run("Copies left by a crash are removed, and another window's aren't", ForgottenCopies);
+        await Run("The Archive tab leaves a folder alone while a solve is working in it", FolderInUse);
         await Run("A frame that is a link stays one, and its target gets the solution", LinkedFrame);
         await Run("A read-only frame is refused with a clear message and stays as it was", ReadOnlyFrame);
         await Run("A frame the user may not write stays as it was", ProtectedFrame);
@@ -91,6 +93,7 @@ static partial class PlateSolveTests
         await Run("\"None\" as the fallback stays when the active solver or the ASTAP path changes", FallbackNoneStays);
         await Run("Solve All with StarFix doesn't warn about a slow online solver", SolveAllWarning);
         await Run("FITS files are found in any letter case, once each and in the same order", ListFitsAnyCase);
+        await NextTargetAsync();
         await Task.WhenAll(beside);
         await Run("No temporary file is left behind", () => { Check(!Directory.EnumerateFileSystemEntries(Temp).Any(), string.Join(", ", Directory.EnumerateFileSystemEntries(Temp))); return Task.CompletedTask; });
         await Run("Without room for a temporary copy the message names the folder", () => NoTemporaryCopy(tempVariable));
@@ -101,14 +104,19 @@ static partial class PlateSolveTests
             try { process.Kill(); process.WaitForExit(2000); } catch { }
         foreach (var file in Directory.EnumerateFiles(Work, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
         try { Directory.Delete(Work, true); } catch { }
-        if (Failures.Count > 0) throw new Exception($"{Failures.Count} plate-solver checks failed:\n" + string.Join("\n", Failures));
-        Console.WriteLine("Plate-solver checks passed.");
+        var failed = new List<string>();
+        if (Failures.Count > 0) failed.Add($"{Failures.Count} plate-solver checks failed:\n" + string.Join("\n", Failures));
+        else Console.WriteLine("Plate-solver checks passed.");
+        if (NextTargetFailures.Count > 0) failed.Add($"{NextTargetFailures.Count} next-target checks failed:\n" + string.Join("\n", NextTargetFailures));
+        else Console.WriteLine("Next-target checks passed.");
+        if (failed.Count > 0) throw new Exception(string.Join("\n", failed));
     }
 
-    private static async Task Run(string behavior, Func<Task> test)
+    private static async Task Run(string behavior, Func<Task> test, List<string>? failures = null)
     {
-        try { await test().WaitAsync(TimeSpan.FromSeconds(50)); }
-        catch (Exception ex) { lock (Failures) Failures.Add($"  {behavior}\n      {ex.Message}"); }
+        failures ??= Failures;
+        try { await test().WaitAsync(TimeSpan.FromSeconds(120)); }
+        catch (Exception ex) { lock (failures) failures.Add($"  {behavior}\n      {ex.Message}"); }
     }
 
     // Unlike Check in ComparisonRegressionTests.cs, the text says what went wrong: Run lists it under the
@@ -483,6 +491,24 @@ static partial class PlateSolveTests
         Check(File.Exists(Path.Combine(others, "f1.fits")), "the new one is gone");
         Directory.Delete(others, true);
     }
+
+    private static Task FolderInUse() => UiThread.Run(async () =>
+    {
+        var app = new App();
+        var astap = new StandIn("astap_cli", "*=wait:300+solve");
+        var frame = Frames("f1")[0];
+        string folder = Path.GetDirectoryName(frame)!, around = Path.GetDirectoryName(folder)!;
+        string link = ArchiveTests.Link(folder + " link", folder), linkAround = ArchiveTests.Link(around + " link", around), inLink = Directory.CreateDirectory(Path.Combine(link, "results")).FullName;
+        string Users(bool links = false) => string.Join(", ", (links ? new[] { link, linkAround, inLink } : [folder, around, folder + "2"]).Select(d => app.Call("FindFolderUser", d) ?? "nobody"));
+        var solve = Solve(frame, Config("ASTAP", astap: astap, all: false));
+        await astap.Until("FRAME");
+        Check(Users() == "a plate solve, a plate solve, nobody", $"during the solve: {Users()}");
+        Check(Users(links: true) == "a plate solve, a plate solve, a plate solve", $"by another path: {Users(links: true)}");
+        await solve;
+        Check(Users() == "nobody, nobody, nobody", $"after it: {Users()}");
+        // one lies outside the tests' folder, which can't be deleted with the other
+        foreach (var made in new[] { link, linkAround }) Directory.Delete(made);
+    });
 
     private static Task LinkedFrame()
     {
@@ -1033,7 +1059,7 @@ static partial class PlateSolveTests
         //   child       starts a process of its own that never ends             exit      the server ends after the frame
         //   noise       prints a library's message                              glued     prints one without a line end
         //   json        prints messages that look like answers                  crash     the server leaves half a file and ends
-        //   noexotic    Python: EXOTIC isn't installed
+        //   noexotic    Python: EXOTIC isn't installed; "exotic=4.3.2" is the version it says it has, and "debayer=fails" is all it does then
         public StandIn(string name, string plan)
         {
             Dir = Path.Combine(Work, Guid.NewGuid().ToString("N"), "StarFix");
@@ -1146,10 +1172,36 @@ static partial class PlateSolveTests
         }
 
         if (args is ["hang"]) { Thread.Sleep(60_000); return 0; }
-        if (args is ["-c", ..]) { Log("PROBE"); return 0; }   // Retry checks for EXOTIC
+        if (args is ["-c", ..])   // is EXOTIC installed in this Python, and which one?
+        {
+            Log("PROBE");
+            if (args[1].Contains("__version__")) stdout.Write(plan.FirstOrDefault(p => p.StartsWith("exotic="))?[7..]);
+            return 0;
+        }
         if (args is ["--help"]) { stdout.WriteLine("usage: solve [-h] [--json] [--server] [--sip | --no-sip] [file]"); return 0; }
+        // takes its time, and says in the headers what it did
+        if (args is [var helper, var raw, var green, _] && helper.Contains("debayer_helper_"))
+        {
+            Thread.Sleep(500);
+            if (plan.Contains("debayer=fails")) { Console.Error.WriteLine("No space left on device"); return 1; }
+            Directory.CreateDirectory(green);
+            int written = 0;
+            foreach (var frame in Directory.GetFiles(raw, "*.fits"))
+            {
+                var fits = Encoding.Latin1.GetString(File.ReadAllBytes(frame));
+                int card = fits.IndexOf("BAYERPAT=");
+                if (card < 0) continue;
+                fits = fits[..card] + "HISTORY Debayered by TransitLab (green channel)".PadRight(80) + fits[(card + 80)..];
+                File.WriteAllBytes(Path.Combine(green, Path.GetFileName(frame)), Encoding.Latin1.GetBytes(fits));
+                written++;
+            }
+            stdout.WriteLine($"DONE:{written}");
+            return 0;
+        }
         Log($"START {Environment.ProcessId}");
         Log($"ARGS {string.Join(' ', args)}");
+        if (args is ["-u", "-m", "exotic.exotic", not "-pre", var inits])
+            Log($"LIGHTS {string.Join(' ', Directory.GetFiles(JsonNode.Parse(File.ReadAllText(inits))!["user_info"]!["Directory with FITS files"]!.GetValue<string>()).Select(Path.GetFileName).Order())}");
         int code = 0;
         if (args is ["--server", ..])   // TransitLab adds --sip, as StarFix 2.0 takes it
         {

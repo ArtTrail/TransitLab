@@ -1676,7 +1676,7 @@ public static class GaiaCompService
 
     // ── Utility ───────────────────────────────────────────────────────────────
 
-    private static double SepArcsec(double ra1, double dec1, double ra2, double dec2)
+    internal static double SepArcsec(double ra1, double dec1, double ra2, double dec2)
     {
         double dra  = (ra2  - ra1)  * Math.PI / 180.0;
         double ddec = (dec2 - dec1) * Math.PI / 180.0;

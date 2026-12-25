@@ -26,7 +26,7 @@ namespace TransitLab.Services;
 public static class ExoticDebayerService
 {
     public const string StagingFolderName = "TransitLab_RawForExotic";
-    private const string DebayeredFolderName = "Debayered";
+    public const string DebayeredFolderName = "Debayered";
     private static readonly string[] ValidPatterns = ["RGGB", "BGGR", "GRBG", "GBRG"];
     private static readonly string[] FitsExtensions = [".fits", ".fit", ".fts", ".fz"];
 

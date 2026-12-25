@@ -21,6 +21,19 @@ public static class DebayerService
 
     private static readonly string[] FitsExtensions = [".fits", ".fit", ".fts", ".fz"];
 
+    /// <summary>True when EXOTIC would take calibration frames from here: a folder with at least one FITS
+    /// file, or, with the 4.3.2 pre-release, a single FITS file such as a ready-made master.</summary>
+    public static bool HasCalibrationFrames(string? path, bool prerelease)
+    {
+        static bool IsFits(string f) => FitsExtensions.Append(".fits.gz").Append(".fit.gz").Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase));
+        try
+        {
+            return !string.IsNullOrWhiteSpace(path) &&
+                   (Directory.Exists(path) ? Directory.EnumerateFiles(path).Any(IsFits) : prerelease && IsFits(path) && File.Exists(path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     // ── Fast, Python-free detection — checks one representative file ──────────
     public static DetectResult Detect(string dir)
     {
@@ -150,6 +163,17 @@ print(f"DONE:{written}")
         {
             await File.WriteAllTextAsync(scriptPath, PythonScript, ct);
 
+            // A frame that is there already is written anew when it was made from the same raw one. Others
+            // would be taken for these frames, or lost: another night's, which was in the same raw folder,
+            // and files of other programs under a raw frame's name.
+            bool IsAnother(string file)
+            {
+                var raw = Path.Combine(sourceDir, Path.GetFileName(file));
+                return File.Exists(raw) ? !IsOurs(file) || FitsHeaderService.Taken(file) != FitsHeaderService.Taken(raw) : IsOurs(file);
+            }
+            string[] Made() => Directory.Exists(outDir) ? FitsHeaderService.ListFits(outDir) : [];
+            await Task.Run(() => SetAsideAsync([.. Made().Where(IsAnother)], outDir, ct), ct);
+            var before = Made().ToDictionary(f => f, File.GetLastWriteTimeUtc);
             progress?.Report(new Progress(0, 0, $"Starting {Path.GetFileName(sourceDir)}…"));
             SessionLogService.Write($"[Debayer] Starting: {sourceDir} -> {outDir}");
             if (pattern is not null)
@@ -185,6 +209,7 @@ print(f"DONE:{written}")
             if (lastLine.StartsWith("DONE:", StringComparison.OrdinalIgnoreCase))
             {
                 int.TryParse(lastLine[5..].Trim(), out var count);
+                if (count > 0) await Task.Run(() => SetAsideAsync([.. before.Where(f => File.GetLastWriteTimeUtc(f.Key) == f.Value && IsOurs(f.Key)).Select(f => f.Key)], outDir, ct), ct);
                 SessionLogService.Write($"[Debayer] ✓  {count} file(s) written to {outDir}");
                 return new DebayerResult(true, $"Debayered {count} file(s).", outDir, count);
             }
@@ -193,10 +218,39 @@ print(f"DONE:{written}")
             SessionLogService.Write($"[Debayer] ✗  {failure}");
             return new DebayerResult(false, $"Debayering failed — {failure}", outDir, 0);
         }
+        catch (IOException ex)
+        {
+            SessionLogService.Write($"[Debayer] ✗  {outDir}: {ex.Message}");
+            return new DebayerResult(false, ex.Message, outDir, 0);
+        }
         finally
         {
             try { File.Delete(scriptPath); } catch { /* best-effort */ }
         }
+    }
+
+    private static bool IsOurs(string file)
+    {
+        using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        var start = new byte[Math.Min(stream.Length, 100 * 2880)];   // the header, which can be the second one
+        stream.ReadExactly(start);
+        return System.Text.Encoding.ASCII.GetString(start).Contains("Debayered by TransitLab");
+    }
+
+    /// <summary>Moves files that aren't of these frames out of the Debayered folder. They may be all that is
+    /// left of another night, so they aren't deleted but get a folder of their own.</summary>
+    private static async Task SetAsideAsync(string[] files, string outDir, CancellationToken ct)
+    {
+        if (files.Length == 0) return;
+        var aside = Directory.CreateDirectory(Path.Combine(outDir, $"_earlier_{DateTime.Now:yyyyMMdd_HHmmss_fff}")).FullName;
+        foreach (var file in files)
+            try { await ArchiveService.RetryAsync(() => File.Move(file, Path.Combine(aside, Path.GetFileName(file))), ct); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (!Directory.EnumerateFileSystemEntries(aside).Any()) Directory.Delete(aside);
+                throw new IOException($"{Path.GetFileName(file)} in the Debayered folder is of earlier frames and can't be moved away. If another program has it open, close it there and try again.", ex);
+            }
+        SessionLogService.Write($"[Debayer] {files.Length} debayered file(s) of earlier frames moved to {aside}");
     }
 
     /// <summary>

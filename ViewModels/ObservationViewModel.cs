@@ -40,17 +40,26 @@ public partial class ObservationViewModel : ViewModelBase
     private bool _darksAuto = true;
     private bool _flatsAuto = true;
     private bool _biasAuto  = true;
+    private bool _sameNight;            // the Lights folder changes to the same frames, debayered: the calibration folders stay
+    // as the user or an inits file gave them, not found beside the Lights
+    private (string Darks, string Flats, string Bias) _given = ("", "", "");
 
     // ── OSC (one-shot-color) detection + debayer ──────────────────────────────
     public Func<string, string, Task<bool>>? ShowConfirmFunc     { get; set; }
     public Func<Task>?                       TriggerScanFramesFunc { get; set; }
+    /// <summary>Whether a run is reading frames in this folder, or in one in it (wired by
+    /// MainWindowViewModel).</summary>
+    public Func<string, bool>?               IsReadByRunFunc     { get; set; }
+    /// <summary>What went wrong with the last debayering; "" when nothing did, or when the user
+    /// didn't want it.</summary>
+    public string                            WhyNotDebayered     { get; private set; } = "";
+    private TaskCompletionSource<bool>?      _openQuestion;
     [ObservableProperty] private bool   _isDebayering       = false;
     [ObservableProperty] private string _debayerStatus      = "";
     [ObservableProperty] private int    _debayerProgress    = 0;
     [ObservableProperty] private int    _debayerProgressMax = 1;
-    // Exact directory paths already prompted (debayered or explicitly skipped) —
-    // never re-prompt for the same directory twice in a session.
-    private readonly HashSet<string> _oscHandledDirs = new(StringComparer.OrdinalIgnoreCase);
+    // The raw color folders that were debayered in this session: where their frames went, and what the raw ones were.
+    private readonly Dictionary<string, (string Folder, string Raw)> _debayered = new(ArchiveService.PathNames);
     // Suppresses the per-directory OSC check while OnFitsDirChanged's own auto-cascade
     // (Darks/Flats/Bias auto-derivation) is in progress, so the cascade produces exactly
     // one combined check/prompt instead of one per cascaded directory.
@@ -93,9 +102,40 @@ public partial class ObservationViewModel : ViewModelBase
     [ObservableProperty] private bool   _isDcsImporting  = false;
 
     // ── FITS dir / header-read tracking (item 9) ──────────────────────────────
-    // Set to true only when user browses to a new directory; cleared when header is read.
-    private bool _fitsDirNeedsHeaderRead = false;
-    public  bool FitsDirNeedsHeaderRead  => _fitsDirNeedsHeaderRead;
+    // The folder whose frames the values on the form are about: the last header's or an inits file's. "" after another
+    // one was chosen, until its header is read; null while nothing says which folder they are about.
+    private string? _valuesFolder;
+    // an inits file is loaded whose frames aren't here: those in the next folder picked are taken for them
+    private bool    _fileLacksFolder;
+    private bool    _settingLights;     // SetLights says itself what the values are about
+    // The date and site that were on the form when its folder was left by typing another path;
+    // EquipmentTarget keeps the target. What is still the same when the next header is read isn't about the
+    // next frames. Null when there is nothing like that.
+    private (string Date, string Latitude, string Longitude, string Elevation)? _previousValues;
+    // the site as the last header or inits file gave it; any other is the user's choice
+    private (string Latitude, string Longitude)? _givenSite;
+    // the path on the form has been there for a moment: it isn't one on the way to a longer one that is being typed
+    private bool _isSettled;
+    private bool _wasMobs;     // the last header read, or the inits file, was of a MicroObservatory night
+
+    /// <summary>True while the values on the form aren't about the frames in the Lights folder, however it was changed:
+    /// a run has to wait until their header is read.</summary>
+    public bool FitsDirNeedsHeaderRead => _valuesFolder is not null && !string.IsNullOrWhiteSpace(FitsDir) && !IsAtValuesFolder;
+    private bool IsAtValuesFolder => IsLights(_valuesFolder);
+
+    private bool IsLights(string? folder) => FitsHeaderService.IsSameFolder(FitsDir, folder);
+
+    /// <summary>True when a run has to wait because a path was typed or pasted: the previous folder's
+    /// values are still on the form.</summary>
+    public bool HasPreviousFolderValues => FitsDirNeedsHeaderRead && !string.IsNullOrEmpty(_valuesFolder);
+
+    /// <summary>True while the form is about this folder's frames, or about the same ones debayered.</summary>
+    public bool IsStillAbout(string folder) =>
+        !FitsDirNeedsHeaderRead && (FitsDir == folder || IsLights(folder) || IsLights(Path.Combine(folder, ExoticDebayerService.DebayeredFolderName)));
+
+    /// <summary>True when EXOTIC finds frames in this folder, even .fits.gz, which this app can't read.</summary>
+    public static bool HasFrames(string folder) => DebayerService.HasCalibrationFrames(folder, prerelease: false);
+
     // Wired by MainWindowViewModel to propagate to CanSaveAndRun
     public Action? FitsDirNeedsHeaderReadChanged   { get; set; }
     // Wired by MainWindowViewModel to clear all session-specific fields on new FITS dir
@@ -153,21 +193,31 @@ public partial class ObservationViewModel : ViewModelBase
     public IReadOnlyList<Models.Observatory> LiveObservatories  => _observatories;
 
     // ── Reactive helpers ──────────────────────────────────────────────────────
+    partial void OnFitsDirChanging(string value)
+    {
+        // A path is typed over a folder whose header nobody has read. If an inits file was waiting for its
+        // frames, they were here, and a date or stars on the form are of this folder, not of the next one.
+        if (_settingLights || _valuesFolder is not null || !_isSettled || !HasFrames(FitsDir)) return;
+        _fileLacksFolder = false;
+        if (!string.IsNullOrEmpty(ObsDate) || EquipmentTarget?.HasFrameValues == true) _valuesFolder = FitsDir;
+    }
+
     partial void OnFitsDirChanged(string value)
     {
+        _isSettled = false;
+        // The line is about the previous folder's frame. The values stay while a path is typed: it can be a typing error.
+        FitsHeaderStatus = HasPreviousFolderValues ? "⚠  Click Read FITS Header: the values are still those of the previous folder." : "";
+        UpdatePreviousValues();
+        FitsDirNeedsHeaderReadChanged?.Invoke();
         if (string.IsNullOrWhiteSpace(value)) return;
         var fitsDir = value.TrimEnd('/', '\\');
         var parent  = Path.GetDirectoryName(fitsDir) ?? "";
 
         // Auto-fill SaveDir whenever FitsDir changes, unless the user has
         // deliberately browsed to a different Save Plots location.
-        _suppressOscCheck = true;
         if (!SaveDirUserSet)
             SaveDir = string.IsNullOrEmpty(parent) ? fitsDir : parent;
-        if (_darksAuto) DarksDir = FindCalibDir(fitsDir, parent, "dark", "darks") ?? "";
-        if (_flatsAuto) FlatsDir = FindCalibDir(fitsDir, parent, "flat", "flats") ?? "";
-        if (_biasAuto)  BiasDir  = FindCalibDir(fitsDir, parent, "bias", "biases", "biasd", "bias frames") ?? "";
-        _suppressOscCheck = false;
+        if (!_sameNight) FindCalibration();         // the same frames debayered keep theirs
 
         // Abandon any in-flight scan of the previous directory immediately (its file list
         // is now stale) — otherwise it would run to completion before the new scan starts.
@@ -178,15 +228,40 @@ public partial class ObservationViewModel : ViewModelBase
         _fitsDirScanTimer = new System.Threading.Timer(_ =>
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                AutoScanAndGetFitsFunc?.Invoke());
+            {
+                _isSettled |= FitsDir == value;
+                AutoScanAndGetFitsFunc?.Invoke();
+            });
         }, null, 600, System.Threading.Timeout.Infinite);
 
         _ = CheckForOscAndPromptAsync();
     }
 
-    partial void OnDarksDirChanged(string value) { if (!_suppressOscCheck) _ = CheckForOscAndPromptAsync(); }
-    partial void OnFlatsDirChanged(string value) { if (!_suppressOscCheck) _ = CheckForOscAndPromptAsync(); }
-    partial void OnBiasDirChanged(string value)  { if (!_suppressOscCheck) _ = CheckForOscAndPromptAsync(); }
+    /// <summary>Takes the calibration folders that lie beside the Lights, where the user hasn't chosen one.</summary>
+    private void FindCalibration()
+    {
+        // They lie beside the raw frames, and debayered lights go with debayered ones.
+        const string debayered = ExoticDebayerService.DebayeredFolderName;
+        var lights = FitsDir.TrimEnd('/', '\\');
+        bool isDebayered = Path.GetFileName(lights).Equals(debayered, StringComparison.OrdinalIgnoreCase);
+        var raw = isDebayered ? Path.GetDirectoryName(lights) ?? "" : lights;
+        string Beside(string given, params string[] names)
+        {
+            var found = FindCalibDir(raw, Path.GetDirectoryName(raw) ?? "", names);
+            // An inits file whose frames were moved brings its own, for a folder without any.
+            if (found is null) return _fileLacksFolder && DebayerService.HasCalibrationFrames(given, prerelease: true) ? given : "";
+            return isDebayered && HasFrames(Path.Combine(found, debayered)) ? Path.Combine(found, debayered) : found;
+        }
+        _suppressOscCheck = true;
+        if (_darksAuto) DarksDir = Beside(_given.Darks, "dark", "darks");
+        if (_flatsAuto) FlatsDir = Beside(_given.Flats, "flat", "flats");
+        if (_biasAuto)  BiasDir  = Beside(_given.Bias,  "bias", "biases", "biasd", "bias frames");
+        _suppressOscCheck = false;
+    }
+
+    partial void OnDarksDirChanged(string value) { if (_suppressOscCheck) return; _given.Darks = value; _ = CheckForOscAndPromptAsync(); }
+    partial void OnFlatsDirChanged(string value) { if (_suppressOscCheck) return; _given.Flats = value; _ = CheckForOscAndPromptAsync(); }
+    partial void OnBiasDirChanged(string value)  { if (_suppressOscCheck) return; _given.Bias  = value; _ = CheckForOscAndPromptAsync(); }
 
     /// <summary>
     /// Reentrancy-guarded entry point for the OSC check. Serializes overlapping triggers so a
@@ -216,17 +291,45 @@ public partial class ObservationViewModel : ViewModelBase
     public Action? IsDebayeringChanged { get; set; }
     partial void OnIsDebayeringChanged(bool value) => IsDebayeringChanged?.Invoke();
 
-    /// <summary>True if any loaded directory still holds raw one-shot-color (Bayer) data that
-    /// has not yet been debayered/handled this session.</summary>
-    public bool HasUnhandledOscData()
+    private (string Label, string Dir)[] FrameFolders => [("Lights", FitsDir), ("Darks", DarksDir), ("Flats", FlatsDir), ("Biases", BiasDir)];
+
+    /// <summary>True if any loaded directory still holds raw one-shot-color (Bayer) data.</summary>
+    public bool HasUnhandledOscData() => FrameFolders.Any(f => !string.IsNullOrWhiteSpace(f.Dir) && DebayerService.Detect(f.Dir).IsOsc);
+
+    /// <summary>Where a raw color folder's frames are that were debayered in this session; null when
+    /// they weren't, or when the raw ones have changed since: some capture programs write every night
+    /// into the same folder.</summary>
+    private string? DebayeredOf(string folder) =>
+        Directory.Exists(folder) && _debayered.TryGetValue(ArchiveService.FullPath(folder), out var made)
+        && HasFrames(made.Folder) && FitsHeaderService.Contents(folder) == made.Raw ? made.Folder : null;
+
+    /// <summary>When a color folder is chosen again that was debayered in this session, its debayered frames
+    /// are used again.</summary>
+    public void UseDebayeredFrames()
     {
-        foreach (var dir in new[] { FitsDir, DarksDir, FlatsDir, BiasDir })
-        {
-            if (string.IsNullOrWhiteSpace(dir) || _oscHandledDirs.Contains(dir)) continue;
-            if (DebayerService.Detect(dir).IsOsc) return true;
-        }
-        return false;
+        foreach (var (label, dir) in FrameFolders)
+            if (DebayeredOf(dir) is { } made) UseDebayered(label, dir, made);
     }
+
+    /// <summary>Puts a folder's debayered frames in the raw ones' place, unless the user has chosen another
+    /// folder meanwhile.</summary>
+    private void UseDebayered(string label, string raw, string made)
+    {
+        _suppressOscCheck = _sameNight = true;
+        switch (label)
+        {
+            // The same frames: what is known about them holds.
+            case "Lights" when FitsDir  == raw: SetLights(made, FitsDirNeedsHeaderRead ? _valuesFolder : made); break;
+            case "Darks"  when DarksDir == raw: DarksDir = made; break;
+            case "Flats"  when FlatsDir == raw: FlatsDir = made; break;
+            case "Biases" when BiasDir  == raw: BiasDir  = made; break;
+        }
+        _suppressOscCheck = _sameNight = false;
+    }
+
+    /// <summary>An unattended run begins: nobody answers a question that is still open, so it counts as
+    /// answered with no. The run debayers its own folder.</summary>
+    public void SkipOpenQuestion() => _openQuestion?.TrySetResult(false);
 
     /// <summary>Called by Save &amp; Run BEFORE launching EXOTIC: waits out any OSC prompt/debayer
     /// already in flight, then runs a definitive detect+prompt+debayer pass — so the color prompt
@@ -254,19 +357,26 @@ public partial class ObservationViewModel : ViewModelBase
     /// </summary>
     private async Task RunOscCheckOnceAsync(bool autoProceed = false)
     {
-        var candidates = new (string Label, string Dir)[]
-        {
-            ("Lights", FitsDir), ("Darks", DarksDir), ("Flats", FlatsDir), ("Biases", BiasDir),
-        };
-
+        WhyNotDebayered = "";
+        // the first question comes when the folder is set, long before the run
+        autoProceed |= EquipmentTarget?.IsAutomationRunning == true;
         var toPrompt = new List<(string Label, string Dir, DebayerService.DetectResult Detect)>();
-        foreach (var (label, dir) in candidates)
+        foreach (var (label, dir) in FrameFolders)
         {
-            if (string.IsNullOrWhiteSpace(dir) || _oscHandledDirs.Contains(dir)) continue;
+            if (string.IsNullOrWhiteSpace(dir) || DebayeredOf(dir) is not null) continue;
             var det = DebayerService.Detect(dir);
             if (det.IsOsc) toPrompt.Add((label, dir, det));
         }
         if (toPrompt.Count == 0) return;
+
+        // The frames that were debayered before are replaced, and a run can still be reading them: the next
+        // night's have come into the same raw folder.
+        if (toPrompt.FirstOrDefault(t => IsReadByRunFunc?.Invoke(Path.Combine(t.Dir, ExoticDebayerService.DebayeredFolderName)) == true) is { Dir: not null } busy)
+        {
+            WhyNotDebayered = $"EXOTIC is still reading the frames that were debayered before in the {busy.Label} folder. Read the header again when the run has ended.";
+            DebayerStatus   = $"✗  {WhyNotDebayered}";
+            return;
+        }
 
         // Issue #95: decide each folder's Bayer pattern now (header keywords, then the pixels of
         // its first frame), Lights first — calibration folders whose own check is unclear
@@ -305,26 +415,24 @@ public partial class ObservationViewModel : ViewModelBase
             var dirList = string.Join(", ", toPrompt.Select(t => t.Label));
             var cameraNote = string.IsNullOrEmpty(camera) ? $"Bayer pattern {pattern}" : $"{camera}, Bayer pattern {pattern}";
 
-            proceed = await ShowConfirmFunc("One-Shot-Color Data Detected",
+            _openQuestion = new TaskCompletionSource<bool>();
+            var skipped  = _openQuestion.Task;
+            var question = ShowConfirmFunc("One-Shot-Color Data Detected",
                 $"The {dirList} director{(toPrompt.Count == 1 ? "y appears" : "ies appear")} to contain " +
                 $"raw color camera data ({cameraNote}).\n\n" +
                 "Debayering should happen before Image Analysis, Plate Solve, or comp star selection — " +
                 "running these on raw mosaic data distorts star detection and photometry.\n\n" +
                 (patternWarnings.Count > 0 ? "⚠  Bayer pattern check — " + string.Join("\n\n⚠  ", patternWarnings) + "\n\n" : "") +
                 "Debayer these frames now with TransitLab?");
+            var answered = await Task.WhenAny(skipped, question);
+            proceed = await answered;
+            _openQuestion = null;
         }
 
         // Declining marks nothing as handled — the same directory (or the same folder
         // re-selected later) is checked fresh again next time. "Skip" shouldn't
         // permanently suppress the prompt for the rest of the session.
         if (!proceed) return;
-
-        // Disable calibration-dir auto-follow before redirecting FitsDir below — otherwise
-        // OnFitsDirChanged's own auto-cascade would re-derive Darks/Flats/Bias from the new
-        // (debayered) Lights path and clobber the redirects this method makes for them.
-        _darksAuto = false;
-        _flatsAuto = false;
-        _biasAuto  = false;
 
         IsDebayering = true;
         // Attended run: pop the live session-log window over the GUI so the user can see
@@ -340,6 +448,7 @@ public partial class ObservationViewModel : ViewModelBase
                 DebayerProgress    = 0;
                 DebayerProgressMax = 1;
                 DebayerStatus      = $"⟳  Debayering {label}…";
+                var raw = FitsHeaderService.Contents(dir);
                 var result = await DebayerService.DebayerDirectoryAsync(dir, ExoticExePath, PythonExePath,
                     new Progress<DebayerService.Progress>(p =>
                     {
@@ -354,18 +463,8 @@ public partial class ObservationViewModel : ViewModelBase
                     continue; // not marked handled — a failed directory can be retried later
                 }
 
-                // Only mark handled once debayering has actually succeeded for this directory.
-                _oscHandledDirs.Add(dir);
-
-                _suppressOscCheck = true;
-                switch (label)
-                {
-                    case "Lights": FitsDir  = result.OutputDir; break;
-                    case "Darks":  DarksDir = result.OutputDir; break;
-                    case "Flats":  FlatsDir = result.OutputDir; break;
-                    case "Biases": BiasDir  = result.OutputDir; break;
-                }
-                _suppressOscCheck = false;
+                _debayered[ArchiveService.FullPath(dir)] = (result.OutputDir, raw);
+                UseDebayered(label, dir, result.OutputDir);
             }
         }
         catch (Exception ex)
@@ -380,7 +479,8 @@ public partial class ObservationViewModel : ViewModelBase
         {
             _suppressOscCheck = false;
             IsDebayering      = false;
-            if (!debayerFailed) DebayerStatus = "✓  Debayering complete.";
+            if (debayerFailed) WhyNotDebayered = DebayerStatus[1..].Trim();
+            else               DebayerStatus   = "✓  Debayering complete.";
             // Enable the popup's OK button so the user knows the pass has ended (either way).
             if (!autoProceed) DebayerCompleteAction?.Invoke(DebayerStatus);
         }
@@ -397,6 +497,7 @@ public partial class ObservationViewModel : ViewModelBase
         Latitude  = obs.Lat;
         Longitude = obs.Lon;
         Elevation = obs.Elev;
+        _givenSite = null;                          // the user's choice; a header that names this site notes it as its own afterwards
     }
 
     partial void OnObsDateChanged(string value)       => DebounceLog("Obs date",       value);
@@ -415,12 +516,130 @@ public partial class ObservationViewModel : ViewModelBase
     [RelayCommand] private async Task BrowseFitsDir()
         => await BrowseFolder("Select FITS Files Directory", FitsDir, v =>
         {
-            FitsDir = v;
-            _fitsDirNeedsHeaderRead = true;
-            FitsDirNeedsHeaderReadChanged?.Invoke();
-            ClearSessionFieldsCallback?.Invoke();
+            if (_fileLacksFolder && !HasFrames(FitsDir))
+            {
+                SetLights(v, v, fileLacksFolder: true);
+                _fileLacksFolder = false;
+                FitsHeaderStatus = "The inits file's values are kept for this folder. If it is another night's, choose it once more.";
+            }
+            else UseLights(v);
             Services.SessionLogService.Write($"[FITS] FITS dir: {v}");
         });
+
+    // ── Going on to another night's frames ────────────────────────────────────
+
+    /// <summary>Goes on to another night's frames: what is known about the previous ones goes, and the header has
+    /// to be read again.</summary>
+    public void UseLights(string folder)
+    {
+        var last   = FitsDir;
+        var lights = DebayeredOf(folder) ?? folder;
+        SetLights(lights, "");
+        // the same path, so nothing has noticed it, but another night's frames can have come there
+        if (lights == last)
+        {
+            FindCalibration();
+            _ = TriggerScanFramesFunc?.Invoke();
+        }
+        FitsHeaderStatus = "";
+        ClearSessionFieldsCallback?.Invoke();
+        _previousValues = null;
+    }
+
+    /// <summary>Goes on to frames that come with their darks. They can be from another telescope: no
+    /// other calibration folder is theirs, and these darks are nobody else's, so the next night's are
+    /// looked for again.</summary>
+    public void UseLights(string folder, string darks)
+    {
+        _darksAuto = _flatsAuto = _biasAuto = false;
+        UseLights(folder);
+        DarksDir = darks;
+        FlatsDir = "";
+        BiasDir  = "";
+        _darksAuto = _flatsAuto = _biasAuto = true;
+    }
+
+    /// <summary>Goes on to an unattended run's folder. It is tonight's: an inits file that still waits for
+    /// its frames isn't about it.</summary>
+    public void UseAutomationLights(string folder)
+    {
+        bool isFiles = _fileLacksFolder;
+        _fileLacksFolder = false;
+        if (isFiles && FitsDir == folder) FindCalibration();
+        FitsDir = folder;
+        if (isFiles) RecordPreviousValues();
+    }
+
+    /// <summary>Takes an inits file's calibration folders. When its frames aren't here, they stay for the
+    /// folder that is chosen next.</summary>
+    public void UseCalibration(string darks, string flats, string bias)
+    {
+        DarksDir = darks;
+        FlatsDir = flats;
+        BiasDir  = bias;
+        _given = (darks, flats, bias);              // also those that were found already
+    }
+
+    /// <summary>Sets the Lights folder together with the one the values on the form are about: "" for none,
+    /// null when that isn't known.</summary>
+    public void SetLights(string folder, string? valuesAreFor, bool fileLacksFolder = false)
+    {
+        _valuesFolder    = valuesAreFor;
+        _fileLacksFolder = fileLacksFolder;
+        _settingLights   = true;
+        FitsDir          = folder;
+        _settingLights   = false;
+        UpdatePreviousValues();
+        FitsDirNeedsHeaderReadChanged?.Invoke();
+    }
+
+    /// <summary>When another path is typed over the folder the values are about, what is on the form then is
+    /// kept in mind: it isn't about the new one, but what the user types from now on is.</summary>
+    private void UpdatePreviousValues()
+    {
+        if (_valuesFolder is null || IsAtValuesFolder) _previousValues = null;
+        else if (!string.IsNullOrEmpty(_valuesFolder) && _previousValues is null) RecordPreviousValues();
+    }
+
+    /// <summary>What is on the form now isn't about the frames in the Lights folder.</summary>
+    public void RecordPreviousValues()
+    {
+        _previousValues = (ObsDate, Latitude, Longitude, Elevation);
+        EquipmentTarget?.RecordPreviousTarget();
+    }
+
+    /// <summary>The next frames' header is read, or can't be: what is still on the form from the previous folder
+    /// goes, as it does when a folder is browsed to.</summary>
+    private void ClearPreviousValues(string nextPlanet)
+    {
+        if (_previousValues is not { } previous) return;
+        if (ObsDate == previous.Date) ObsDate = "";
+        // The user's own observatory stays, and the header line says that it is used: nobody could choose it
+        // again in an unattended run.
+        bool isGivenSite = _givenSite is { } given && Latitude == given.Latitude && Longitude == given.Longitude;
+        if (isGivenSite && Latitude == previous.Latitude && Longitude == previous.Longitude && Elevation == previous.Elevation) ClearSite();
+        EquipmentTarget?.ClearPreviousTarget(nextPlanet);
+    }
+
+    /// <summary>An inits file is loaded: its MOBS code goes with its night, like the one that comes
+    /// from a header.</summary>
+    public void RecordMobsNight()
+    {
+        try { _wasMobs = FitsHeaderService.FindFirstFits(FitsDir) is { } first && EquipmentTargetViewModel.LooksLikeMobsHeader(FitsHeaderService.Read(first)); }
+        catch { _wasMobs = false; }
+    }
+
+    /// <summary>The site on the form comes from a header or an inits file, not from the user.</summary>
+    public void RecordGivenSite() => _givenSite = (Latitude, Longitude);
+
+    /// <summary>Empties the site, and the list of observatories with it: choosing the same one again would do
+    /// nothing otherwise.</summary>
+    public void ClearSite()
+    {
+        Latitude = Longitude = Elevation = "";
+        SelectedObservatory = "— custom —";
+        _givenSite = null;                          // the next one is chosen, even if it is the same
+    }
 
     // ── NASA Exoplanet Watch (DCS) import ──────────────────────────────────────
     [RelayCommand] private async Task BrowseDcsOutput()
@@ -470,14 +689,8 @@ public partial class ObservationViewModel : ViewModelBase
                 return;
             }
 
-            // Point TransitLab at the unpacked frames, same as browsing to them:
-            // set Lights explicitly (darks handled below, so suppress the auto-cascade).
-            _darksAuto = _flatsAuto = _biasAuto = false;
-            FitsDir = result.ScienceDir;
-            _fitsDirNeedsHeaderRead = true;
-            FitsDirNeedsHeaderReadChanged?.Invoke();
-            ClearSessionFieldsCallback?.Invoke();
-            DarksDir = result.DarksDir ?? "";
+            // Point TransitLab at the unpacked frames, same as browsing to them.
+            UseLights(result.ScienceDir, result.DarksDir ?? "");
 
             Services.SessionLogService.Write(
                 $"[DCS] Imported {result.ScienceCount} science + {result.DarkCount} dark frame(s) from " +
@@ -507,9 +720,9 @@ public partial class ObservationViewModel : ViewModelBase
 
     [RelayCommand] private async Task BrowseDarksDir()
     {
-        _darksAuto = false;
         await BrowseFolder("Select Darks Directory", StartDirFor(DarksDir), v =>
         {
+            _darksAuto = false;
             DarksDir = v;
             Services.SessionLogService.Write($"[Field] Darks dir: {v}");
         });
@@ -519,9 +732,9 @@ public partial class ObservationViewModel : ViewModelBase
 
     [RelayCommand] private async Task BrowseFlatsDir()
     {
-        _flatsAuto = false;
         await BrowseFolder("Select Flats Directory", StartDirFor(FlatsDir), v =>
         {
+            _flatsAuto = false;
             FlatsDir = v;
             Services.SessionLogService.Write($"[Field] Flats dir: {v}");
         });
@@ -531,9 +744,9 @@ public partial class ObservationViewModel : ViewModelBase
 
     [RelayCommand] private async Task BrowseBiasDir()
     {
-        _biasAuto = false;
         await BrowseFolder("Select Biases Directory", StartDirFor(BiasDir), v =>
         {
+            _biasAuto = false;
             BiasDir = v;
             Services.SessionLogService.Write($"[Field] Bias dir: {v}");
         });
@@ -552,27 +765,36 @@ public partial class ObservationViewModel : ViewModelBase
             return;
         }
 
+        // EXOTIC reads .fits.gz frames and this app doesn't: there is no header here that a run would have to wait for.
+        if (HasFrames(FitsDir) && FitsHeaderService.FindFirstFits(FitsDir) is null)
+        {
+            ClearPreviousValues("");
+            SetLights(FitsDir, FitsDir);
+            FitsHeaderStatus = "⚠  EXOTIC can read these .gz frames, but TransitLab can't: unpack them, or fill in the date, site, target and stars yourself.";
+            Services.SessionLogService.Write($"[FITS] Only .gz frames in: {FitsDir}");
+            return;
+        }
+
         // OSC gate: if any loaded directory still holds raw Bayer data, debayer it now — BEFORE
         // the plate solve and comp-star selection this triggers, which must not run on raw mosaic
         // data (it distorts star detection/photometry). Shows the Data tab so the progress bar is
         // visible while debayering.
+        UseDebayeredFrames();
         if (HasUnhandledOscData())
         {
             SelectTabFunc?.Invoke(0);
             if (!await EnsureOscResolvedForRunAsync())
             {
-                FitsHeaderStatus = "⚠  Read FITS Header cancelled — raw color frames were not debayered.";
+                FitsHeaderStatus = $"⚠  Read FITS Header cancelled — raw color frames were not debayered. {WhyNotDebayered}".TrimEnd();
                 return;
             }
         }
 
+        // When the user chooses another folder meanwhile, this header isn't wanted any more.
+        var folder = FitsDir;
+
         // Clear pixel coordinates and stale WCS — both are image-specific and must come from the new plate solve
-        if (EquipmentTarget is not null)
-        {
-            EquipmentTarget.TargetXY = "";
-            EquipmentTarget.ResetCompSelection();
-            EquipmentTarget.ResetWcs();
-        }
+        EquipmentTarget?.ResetFrameValues();
 
         // Auto-scan frames, exclude flagged, get first non-excluded file
         string? fitsPath;
@@ -585,6 +807,7 @@ public partial class ObservationViewModel : ViewModelBase
         {
             fitsPath = FitsHeaderService.FindFirstFits(FitsDir);
         }
+        if (FitsDir != folder) return;
 
         if (fitsPath is null)
         {
@@ -602,10 +825,21 @@ public partial class ObservationViewModel : ViewModelBase
         }
         catch (Exception ex)
         {
-            FitsHeaderStatus = $"✗  FITS read error: {ex.Message}";
+            if (FitsDir == folder) FitsHeaderStatus = $"✗  FITS read error: {ex.Message}";
             Services.SessionLogService.Write($"[FITS] ERROR reading {Path.GetFileName(fitsPath)}: {ex.Message}");
             return;
         }
+        if (FitsDir != folder) return;
+        if (string.IsNullOrEmpty(hdr.Get("NAXIS")))
+        {
+            FitsHeaderStatus = $"✗  {Path.GetFileName(fitsPath)} is damaged or isn't a FITS file. Exclude it on the Image Analysis tab, then read the header again.";
+            Services.SessionLogService.Write($"[FITS] No FITS header in {Path.GetFileName(fitsPath)}");
+            return;
+        }
+
+        // Where this header has nothing, the previous folder's value would count as these frames'.
+        var obj = hdr.Get("OBJECT");
+        ClearPreviousValues(string.IsNullOrEmpty(obj) ? "" : NormalizePlanetName(obj));
 
         var populated = new System.Text.StringBuilder();
 
@@ -654,6 +888,8 @@ public partial class ObservationViewModel : ViewModelBase
                 populated.Append($"Obs: {matched.Name}  ");
             }
         }
+        bool hasSite = !string.IsNullOrEmpty(siteLat) && !string.IsNullOrEmpty(siteLon);
+        if (hasSite) RecordGivenSite();
 
         // Populate equipment fields if EquipmentTarget is wired up
         if (EquipmentTarget is not null)
@@ -741,12 +977,10 @@ public partial class ObservationViewModel : ViewModelBase
             }
 
             // OBJECT → Planet Name, then trigger NEA fetch
-            var obj = hdr.Get("OBJECT");
             if (!string.IsNullOrEmpty(obj))
             {
-                obj = NormalizePlanetName(obj);
-                EquipmentTarget.PlanetName = obj;
-                populated.Append($"Planet: {obj}");
+                EquipmentTarget.SetPlanetFromHeader(NormalizePlanetName(obj));
+                populated.Append($"Planet: {EquipmentTarget.PlanetName}");
                 // Fire-and-forget NEA fetch
                 _ = EquipmentTarget.FetchFromNeaAsync();
             }
@@ -765,11 +999,24 @@ public partial class ObservationViewModel : ViewModelBase
                 SecondaryCode = string.Join(", ", codes);
                 Services.SessionLogService.Write("[FITS] Detected MicroObservatory header (OBSERVAT/TELESCOP) — added \"MOBS\" to Secondary Observer Codes.");
             }
+            _wasMobs = true;
+        }
+        else if (_wasMobs)
+        {
+            // The previous night was MicroObservatory's; it doesn't get the credit for this one.
+            _wasMobs = false;
+            SecondaryCode = string.Join(", ", (SecondaryCode ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(c => !c.Equals("MOBS", StringComparison.OrdinalIgnoreCase)));
+            Services.SessionLogService.Write($"[FITS] Not a MicroObservatory header — \"MOBS\" isn't a Secondary Observer Code of this night: \"{SecondaryCode}\"");
         }
 
         FitsHeaderStatus = $"✓  {Path.GetFileName(fitsPath)}";
-        _fitsDirNeedsHeaderRead = false;
-        FitsDirNeedsHeaderReadChanged?.Invoke();
+        if (!hasSite && !string.IsNullOrEmpty(Latitude))
+        {
+            var chosen = _observatories.FirstOrDefault(o => o.Name == SelectedObservatory && o.Lat == Latitude && o.Lon == Longitude);
+            FitsHeaderStatus += $"  —  no site in its header: {chosen?.Name ?? $"{Latitude}, {Longitude}"} is used";
+        }
+        SetLights(folder, folder);
 
         // Always update plate solve status based on WCS + config state.
         _lastFitsPath = fitsPath;
@@ -806,6 +1053,7 @@ public partial class ObservationViewModel : ViewModelBase
                 }
             }
         }
+        if (FitsDir != folder) return;
 
         if (EquipmentTarget is not null)
         {
@@ -818,24 +1066,30 @@ public partial class ObservationViewModel : ViewModelBase
             else
             {
                 // ASTAP and StarFix don't need EXOTIC; Astrometry.net and NextAstro do (#94).
-                if (PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig))
+                bool canSolve = !PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig) || await ResolveExoticRuntimeForPlateSolveAsync();
+                if (FitsDir != folder) return;   // or this solve would end among the new folder's values
+                if (!canSolve)
                 {
-                    if (!await ResolveExoticRuntimeForPlateSolveAsync())
-                    {
-                        EquipmentTarget.PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
-                        EquipmentTarget.IsPsRetryEnabled = true;
-                        return;
-                    }
+                    EquipmentTarget.PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
+                    EquipmentTarget.IsPsRetryEnabled = true;
+                    return;
                 }
 
-                FitsHeaderStatus += "  |  Starting plate solve…";
-                var solveFile = Path.GetFileName(fitsPath);
+                var headerRead = FitsHeaderStatus;
+                var starting   = FitsHeaderStatus = headerRead + "  |  Starting plate solve…";
                 _ = EquipmentTarget.StartPlateSolveAsync(fitsPath, SaveDir, ExoticExePath, PythonExePath)
-                    .ContinueWith(_ => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    .ContinueWith(solve => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (FitsDir != folder) return;   // the line is about the typed path now
                         // Lead with the plate solve's own ✓/⚠/✗ prefix (not a hardcoded ✓) so the
                         // status color reflects the real outcome — a partial or failed solve
                         // previously still rendered green here regardless of what actually happened.
-                        FitsHeaderStatus = $"{EquipmentTarget.PlateSolveStatus}  |  {solveFile}"));
+                        if (solve is not { IsCompletedSuccessfully: true, Result: false })
+                            FitsHeaderStatus = $"{EquipmentTarget.PlateSolveStatus}  |  {headerRead[3..]}";
+                        // A newer solve has replaced this one, and the plate solve status tells about that one.
+                        else if (FitsHeaderStatus == starting)
+                            FitsHeaderStatus = headerRead;
+                    }));
             }
         }
     }
@@ -848,6 +1102,10 @@ public partial class ObservationViewModel : ViewModelBase
     {
         if (EquipmentTarget is null) return;
 
+        // The solver would start at the previous target's position; reading the header starts a solve too.
+        if (HasPreviousFolderValues) { await ReadFitsHeader(); return; }
+
+        var folder = FitsDir;
         // Prefer the live, exclusion-aware lookup over the cached path from the last Read
         // FITS Header — a frame excluded afterward in Image Analysis would otherwise keep
         // getting solved anyway, since _lastFitsPath is only stale-checked for emptiness.
@@ -860,18 +1118,18 @@ public partial class ObservationViewModel : ViewModelBase
             if (string.IsNullOrEmpty(path))
                 path = FitsHeaderService.FindFirstFits(FitsDir) ?? "";
         }
-        if (string.IsNullOrEmpty(path))
+        if (FitsDir != folder) return;
+        if (!FitsHeaderService.IsIn(path, folder))   // none, or only the previous folder's
         {
             EquipmentTarget.PlateSolveStatus = "⚠  No FITS file found — set FITS Files Directory first";
             return;
         }
-        if (PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig))
+        bool canSolve = !PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig) || await ResolveExoticRuntimeForPlateSolveAsync();
+        if (FitsDir != folder) return;
+        if (!canSolve)
         {
-            if (!await ResolveExoticRuntimeForPlateSolveAsync())
-            {
-                EquipmentTarget.PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
-                return;
-            }
+            EquipmentTarget.PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
+            return;
         }
 
         await EquipmentTarget.StartPlateSolveAsync(path, SaveDir, ExoticExePath, PythonExePath);
@@ -1073,7 +1331,7 @@ public partial class ObservationViewModel : ViewModelBase
         return null;
     }
 
-    private static string NormalizePlanetName(string name)
+    internal static string NormalizePlanetName(string name)
     {
         // HATP- → HAT-P-
         name = Regex.Replace(name, @"\bHATP-", "HAT-P-", RegexOptions.IgnoreCase);
@@ -1085,8 +1343,9 @@ public partial class ObservationViewModel : ViewModelBase
         // already present (e.g. FITS OBJECT="XO-3b") wasn't recognized as already having one and
         // got a second " b" appended below, producing "XO-3b b" — which then fails NEA lookup.
         name = Regex.Replace(name, @"([^\s])([A-Za-z])$", "$1 $2");
-        // Append ' b' if no trailing lowercase planet letter
-        if (!Regex.IsMatch(name, @"\s+[a-z]$"))
+        // Append ' b' if no trailing lowercase planet letter. "TOI-2046.01" is a candidate's whole name:
+        // EXOTIC knows it by its end.
+        if (!Regex.IsMatch(name, @"\s+[a-z]$|\.\d{2}$"))
             name += " b";
         return name;
     }

@@ -262,32 +262,37 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     /// </summary>
     public async Task<string?> ScanExcludeAndGetFirstAsync()
     {
-        if (IsScanRunning)
-        {
-            // Wait for the in-progress scan to finish rather than returning partial results
-            while (IsScanRunning)
-                await Task.Delay(100);
-        }
-        else
-        {
-            var dir = FitsDirFunc?.Invoke() ?? "";
-            if (!Directory.Exists(dir)) return null;
+        // Wait for the in-progress scan to finish rather than returning partial results
+        while (IsScanRunning)
+            await Task.Delay(100);
 
-            // Re-scan only if frames list is empty or belongs to a different directory
-            bool needsScan = Frames.Count == 0;
-            if (!needsScan && Frames.Count > 0)
-            {
-                var fp = Frames[0].Path;
-                needsScan = !fp.StartsWith(dir.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
-            }
+        var dir = FitsDirFunc?.Invoke() ?? "";
+        if (!Directory.Exists(dir)) return null;
 
-            if (needsScan)
-                await ScanFiles();
-            // !needsScan: frames already loaded — preserve user's exclusion choices
+        // Re-scan only if frames list is empty or belongs to a different directory
+        bool needsScan = Frames.Count == 0;
+        if (!needsScan && Frames.Count > 0)
+        {
+            var fp    = Frames[0].Path;
+            var taken = Frames[0].Taken;
+            needsScan = !FitsHeaderService.IsIn(fp, dir)    // "WASP-4" is the beginning of "WASP-43"
+                // another night's frames have come into the same folder
+                || await Task.Run(() => FitsHeaderService.Taken(fp)) is { Length: > 0 } now && now != taken;
         }
+
+        if (needsScan)
+            await ScanAsync();
+        // !needsScan: frames already loaded — preserve user's exclusion choices
+        while (IsScanRunning)
+            await Task.Delay(10);                           // the list is filled a moment after the scan
 
         return GetFirstNonExcludedPath();
     }
+
+    // The last folder whose frames were listed, and which of them were excluded.
+    private (string Folder, HashSet<string> Frames) _lastExcluded = ("", []);
+
+    private static string Id(string name, string taken) => $"{name} {taken}";
 
     /// <summary>Marks all Flagged frames as excluded. User-initiated via button — not auto-applied on scan.</summary>
     [RelayCommand]
@@ -412,9 +417,16 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     // ── Commands ─────────────────────────────────────────────────────────────
 
     [RelayCommand(CanExecute = nameof(CanScanFiles))]
-    private async Task ScanFiles()
+    private Task ScanFiles()
     {
         Services.SessionLogService.Write("[Scan] User clicked Scan Frames");
+        return ScanAsync(keepsExcluded: false);
+    }
+
+    /// <summary>Lists the frames in the Lights folder. Those that were excluded stay so while the list is
+    /// only made anew, or its frames debayered; Scan Frames starts afresh.</summary>
+    public async Task ScanAsync(bool keepsExcluded = true)
+    {
         var dir = FitsDirFunc?.Invoke() ?? "";
         if (!Directory.Exists(dir))
         {
@@ -428,6 +440,18 @@ public partial class FrameAnalysisViewModel : ViewModelBase
         _scanCts  = new CancellationTokenSource();
         var ct    = _scanCts.Token;
         int myGen = ++_scanGeneration;
+
+        // (After a scan that was given up the list is empty: the one before it counts.)
+        if (!keepsExcluded) _lastExcluded = ("", []);
+        else if (Frames.Count > 0)
+            _lastExcluded = (Path.GetDirectoryName(Frames[0].Path)!, Frames.Where(f => f.IsExcluded).Select(f => Id(f.Filename, f.Taken)).ToHashSet());
+        static string Raw(string folder) =>             // debayered frames are the raw ones of the folder above
+            Path.GetFileName(folder).Equals(ExoticDebayerService.DebayeredFolderName, StringComparison.OrdinalIgnoreCase) ? Path.GetDirectoryName(folder)! : folder;
+        bool isSame  = FitsHeaderService.IsSameFolder(Raw(Path.TrimEndingDirectorySeparator(dir)), Raw(_lastExcluded.Folder));
+        var excluded = isSame ? _lastExcluded.Frames : [];
+
+        // Stars picked by hand on another folder's frames
+        if (!FitsHeaderService.IsIn(_currentImagePath, dir)) { ClearTargetPick(); ClearCompPicks(); }
 
         IsScanRunning   = true;
         ScanStatus      = "⟳  Scanning…";
@@ -470,6 +494,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
             }
 
             var backgrounds = new double[files.Count];
+            var taken       = new string[files.Count];
             // Issue #97: a .fz compressed with a type TransitLab doesn't read (HCOMPRESS, PLIO)
             // is shown as an Error row, and the reason is given in plain words in the status line.
             string? unsupportedMsg = null;
@@ -477,6 +502,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
             for (int i = 0; i < files.Count; i++)
             {
                 if (ct.IsCancellationRequested) return;
+                taken[i] = FitsHeaderService.Taken(files[i]);
                 try
                 {
                     if (IsDarkSubtract && _masterDark is not null)
@@ -546,6 +572,8 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                         Background = isErr ? "Error" : backgrounds[i].ToString("N0"),
                         Status     = isErr ? "Error" : (isFlagged ? "Flagged" : "OK"),
                         Path       = files[i],
+                        Taken      = taken[i],
+                        IsExcluded = excluded.Contains(Id(Path.GetFileName(files[i]), taken[i])),
                     });
                     if (isFlagged) flagged++;
                 }
@@ -555,6 +583,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                 FlaggedStatus = flagged == 0
                     ? "0 images flagged"
                     : $"⚠  {flagged} image{(flagged == 1 ? "" : "s")} flagged";
+                RefreshExclusionCount();
                 IsScanRunning = false;
 
                 // Auto-fill VSP Star: prefer the loaded target name; fall back to the
@@ -564,7 +593,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                 if (string.IsNullOrWhiteSpace(targetName))
                     targetName = objectKeyword;
                 if (!string.IsNullOrWhiteSpace(targetName))
-                    VspStar = targetName;
+                    VspStar = _suggestedVspStar = targetName;
             });
         });
 
@@ -575,6 +604,16 @@ public partial class FrameAnalysisViewModel : ViewModelBase
             IsScanRunning = false;
             ScanStatus    = "";
         }
+    }
+
+    private string _suggestedVspStar = "";
+
+    /// <summary>Another target is being looked up: its name replaces the previous one's in the VSP Star field,
+    /// but not one the user has typed.</summary>
+    public void SuggestVspStar(string name)
+    {
+        if (string.IsNullOrWhiteSpace(VspStar) || VspStar == _suggestedVspStar) VspStar = name;
+        _suggestedVspStar = name;
     }
 
     private bool CanScanFiles() => !IsScanRunning;
@@ -1106,7 +1145,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
 
         // Re-scan if we have frames
         if (Frames.Count > 0)
-            await ScanFiles();
+            await ScanAsync();
 
         // Reload current frame so display pixels are recomputed
         if (!string.IsNullOrEmpty(_currentImagePath))

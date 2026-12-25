@@ -239,7 +239,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     }
 
     // ── Injected ──────────────────────────────────────────────────────────────
-    /// <summary>Set to true by MainWindowViewModel while an automation sequence is running; suppresses blocking dialogs.</summary>
+    /// <summary>Set to true by MainWindowViewModel while an automation sequence prepares its run; suppresses blocking dialogs.</summary>
     public bool IsAutomationRunning { get; set; }
 
     /// <summary>Called whenever a new target host star name becomes available (e.g. from NEA).</summary>
@@ -266,6 +266,14 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     /// <summary>Called by ObservationViewModel at the start of ReadFitsHeader to invalidate the previous plate solve.</summary>
     public void ResetWcs()
     {
+        // A solve of another folder's frames ends here: its solution would be taken for the new frames'.
+        if (!FitsHeaderService.IsIn(_psFitsPath, FitsDirFunc?.Invoke() ?? ""))
+        {
+            _psCts?.Cancel();
+            _psCts            = null;
+            IsPsCancelVisible = false;
+            IsPsRetryEnabled  = false;
+        }
         _wcsReady    = false;
         _wcsFitsPath = "";
         UpdateAutoTargetEnabled();
@@ -273,7 +281,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Clears comp-star pixel positions and details. Pixel coordinates are image-specific,
+    /// Clears comp-star pixel positions, details and image quality. Pixel coordinates are image-specific,
     /// so this must run whenever a new FITS/target invalidates the previous plate solve.
     /// </summary>
     public void ResetCompSelection()
@@ -281,7 +289,38 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         CompXY             = "";
         CompStarDetails    = null;
         HasCompStarDetails = false;
+        SetImageQuality(null);
     }
+
+    /// <summary>The target's pixel position and the comparison stars belong to one target on one
+    /// night's frames: when either changes they go, with their status line, and a fetch that is still
+    /// running ends (#104).</summary>
+    private void ResetStars()
+    {
+        StopCompFetch();
+        TargetXY = "";
+        ResetCompSelection();
+        AavsoCompStatus = _wcsReady ? ReadyForComps : "";
+    }
+
+    /// <summary>Drops all that was measured on the previous frames.</summary>
+    public void ResetFrameValues()
+    {
+        ResetWcs();
+        ResetStars();
+    }
+
+    /// <summary>True when something on the form was measured on frames: a plate solution or stars.</summary>
+    public bool HasFrameValues => _wcsReady || !string.IsNullOrEmpty(TargetXY) || !string.IsNullOrEmpty(CompXY);
+
+    private void StopCompFetch()
+    {
+        _aavsoCompCts?.Cancel();
+        _compFetchDeferredForNea = false;
+        IsCompQuerying           = false;
+    }
+
+    private const string ReadyForComps = "Plate solve complete — select a method and click Fetch Comps.";
 
     /// <summary>
     /// Clears the Parameters-tab status lines (NEA fetch, plate solve, comp stars, auto-target)
@@ -306,7 +345,8 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         if (!string.IsNullOrEmpty(exoticExePath)) _psExoticExe = exoticExePath;
         UpdateAutoTargetEnabled();
         FetchCompsCommand.NotifyCanExecuteChanged();
-        AavsoCompStatus = "Plate solve complete — select a method and click Fetch Comps.";
+        // Solving goes on after the first frame: stars may have been fetched meanwhile, and the line is about them.
+        if (!IsCompQuerying && (string.IsNullOrEmpty(CompXY) || string.IsNullOrEmpty(AavsoCompStatus))) AavsoCompStatus = ReadyForComps;
     }
 
     [RelayCommand]
@@ -324,14 +364,13 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     [RelayCommand]
     private void CancelComps()
     {
-        _aavsoCompCts?.Cancel();
-        _compFetchDeferredForNea = false;
+        StopCompFetch();
         AavsoCompStatus = "Cancelled.";
     }
 
     public async Task StartAavsoCompFetchAsync(string fitsPath)
     {
-        _aavsoCompCts?.Cancel();
+        StopCompFetch();
         _aavsoCompCts = new CancellationTokenSource();
         var ct = _aavsoCompCts.Token;
 
@@ -443,7 +482,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             if (result.Pairs.Count > 0) { SetCompStars(result.Pairs); PlayStatusSoundAction?.Invoke(true); }
             else                          PlayStatusSoundAction?.Invoke(false);
         }
-        catch (OperationCanceledException) { /* superseded */ }
+        catch (Exception) when (ct.IsCancellationRequested) { /* stopped: the status line isn't this fetch's any more */ }
         catch (Exception ex)
         {
             AavsoCompStatus = $"✗  AAVSO fetch failed: {ex.Message}";
@@ -452,7 +491,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         }
         finally
         {
-            IsCompQuerying = false;
+            if (!ct.IsCancellationRequested) IsCompQuerying = false;
         }
     }
 
@@ -537,7 +576,6 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     private async Task RunGaiaCompFetchAsync(string fitsPath, double ra, double dec, bool useVsp, CancellationToken ct)
     {
         ResetCompSelection();
-        SetImageQuality(null);   // clear previous quality panel
         AavsoCompStatus    = "⟳  Stone method: querying Gaia DR3…";
         IsCompQuerying     = true;
         try
@@ -553,12 +591,13 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                     filter  = hdr.Get("FILTER") ?? "";
                 }
                 catch { /* ignore — will fall through to default */ }
+                ct.ThrowIfCancellationRequested();
             }
             if (string.IsNullOrWhiteSpace(filter)) filter = "V";
 
             // Progress<string> captures the current (UI) SynchronizationContext, so
             // Report() calls from background tasks marshal back to the UI thread safely.
-            var progress    = new Progress<string>(msg => AavsoCompStatus = msg);
+            var progress    = new Progress<string>(msg => { if (!ct.IsCancellationRequested) AavsoCompStatus = msg; });
             var logProgress = new Progress<string>(msg => CompLogAction?.Invoke(msg + "\n"));
 
             // NEA proper motion (mas/yr) for PM-correcting the target to the obs epoch (issue #63).
@@ -591,6 +630,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 // and measure there.
                 {
                     var alt = await Task.Run(() => CompFramePicker.PickClearestUnsolved(fitsPath, excluded, ct), ct);
+                    ct.ThrowIfCancellationRequested();
                     int bestSolved = pick?.Stars ?? alt?.FirstStars ?? 0;
                     if (alt is { } a && a.Stars >= 20 && a.Stars > bestSolved * 1.25)
                     {
@@ -617,6 +657,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             {
                 Services.SessionLogService.Write($"[CompFrame] Frame choice failed, using {Path.GetFileName(fitsPath)}: {ex.Message}");
             }
+            ct.ThrowIfCancellationRequested();
             AavsoCompStatus = "⟳  Stone method: querying Gaia DR3…";
 
             var result = await GaiaCompService.FetchAsync(
@@ -657,7 +698,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 PlayStatusSoundAction?.Invoke(false);
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { /* superseded */ }
+        catch (Exception) when (ct.IsCancellationRequested) { /* stopped: the status line isn't this fetch's any more */ }
         catch (OperationCanceledException)
         {
             AavsoCompStatus = "✗  Gaia query timed out — check your internet connection";
@@ -672,7 +713,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         }
         finally
         {
-            IsCompQuerying = false;
+            if (!ct.IsCancellationRequested) IsCompQuerying = false;
         }
     }
 
@@ -896,10 +937,13 @@ public partial class EquipmentTargetViewModel : ViewModelBase
 
         // Find the plate-solved FITS file
         var fitsPath = _wcsFitsPath;
+        var asked    = (TargetRa, TargetDec, fitsPath);
+        bool IsAnotherTarget() => asked != (TargetRa, TargetDec, _wcsFitsPath);   // loaded while a file was read: the answer isn't about it
         if (string.IsNullOrEmpty(fitsPath) || !File.Exists(fitsPath))
         {
             if (GetFirstNonExcludedFitsFunc is not null)
                 fitsPath = await GetFirstNonExcludedFitsFunc() ?? "";
+            if (IsAnotherTarget()) return;
             if (string.IsNullOrEmpty(fitsPath))
             {
                 AutoTargetStatus = "⚠  No FITS file found — set FITS directory";
@@ -910,6 +954,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         try
         {
             var hdr = await Task.Run(() => FitsHeaderService.Read(fitsPath));
+            if (IsAnotherTarget()) return;
             var wcs = WcsService.ReadWcs(hdr);
             if (wcs is null)
             {
@@ -1043,13 +1088,157 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         return planet;
     }
 
-    public async Task FetchFromNeaAsync()
+    /// <summary>The planet and star fields, each with the archive's value for it.</summary>
+    private static readonly (Func<EquipmentTargetViewModel, string> Get, Action<EquipmentTargetViewModel, string> Set,
+                             Func<NeaService.PlanetData, string> FromArchive)[] PlanetFields =
+    [
+        (t => t.HostStarName,      (t, v) => t.HostStarName      = v, d => d.HostStarName),
+        (t => t.TargetRa,          (t, v) => t.TargetRa          = v, d => d.Ra),
+        (t => t.TargetDec,         (t, v) => t.TargetDec         = v, d => d.Dec),
+        (t => t.OrbitalPeriod,     (t, v) => t.OrbitalPeriod     = v, d => d.OrbitalPeriod),
+        (t => t.OrbitalPeriodUnc,  (t, v) => t.OrbitalPeriodUnc  = v, d => d.OrbitalPeriodUnc),
+        (t => t.MidTransitTime,    (t, v) => t.MidTransitTime    = v, d => d.MidTransitTime),
+        (t => t.MidTransitTimeUnc, (t, v) => t.MidTransitTimeUnc = v, d => d.MidTransitTimeUnc),
+        (t => t.RpRs,              (t, v) => t.RpRs              = v, d => d.RpRs),
+        (t => t.RpRsUnc,           (t, v) => t.RpRsUnc           = v, d => d.RpRsUnc),
+        (t => t.ARs,               (t, v) => t.ARs               = v, d => d.ARs),
+        (t => t.ARsUnc,            (t, v) => t.ARsUnc            = v, d => d.ARsUnc),
+        (t => t.Inclination,       (t, v) => t.Inclination       = v, d => d.Inclination),
+        (t => t.InclinationUnc,    (t, v) => t.InclinationUnc    = v, d => d.InclinationUnc),
+        (t => t.Eccentricity,      (t, v) => t.Eccentricity      = v, d => d.Eccentricity),
+        (t => t.ArgPeriastron,     (t, v) => t.ArgPeriastron     = v, d => d.ArgPeriastron),
+        (t => t.Teff,              (t, v) => t.Teff              = v, d => d.Teff),
+        (t => t.TeffPlus,          (t, v) => t.TeffPlus          = v, d => d.TeffPlus),
+        (t => t.TeffMinus,         (t, v) => t.TeffMinus         = v, d => d.TeffMinus),
+        (t => t.Metallicity,       (t, v) => t.Metallicity       = v, d => d.Metallicity),
+        (t => t.MetallicityPlus,   (t, v) => t.MetallicityPlus   = v, d => d.MetallicityPlus),
+        (t => t.MetallicityMinus,  (t, v) => t.MetallicityMinus  = v, d => d.MetallicityMinus),
+        (t => t.Logg,              (t, v) => t.Logg              = v, d => d.Logg),
+        (t => t.LoggPlus,          (t, v) => t.LoggPlus          = v, d => d.LoggPlus),
+        (t => t.LoggMinus,         (t, v) => t.LoggMinus         = v, d => d.LoggMinus),
+        (t => t.StarDistance,      (t, v) => t.StarDistance      = v, d => d.StarDistance),
+        (t => t.PmRa,              (t, v) => t.PmRa              = v, d => d.PmRa),
+        (t => t.PmDec,             (t, v) => t.PmDec             = v, d => d.PmDec),
+    ];
+
+    /// <summary>The planet whose values were loaded last (from the archive, an inits file or a report), and
+    /// what each of PlanetFields got; null when none were.</summary>
+    private (string Planet, string[] Values)? _loaded;
+
+    /// <summary>The last planet the archive didn't have.</summary>
+    private string _notInArchive = "";
+    private string _foundPlanet  = "";
+
+    /// <summary>Remembers that the values on the form were loaded for this planet, and not typed.</summary>
+    public void RecordLoadedPlanet() => _loaded = (PlanetName, [.. PlanetFields.Select(field => field.Get(this))]);
+
+    /// <summary>Empties the planet and star fields, and ends a lookup whose answer would fill them again.</summary>
+    public void ClearPlanet()
+    {
+        _neaCts?.Cancel();
+        _isNeaRunning = false;
+        _loaded       = null;
+        PlanetName    = "";
+        foreach (var field in PlanetFields) field.Set(this, "");
+        ResetStars();
+        TargetNameChanged?.Invoke("");
+    }
+
+    /// <summary>What was on the form when its folder was left: the planet, the stars, the PlanetFields, those
+    /// that were loaded, and the last lookup.</summary>
+    private sealed record PreviousTarget(string Planet, string TargetXY, string CompXY, string[] Values, string[]? Loaded, CancellationTokenSource? Lookup);
+    private PreviousTarget _previousTarget = new("", "", "", [], null, null);
+
+    /// <summary>The user goes on to another folder, but the previous one's target stays on the form for now.</summary>
+    public void RecordPreviousTarget() =>
+        _previousTarget = new(PlanetName, TargetXY, CompXY, [.. PlanetFields.Select(field => field.Get(this))], _loaded?.Values, _neaCts);
+
+    /// <summary>The target of the folder that was left goes with its stars; only its planet stays if that is
+    /// the next frames' too. What the user has typed or looked up since stays.</summary>
+    public void ClearPreviousTarget(string next)
+    {
+        var target = TargetXY == _previousTarget.TargetXY ? "" : TargetXY;
+        var comps  = CompXY == _previousTarget.CompXY ? "" : CompXY;
+        ResetFrameValues();
+        TargetXY = target;
+        CompXY   = comps;
+
+        var loaded = _loaded?.Values;
+        // a lookup that was still running then was for the previous one
+        bool isLookedUpSince = loaded is not null && loaded != _previousTarget.Loaded && _neaCts != _previousTarget.Lookup;
+        if (isLookedUpSince || !string.IsNullOrEmpty(next) && IsSamePlanet(next, _previousTarget.Planet)) return;
+        if (IsSamePlanet(PlanetName, _previousTarget.Planet))
+        {
+            if (!string.IsNullOrEmpty(PlanetName)) Services.SessionLogService.Write($"[NEA] Cleared \"{PlanetName}\", the planet of the previous folder");
+            _neaCts?.Cancel();
+            _isNeaRunning = false;
+            PlanetName    = "";
+            NeaStatus     = "";
+            TargetNameChanged?.Invoke("");
+        }
+        for (int i = 0; i < PlanetFields.Length; i++)
+        {
+            var value = PlanetFields[i].Get(this);
+            if (value == _previousTarget.Values[i] || value == loaded?[i]) PlanetFields[i].Set(this, "");
+        }
+        _loaded = null;
+    }
+
+    /// <summary>Another planet comes next: what was loaded for the previous one goes, so that neither the plate solve nor
+    /// a run takes it for the new one's. What the user has typed or changed since stays.</summary>
+    private void ClearLoadedPlanet(string next)
+    {
+        if (_loaded is not { } last || IsSamePlanet(next, last.Planet)) return;
+        for (int i = 0; i < PlanetFields.Length; i++)
+            if (PlanetFields[i].Get(this) == last.Values[i]) PlanetFields[i].Set(this, "");
+        Services.SessionLogService.Write($"[NEA] Cleared the values of \"{last.Planet}\": the next planet is \"{next}\"");
+        _loaded = null;
+        ResetStars();
+    }
+
+    /// <summary>Whether two names mean one planet: "wasp43b" is WASP-43 b, and HAT-P-10 b is WASP-11 b.</summary>
+    private static bool IsSamePlanet(string a, string b)
+    {
+        static string Key(string name) => Regex.Replace(ResolveKnownHostAlias(ObservationViewModel.NormalizePlanetName(name.Trim()), out _), @"[\s_-]", "");
+        return Key(a).Equals(Key(b), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Takes the planet from a header, unless the archive doesn't know that name and the user has looked up
+    /// the planet it stands for since: that one holds when the same frames' header is read again.</summary>
+    public void SetPlanetFromHeader(string planet)
+    {
+        if (!string.IsNullOrEmpty(_notInArchive) && IsSamePlanet(planet, _notInArchive) && !string.IsNullOrEmpty(_foundPlanet) && IsSamePlanet(PlanetName, _foundPlanet))
+        {
+            Services.SessionLogService.Write($"[FITS] The archive doesn't have \"{planet}\": the planet stays {PlanetName}");
+            return;
+        }
+        ClearLoadedPlanet(planet);
+        PlanetName = planet;
+    }
+
+    /// <summary>True when there is a target position already and this one is another star's.</summary>
+    private bool IsAnotherStar(string ra, string dec) =>
+        NumericParseService.TryParse(TargetRa, out var ra1) && NumericParseService.TryParse(TargetDec, out var dec1) &&
+        NumericParseService.TryParse(ra, out var ra2) && NumericParseService.TryParse(dec, out var dec2) &&
+        GaiaCompService.SepArcsec(ra1, dec1, ra2, dec2) > 180;
+
+    /// <summary>After a lookup without an answer: the VSP chart is of the planet's star, as far as it is known, and
+    /// comparison stars are fetched at once if there are none yet or if the user has asked for them.</summary>
+    private void GoOnWithoutArchive(string planet)
+    {
+        TargetNameChanged?.Invoke(string.IsNullOrWhiteSpace(HostStarName) ? planet : HostStarName);
+        if (_wcsReady && !string.IsNullOrEmpty(_wcsFitsPath) && (string.IsNullOrEmpty(CompXY) || _compFetchDeferredForNea))
+            _ = StartAavsoCompFetchAsync(_wcsFitsPath);
+    }
+
+    /// <returns>False when another target was loaded meanwhile, which ends the lookup without a result.</returns>
+    public async Task<bool> FetchFromNeaAsync()
     {
         var planet = PlanetName.Trim();
         if (string.IsNullOrEmpty(planet))
         {
             NeaStatus = "⚠  Enter a planet name first.";
-            return;
+            return true;
         }
 
         var resolved = ResolveKnownHostAlias(planet, out var substituted);
@@ -1073,23 +1262,28 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         {
             data = await NeaService.FetchAsync(planet, ct);
         }
-        catch (OperationCanceledException) { _isNeaRunning = false; return; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }   // a time-out is an error, below
         catch (Exception ex)
         {
             _isNeaRunning = false;
             NeaStatus = $"✗  {ex.Message}";
             Services.SessionLogService.Write($"[NEA] ERROR — {ex.GetType().Name}: {ex.Message}");
+            ClearLoadedPlanet(planet);
             PlayStatusSoundAction?.Invoke(false);
-            if (_wcsReady && !string.IsNullOrEmpty(_wcsFitsPath))
-                _ = StartAavsoCompFetchAsync(_wcsFitsPath);
-            return;
+            GoOnWithoutArchive(planet);
+            return true;
         }
+
+        if (ct.IsCancellationRequested) return false;
 
         if (data is null)
         {
             _isNeaRunning = false;
             NeaStatus = $"✗  \"{planet}\" not found in NASA Exoplanet Archive.";
             Services.SessionLogService.Write($"[NEA] Not found: \"{planet}\"");
+            _foundPlanet  = "";
+            _notInArchive = planet;
+            ClearLoadedPlanet(planet);
 
             // A "TIC nnnn" candidate that isn't in the archive: take the star's position (and
             // proper motion) from ExoFOP, so Auto Target X,Y and Fetch Comps can work. Planet
@@ -1099,14 +1293,26 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 try
                 {
                     var star = await Services.ExoFopService.FetchTicAsync(tic, ct);
+                    if (ct.IsCancellationRequested) return false;
                     if (star is not null)
                     {
                         var inv = System.Globalization.CultureInfo.InvariantCulture;
-                        PmRa  = star.PmRa?.ToString("G10", inv)  ?? "";
-                        PmDec = star.PmDec?.ToString("G10", inv) ?? "";
-                        TargetRa  = star.Ra.ToString("G12", inv);
-                        TargetDec = star.Dec.ToString("G12", inv);
-                        if (string.IsNullOrWhiteSpace(HostStarName)) HostStarName = $"TIC {tic}";
+                        data = new()
+                        {
+                            PlanetName   = planet,
+                            HostStarName = $"TIC {tic}",
+                            Ra           = star.Ra.ToString("G12", inv),
+                            Dec          = star.Dec.ToString("G12", inv),
+                            PmRa         = star.PmRa?.ToString("G10", inv)  ?? "",
+                            PmDec        = star.PmDec?.ToString("G10", inv) ?? "",
+                        };
+                        if (IsAnotherStar(data.Ra, data.Dec)) ResetStars();
+                        PmRa  = data.PmRa;
+                        PmDec = data.PmDec;
+                        TargetRa  = data.Ra;
+                        TargetDec = data.Dec;
+                        if (string.IsNullOrWhiteSpace(HostStarName)) HostStarName = data.HostStarName;
+                        _loaded = (planet, [.. PlanetFields.Select(field => field.FromArchive(data))]);
                         NeaStatus = $"⚠  Not in NASA Exoplanet Archive. Star position from ExoFOP (TIC {tic}); enter the period and mid-transit time." +
                                     $"  ({DateTime.Now:HH:mm:ss})";
                         Services.SessionLogService.Write(
@@ -1116,7 +1322,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                     else
                         Services.SessionLogService.Write($"[NEA] ExoFOP has no coordinates for TIC {tic}");
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return; }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
                 catch (Exception ex)
                 {
                     Services.SessionLogService.Write($"[NEA] ExoFOP lookup for TIC {tic} failed: {ex.Message}");
@@ -1124,39 +1330,15 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             }
 
             PlayStatusSoundAction?.Invoke(false);
-            if (_wcsReady && !string.IsNullOrEmpty(_wcsFitsPath))
-                _ = StartAavsoCompFetchAsync(_wcsFitsPath);
-            return;
+            GoOnWithoutArchive(planet);
+            return true;
         }
 
-        PlanetName        = data.PlanetName;
-        HostStarName      = data.HostStarName;
-        TargetRa          = data.Ra;
-        TargetDec         = data.Dec;
-        OrbitalPeriod     = data.OrbitalPeriod;
-        OrbitalPeriodUnc  = data.OrbitalPeriodUnc;
-        MidTransitTime    = data.MidTransitTime;
-        MidTransitTimeUnc = data.MidTransitTimeUnc;
-        RpRs              = data.RpRs;
-        RpRsUnc           = data.RpRsUnc;
-        ARs               = data.ARs;
-        ARsUnc            = data.ARsUnc;
-        Inclination       = data.Inclination;
-        InclinationUnc    = data.InclinationUnc;
-        Eccentricity      = data.Eccentricity;
-        ArgPeriastron     = data.ArgPeriastron;
-        Teff              = data.Teff;
-        TeffPlus          = data.TeffPlus;
-        TeffMinus         = data.TeffMinus;
-        Metallicity       = data.Metallicity;
-        MetallicityPlus   = data.MetallicityPlus;
-        MetallicityMinus  = data.MetallicityMinus;
-        Logg              = data.Logg;
-        LoggPlus          = data.LoggPlus;
-        LoggMinus         = data.LoggMinus;
-        StarDistance      = data.StarDistance;
-        PmRa              = data.PmRa;
-        PmDec             = data.PmDec;
+        if (IsAnotherStar(data.Ra, data.Dec)) ResetStars();   // another planet of the same star keeps them
+        PlanetName   = data.PlanetName;
+        _foundPlanet = data.PlanetName.Trim();
+        foreach (var field in PlanetFields) field.Set(this, field.FromArchive(data));
+        RecordLoadedPlanet();
 
         _isNeaRunning = false;
         var source = data.FromNextAstroCache ? "NextAstro cache (NASA Archive unreachable)" : "NEA";
@@ -1194,6 +1376,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         {
             _compFetchDeferredForNea = false;
         }
+        return true;
     }
 
     [RelayCommand] private void SavePixelScale()

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
@@ -30,9 +31,18 @@ public static class AavsoReportImportService
         double Inc, double? IncUnc,
         double Ecc,
         double Tc, double? TcUnc,
-        string FileTimeFormat, string FileUnits);
+        string ObsDate, string FileTimeFormat, string FileUnits);
 
     private static readonly Regex HeaderLine = new(@"^#([A-Za-z0-9_/\-]+)=(.*)$", RegexOptions.Compiled);
+
+    /// <summary>The date of the first measurement, for a report from before EXOTIC 4.3.2, which doesn't name
+    /// one; "" if there is none.</summary>
+    private static string FirstDate(string path)
+    {
+        var first = File.ReadLines(path).FirstOrDefault(line => !string.IsNullOrWhiteSpace(line) && !line.StartsWith('#')) ?? "";
+        return NumericParseService.TryParse(first.Split(',')[0], out var jd) && jd is > 2400000 and < 2500000
+            ? DateTime.UnixEpoch.AddDays(jd - 2440587.5).ToString("dd-MMM-yyyy", CultureInfo.InvariantCulture).ToUpperInvariant() : "";
+    }
 
     public static AavsoReportData Parse(string path)
     {
@@ -107,6 +117,7 @@ public static class AavsoReportImportService
             Inc:               PriorValue("inc"),     IncUnc:    PriorUnc("inc"),
             Ecc:               PriorValue("ecc"),
             Tc:                ResultValue("Tc"),      TcUnc:     ResultUnc("Tc"),
+            ObsDate:           kv.GetValueOrDefault("OBSDATE") is { Length: > 0 } date ? date : FirstDate(path),
             FileTimeFormat:    kv.GetValueOrDefault("DATE_TYPE", "BJD_TDB"),
             FileUnits:         "flux");  // EXOTIC always writes MEASUREMENT_TYPE=Rnflux (normalized flux) for this file
     }
