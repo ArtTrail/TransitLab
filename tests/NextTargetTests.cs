@@ -790,7 +790,7 @@ static partial class PlateSolveTests
             var python = new StandIn("python", "*=nothing");
             var app = await ArmedFor(tonight, python);
             var file = InitsFile(isItsFolder ? tonight : Path.Combine(Work, "gone", "HAT-P-32"), "HAT-P-32 b");
-            file["user_info"]!["Directory of Flats"] = Folder("flats"); file["user_info"]!["Obs. Latitude"] = 10.0; file["user_info"]!["Obs. Longitude"] = 20.0;
+            file["user_info"]!["Directory of Flats"] = Folder("flats"); file["user_info"]!["Obs. Latitude"] = "+10"; file["user_info"]!["Obs. Longitude"] = "+20";
             var later = Path.Combine(NewFolder(), "frames");
             Directory.Move(tonight, later);
             app.Call("ApplyInits", file);
@@ -1009,10 +1009,13 @@ static partial class PlateSolveTests
         app.HasOnly("OrbitalPeriod=3.25");
         await app.HasNoStars("⚠  Set a filter");
 
-        app = new App();                                      // a typed position isn't cleared, but the stars were chosen for it
-        app.Target.TargetRa = "100"; app.Target.TargetDec = "10"; app.Target.CompXY = "[[5, 5]]";
-        await app.Look("TIC 123456789");
-        await app.HasNoStars("");
+        foreach (var (ra, dec) in new[] { ("100", "10"), ("06:40:00", "+10 00 00"), ("1.5", "+10:00:00") })
+        {
+            app = new App();                                  // a typed position isn't cleared, but the stars were chosen for it
+            app.Target.TargetRa = ra; app.Target.TargetDec = dec; app.Target.CompXY = "[[5, 5]]";
+            await app.Look("TIC 123456789");
+            await app.HasNoStars("");
+        }
     });
 
     private static Task NextWhileSearching(string method) => UiThread.Run(async () =>
@@ -1399,7 +1402,7 @@ static partial class PlateSolveTests
         app.Observation.Longitude = "-105.5";                 // corrected by hand: that isn't Home any more
         await Next("Home +40 -105.5 1600", used.Replace("Home", "+40, -105.5"));
         var file = InitsFile(Folder("WASP-43"), "WASP-43 b");
-        file["user_info"]!["Obs. Latitude"] = 40.0; file["user_info"]!["Obs. Longitude"] = -105.0;
+        file["user_info"]!["Obs. Latitude"] = "+40"; file["user_info"]!["Obs. Longitude"] = "-105";
         app.Call("ApplyInits", file);
         app.Observation.SelectedObservatory = "Home";         // the file's site is the same, but the user has chosen it
         await Next(isHome, used);
@@ -1448,7 +1451,7 @@ static partial class PlateSolveTests
     private static JsonObject InitsFile(string folder, string planet) => new()
     {
         ["user_info"] = new JsonObject { ["Directory with FITS files"] = folder, ["Target Star X & Y Pixel"] = "[3, 4]", ["Comparison Star(s) X & Y Pixel"] = "[[7, 7]]" },
-        ["planetary_parameters"] = new JsonObject { ["Planet Name"] = planet, ["Target Star RA"] = 31.0427, ["Target Star Dec"] = 46.6879 },
+        ["planetary_parameters"] = new JsonObject { ["Planet Name"] = planet, ["Target Star RA"] = "31.0427", ["Target Star Dec"] = "46.6879" },
     };
 
     private static Task NextInitsFile() => UiThread.Run(async () =>
@@ -1547,7 +1550,13 @@ static partial class PlateSolveTests
 
         // From Google Colab: its folder isn't on this computer, so the one that is picked is the file's.
         const string elsewhere = "/content/drive/MyDrive/HatP32";
-        app.Call("ApplyInits", InitsFile(elsewhere, "HAT-P-32 b"));
+        foreach (var other in OperatingSystem.IsWindows() ? new[] { elsewhere } : [@"D:\HatP32", elsewhere])
+        {
+            var file = InitsFile(other, "HAT-P-32 b");
+            file["user_info"]!["Directory to Save Plots"] = other + "/plots";
+            app.Call("ApplyInits", file);
+            Check(app.Observation is { FitsDir: "", SaveDir: "" }, $"the folders of another computer: {app.Observation.FitsDir}, {app.Observation.SaveDir}");
+        }
         app.Observation.FolderPickerFunc = (_, _) => Task.FromResult<string?>(folder);
         await app.Observation.BrowseFitsDirCommand.ExecuteAsync(null);
         Holds("a file from another computer");
@@ -1643,6 +1652,21 @@ static partial class PlateSolveTests
         app.Main.ShowErrorFunc = (title, text) => { said += $"{title}: {text}"; return Task.CompletedTask; };
         await app.Main.SaveAndRunCommand.ExecuteAsync(null);
         Check(python.Did("ARGS -u -m exotic.exotic -red"), $"the saved file can't be run: {said}");
+
+        // Non-finite values used to reach the form and stop Save inits Only from writing a file.
+        File.WriteAllText(file, """
+        {"planetary_parameters": {"Planet Name": "Field 7", "Orbital Period (days)": "NaN",
+          "Orbital Period Uncertainty": "Infinity", "Mid-Transit Time Uncertainty": "-Infinity", "Rp/Rs": 1e999}}
+        """);
+        said = "";
+        await app.Main.LoadInitsCommand.ExecuteAsync(null);
+        Check(app.Target is { PlanetName: "Field 7", OrbitalPeriod: "", OrbitalPeriodUnc: "", MidTransitTimeUnc: "", RpRs: "" },
+              $"a non-finite number reached the form: {app.Values()}");
+        var saved = Path.Combine(NewFolder(), "finite.json");
+        app.Main.SaveFilePickerFunc = (_, _) => Task.FromResult<string?>(saved);
+        await app.Main.SaveInitsOnlyCommand.ExecuteAsync(null);
+        Check(said.Length == 0 && File.Exists(saved) && (string?)JsonNode.Parse(File.ReadAllText(saved))!["planetary_parameters"]!["Planet Name"] == "Field 7",
+              $"the file with blank numbers wasn't saved: {said}");
     });
 
     private static Task NextReport() => UiThread.Run(async () =>

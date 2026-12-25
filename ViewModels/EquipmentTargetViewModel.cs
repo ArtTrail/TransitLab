@@ -68,6 +68,16 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         DebounceLog("Filter", value);
     }
 
+    /// <summary>Sets a loaded file's filter with the file's own wavelength range, or, where the
+    /// file leaves that out, with the filter's usual one.</summary>
+    public void SetFilter(string filter, string min, string max)
+    {
+        Filter = filter;
+        bool known = FilterFwhm.TryGetValue(filter, out var fwhm);
+        FilterMin = !string.IsNullOrEmpty(min) ? min : known ? fwhm.Min.ToString("G") : "";
+        FilterMax = !string.IsNullOrEmpty(max) ? max : known ? fwhm.Max.ToString("G") : "";
+    }
+
     partial void OnCameraTypeChanged(string value)  => DebounceLog("Camera type",   value);
     partial void OnBinningChanged(string value)     => DebounceLog("Binning",       value);
     partial void OnFilterMinChanged(string value)   => DebounceLog("Filter min nm", value);
@@ -163,6 +173,31 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     [ObservableProperty] private string _orbitalPeriodUnc  = "";
     [ObservableProperty] private string _midTransitTime    = "";
     [ObservableProperty] private string _midTransitTimeUnc = "";
+
+    /// <summary>The mid-transit time's own time standard ("HJD_UTC", "BJD_TDB"…) and source, when
+    /// a loaded file gives them. They describe that one value, so any other value clears them.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(MidTransitTimeLabel))]
+    private string _midTransitTimeStandard = "";
+    public string MidTransitTimeReference { get; private set; } = "";
+
+    /// <summary>EXOTIC takes a value without a declared standard as BJD_TDB.</summary>
+    public string MidTransitTimeLabel =>
+        $"Mid-Transit Time ({(string.IsNullOrEmpty(MidTransitTimeStandard) ? "BJD_TDB" : MidTransitTimeStandard)}):";
+
+    partial void OnMidTransitTimeChanged(string value)
+    {
+        MidTransitTimeStandard  = "";
+        MidTransitTimeReference = "";
+    }
+
+    public void SetMidTransitTime((string Value, string Standard, string Reference) time)
+    {
+        MidTransitTime          = time.Value;
+        MidTransitTimeStandard  = time.Standard;
+        MidTransitTimeReference = time.Reference;
+    }
+
     [ObservableProperty] private string _rpRs              = "";
     [ObservableProperty] private string _rpRsUnc           = "";
     [ObservableProperty] private string _aRs               = "";
@@ -1218,7 +1253,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
 
     /// <summary>True when there is a target position already and this one is another star's.</summary>
     private bool IsAnotherStar(string ra, string dec) =>
-        NumericParseService.TryParse(TargetRa, out var ra1) && NumericParseService.TryParse(TargetDec, out var dec1) &&
+        NumericParseService.TryParse(InitsReader.RightAscension(TargetRa), out var ra1) && NumericParseService.TryParse(InitsReader.Declination(TargetDec), out var dec1) &&
         NumericParseService.TryParse(ra, out var ra2) && NumericParseService.TryParse(dec, out var dec2) &&
         GaiaCompService.SepArcsec(ra1, dec1, ra2, dec2) > 180;
 

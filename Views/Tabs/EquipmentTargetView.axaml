@@ -474,9 +474,9 @@
                 </Grid>
                 <Grid Margin="4,3">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                    <TextBlock Text="Mid-Transit Time (BJD-UTC):" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding EquipmentTarget.MidTransitTimeLabel}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                     <TextBox Grid.Column="1" Text="{Binding EquipmentTarget.MidTransitTime}"
-                             ToolTip.Tip="Known mid-transit time as a Barycentric Julian Date (BJD-UTC), e.g. 2455728.34469. EXOTIC uses this as its reference epoch."
+                             ToolTip.Tip="Known mid-transit time as a Barycentric Julian Date (BJD_TDB), e.g. 2455728.34469. EXOTIC uses this as its reference epoch."
                              ToolTip.ShowDelay="2000"/>
                 </Grid>
                 <Grid Margin="4,3">
