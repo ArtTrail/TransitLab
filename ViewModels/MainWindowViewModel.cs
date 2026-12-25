@@ -2638,12 +2638,9 @@ public partial class MainWindowViewModel : ViewModelBase
                         else if (Results.AutoAnswerPrompts && stripped.Contains("re-enter the pixel coordinates")
                                  && !IsLargePixelMismatch(stripped))
                         {
-                            // Keep TransitLab's Target X,Y. It is proper-motion-corrected to the
-                            // observation epoch (issue #63 — the star's real position on the night),
-                            // whereas EXOTIC's "calculated" pixel comes from the catalog-epoch RA/Dec
-                            // with no PM applied, so a mismatch is EXPECTED for high-proper-motion
-                            // targets. Answering "n" keeps our corrected value; "y" would revert to
-                            // EXOTIC's uncorrected one. (Turn off Auto prompts to review it by hand.)
+                            // Keep TransitLab's Target X,Y: it is within what proper motion explains
+                            // (issue #63; EXOTIC corrects for proper motion only when the inits file has
+                            // the distance and both motions). A larger difference goes to the user.
                             response = "n";
                         }
                         else if (stripped.Contains("re-enter the pixel coordinates"))
@@ -2734,8 +2731,9 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>The largest distance, in pixels, between TransitLab's Target X,Y and EXOTIC's
-    /// calculated one that proper motion explains: EXOTIC places the catalog (J2000) position
-    /// without proper motion. Five pixels for centering, plus twice the motion since 2000.</summary>
+    /// calculated one that proper motion explains. EXOTIC corrects its position for proper motion
+    /// when the inits file has the star's distance and both motions; without them it places the
+    /// catalog position. Five pixels for centering, plus twice the motion since 2000, covers both.</summary>
     public static double AllowedPixelShift(string pmRa, string pmDec, string pixelScale, int year)
     {
         const double basePx = 5;
@@ -2750,9 +2748,12 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         foreach (var line in text.Split('\n'))
         {
-            var m = Regex.Match(line, @"\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]");
+            // EXOTIC 4.3.1 prints whole pixels; the pre-release prints floats ("[378.2266465838459, 229.79]")
+            // after a time stamp.
+            var m = Regex.Match(line, @"\[\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*,\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*\]");
             if (!m.Success) continue;
-            var xy = (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value));
+            var xy = ((int)Math.Round(double.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)),
+                      (int)Math.Round(double.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture)));
             if (line.Contains("Your input pixel coordinates"))           _exoticInputXY      = xy;
             else if (line.Contains("calculated pixel coordinates"))      _exoticCalculatedXY = xy;
         }
