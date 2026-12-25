@@ -78,7 +78,9 @@ static void PlayExotic(string inits)
         case "steps":   // the inits file has this run's steps
             foreach (var step in File.ReadAllLines(inits))
                 if (step.StartsWith("write ")) File.WriteAllText(step[6..], "");
+                else if (step.StartsWith("fits ")) WriteFits(step[5..]);
                 else if (step.StartsWith("list ")) Print($"In the folder: {string.Join(", ", Directory.GetFiles(step[5..]).Select(Path.GetFileName))}.\r\n");
+                else if (step == "wait") Ask("Waiting for Cancel: ");
                 else if (step.StartsWith("exit ")) Environment.Exit(int.Parse(step[5..]));
                 else Print(step + "\r\n");
             break;
@@ -905,7 +907,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         if (what == "manual") view.AutoAnswerPrompts = false;
         sessionLog.SetValue(null, Path.Combine(dir, "session.log"));
         var task = (Task)launch.Invoke(mainVm, [inits, false, "-ql", new ExoticRuntime(self, null, exotic)])!;
-        Finish(task, () => meanwhile?.Invoke(view), what, mainVm, expectsPrompt: what is "talk" or "apart" or "manual" or "folders");
+        Finish(task, () => meanwhile?.Invoke(view), what, mainVm, expectsPrompt: what is "talk" or "apart" or "manual" or "folders" || steps.Contains("wait"));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         Check(!mainVm.IsExoticRunning && !view.IsExoticRunning && mainVm.ExoticStatusText.Length == 0, $"{what}: nothing is shown as running afterwards");
         return view.GetLogText();
@@ -1156,9 +1158,136 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
 
         NoLdtkFiles();
 
-        var lights = Dir("lights");
-        var saved = Dir("save");
-        File.WriteAllText(Path.Combine(lights, "light_1.fits"), "");
+        // Field Scan calibrates with one run's masters: the last pre-release run with a result.
+        var lights = Dir("lights"); var masters = Path.Combine(lights, "_exotic_masters");
+        var earlier = Path.Combine(lights, "_exotic_masters - earlier runs");
+        string Writes(string master) => "write " + Path.Combine(lights, master);
+        string Kept() => string.Join(" ", Directory.GetFiles(masters).Select(Path.GetFileName).Order());
+        var saved = Dir("save"); var ready = Path.Combine(Dir("flats"), "MasterFlat.fits"); File.WriteAllText(ready, "");
+        var result = Path.Combine(Dir("steps"), "FinalParams_1.json");
+        WriteFits(Path.Combine(saved, "MasterFlat.fits"));
+        var calibrate = typeof(FieldScanService).GetMethod("LoadCalibration", BindingFlags.NonPublic | BindingFlags.Static)!;
+        string Calibration(string lightsDir, string? saveDir = null)
+        {
+            object?[] call = [new FieldScanService.Options(lightsDir, saveDir ?? saved, [], 0, 0), Header(), "light_1.fits", 4, 4, null, null];
+            calibrate.Invoke(null, call);
+            return $"{call[5]}{call[6]}";
+        }
+
+        // Until a run leaves a kept set, take the first folder's masters without mixing in later ones.
+        var noSaved = Dir("no saved masters");
+        foreach (bool cancel in new[] { false, true })
+        {
+            var folder = Dir(cancel ? "cancelled" : "failed");
+            mainVm.Observation.FitsDir = folder;
+            bool stopped = false;
+            log = Run("steps", view =>
+            {
+                if (!cancel || stopped || !view.IsPromptActive) return;
+                stopped = true;
+                Cancel();
+            }, steps: ["fits " + Path.Combine(folder, "MasterDark.fits"), cancel ? "wait" : "exit 1"]);
+            Check(log.Contains(cancel ? "EXOTIC run cancelled." : "exited with code 1") &&
+                  File.Exists(Path.Combine(folder, "_exotic_masters - earlier runs", "MasterDark.fits")) &&
+                  !Directory.Exists(Path.Combine(folder, "_exotic_masters")) && Calibration(folder) == "EXOTIC's master flat from save",
+                  $"First run {(cancel ? "cancelled" : "failed")}: {Calibration(folder)}");
+            Check(Calibration(folder, noSaved) == "EXOTIC's master dark from _exotic_masters - earlier runs",
+                  $"The first {(cancel ? "cancelled" : "failed")} run left a usable dark: {Calibration(folder, noSaved)}");
+            var bias = Path.Combine(folder, "MasterBias.fits");
+            Run("steps", exotic: "4.3.1", steps: ["write " + result, "fits " + bias]);
+            Check(!File.Exists(bias) && File.Exists(Path.Combine(folder, "_exotic_masters - earlier runs", "MasterBias.fits")),
+                  "A master left by 4.3.1 moves out of the lights before another run");
+            Check(Calibration(folder) == "EXOTIC's master flat from save", $"Stable after {folder}: {Calibration(folder)}");
+            WriteFits(Path.Combine(folder, "MasterBias.fits"));
+            Check(Calibration(folder, noSaved) == $"EXOTIC's master bias from {Path.GetFileName(folder)}", "Lights before earlier runs");
+            Check(Calibration(folder) == "EXOTIC's master flat from save", "Save Plots before Lights");
+            File.Delete(result);
+        }
+
+        var empty = Dir("no masters");
+        mainVm.Observation.FitsDir = empty;
+        Run("steps", steps: ["write " + result]);
+        Check(Directory.Exists(Path.Combine(empty, "_exotic_masters")) && Calibration(empty).StartsWith("No calibration found."),
+              "A first result without masters rules out the older flat in Save Plots");
+        File.Delete(result);
+
+        mainVm.Observation.FitsDir = lights;
+        File.WriteAllText(Path.Combine(lights, "light_1.fits"), ""); File.WriteAllText(Path.Combine(lights, "MasterBias.fits"), "");
+        log = Run("steps", steps: ["list " + lights, "exit 1"]);
+        Check(log.Contains("In the folder: light_1.fits.") && !Directory.Exists(masters) && File.Exists(Path.Combine(earlier, "MasterBias.fits")),
+              $"Move the stray bias aside before EXOTIC sees the lights:\n{log}");
+        foreach (var file in new[] { "AAVSO_target.txt", "FinalLightCurve_target.png" })
+        {
+            var only = Path.Combine(Dir("steps"), file);
+            Run("steps", steps: ["write " + only, Writes("MasterDark.fits"), Writes("MasterFlat.fits")]);
+            Check(Directory.Exists(masters) && Kept() == "MasterDark.fits MasterFlat.fits", $"A result with only {file} keeps this run's masters");
+            File.Delete(only);
+            File.Delete(Path.Combine(earlier, "MasterBias.fits"));
+            File.WriteAllText(Path.Combine(lights, "MasterBias.fits"), "");
+            Run("steps", exotic: "4.3.1", steps: ["exit 1"]);
+            Check(Kept() == "MasterDark.fits MasterFlat.fits" && File.Exists(Path.Combine(earlier, "MasterBias.fits")),
+                  "A stray bias before a failed stable run leaves the kept dark and flat alone");
+            File.Delete(Path.Combine(masters, "MasterFlat.fits"));
+        }
+        foreach (var (what, exotic, kept, steps) in new[]
+        {
+            ("with darks and flats", "4.3.2.dev266", "MasterDark.fits MasterFlat.fits", new[] { Writes("MasterDark.fits"), Writes("MasterFlat.fits") }),
+            ("without flats",        "4.3.2.dev266", "MasterDark.fits",                 [Writes("MasterDark.fits")]),
+            ("that stopped",         "4.3.2.dev266", "MasterDark.fits",                 [Writes("MasterFlat.fits"), "exit 1"]),
+            ("of 4.3.1",             "4.3.1",        "MasterDark.fits",                 []),
+            ("with a ready flat",    "4.3.2.dev266", "MasterDark.fits MasterFlat.fits", [Writes("MasterDark.fits"), $"[12:00] Using existing master flat from {ready}; raw calibration frames will not be rebuilt."]),
+            ("with the kept dark",   "4.3.2.dev266", "MasterDark.fits",                 [$"[12:00] Using existing master dark from {Path.Combine(masters, "MasterDark.fits")}; raw calibration frames will not be rebuilt."]),
+        })
+        {
+            mainVm.Observation.FitsDir = lights;
+            Run("steps", _ => mainVm.Observation.FitsDir = saved, exotic, ["write " + result, .. steps]);   // the user goes on to the next night
+            Check(Kept() == kept && Directory.GetFiles(lights).Length == 1 && File.Exists(ready), $"Masters after a run {what}: {Kept()}; the lights folder: {string.Join(" ", Directory.GetFiles(lights))}");
+        }
+
+        mainVm.Observation.FitsDir = lights;
+        File.WriteAllText(Path.Combine(masters, "MasterDark.fits"), "previous dark");
+        Run("steps", steps: ["write " + result, Writes("MasterDark.fits")]);
+        var previous = Path.Combine(earlier, "MasterDark.fits");
+        Check(File.Exists(previous) && File.ReadAllText(previous) == "previous dark", "The replaced dark goes to the earlier runs folder");
+        File.Delete(result);
+        var earlierFlat = Path.Combine(earlier, "MasterFlat.fits");
+        File.Delete(earlierFlat);
+        log = Run("steps", steps: [Writes("MasterFlat.fits")]);
+        Check(log.Contains("produced no report") && Kept() == "MasterDark.fits" && File.Exists(earlierFlat),
+              "An exit without a result keeps the previous set and moves the new flat aside");
+        var earlierBias = Path.Combine(earlier, "MasterBias.fits");
+        File.Delete(earlierBias);
+        var stage = vmType.GetField("_exoticDebayerPlan", fields)!;
+        stage.SetValue(mainVm, new ExoticDebayerService.Plan(Dir("staged"), lights, null, null, null, "RGGB"));
+        try { Run("steps", steps: ["write " + result, Writes("MasterBias.fits")]); }
+        finally { stage.SetValue(mainVm, null); }
+        Check(Kept() == "MasterDark.fits", "Staged raw masters don't fit the lights");
+        Check(!File.Exists(Path.Combine(lights, "MasterBias.fits")) && File.Exists(earlierBias),
+              "A staged run's bias moves out of the lights before another run");
+        var compressed = ready + ".fz";
+        File.WriteAllText(compressed, "");
+        Run("steps", steps: ["write " + result, $"Using existing master flat from {compressed}; raw calibration frames will not be rebuilt."]);
+        Check(Kept() == "MasterFlat.fits.fz" && File.Exists(compressed), "Keep a copy of a compressed ready-made master");
+        var stray = Path.Combine(lights, "MasterBias.fits");
+        WriteFits(stray);
+        Finish((Task)launch.Invoke(mainVm, [Path.Combine(Dir("report"), "report.json"), false, "-pre", new ExoticRuntime(self, null, "4.3.2.dev266")])!,
+               what: "Report refit", run: mainVm);
+        Check(File.Exists(stray) && Kept() == "MasterFlat.fits.fz", "A report refit leaves the lights and kept masters alone");
+        File.Delete(stray);
+
+        foreach (var file in Directory.GetFiles(masters)) File.Delete(file);
+        WriteFits(stray);
+        WriteFits(Path.Combine(earlier, "MasterFlat.fits"));
+        Check(Calibration(lights).StartsWith("No calibration found."), "An empty kept set rules out Save Plots, Lights and earlier runs");
+        WriteFits(Path.Combine(masters, "mAsTeRdArK.fits.fz"));
+        Check(Calibration(lights) == "EXOTIC's master dark from _exotic_masters", Calibration(lights));
+        Check(Calibration(Dir("other lights")) == "EXOTIC's master flat from save", Calibration(Dir("other lights")));
+        Check(Calibration(lights, noSaved) == "EXOTIC's master dark from _exotic_masters", "Loose and earlier masters cannot join the kept set");
+        var same = Dir("same folder");
+        WriteFits(Path.Combine(same, "MasterBias.fits"));
+        Check(Calibration(same, noSaved) == "EXOTIC's master bias from same folder", "Use a master supplied among the lights");
+        Check(Calibration(same, same) == "EXOTIC's master bias from same folder", "Save Plots can be the Lights folder");
+        File.Delete(stray);
 
         var prompt = mainVm.Results.RequestPromptAsync("Your answer: ");
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();

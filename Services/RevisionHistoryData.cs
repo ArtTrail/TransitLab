@@ -68,6 +68,7 @@ public static class RevisionHistoryData
             "• Fix: when TransitLab repaired a failed limb-darkening download, it saved a list of files for that one star only. The next star's run then crashed (KeyError or IndexError in ldtk) or quietly used fewer models. The complete list now comes with TransitLab, and an incomplete one from before is completed when the next run starts. A download mirror that doesn't answer no longer ends the download. Download Full ldtk Library no longer tries a mirror that can't be reached for every file.",
             "• Change: Clear ldtk Cache removes ldtk's downloaded models and its saved file lists, and leaves anything else in that folder alone. It also finds the folder when LDTK_ROOT moves it.",
             "• Fix: the repair of a failed limb-darkening download no longer depends on the PC's number format. It misread numbers written with the other decimal sign, and on a PC with a decimal comma it also asked the server for file names with commas, which the server doesn't have.",
+            "• Fix: Field Scan calibrates with the master frames of one run: the last pre-release run that finished with a result. When that run made no flat, say, Field Scan could use one left by an earlier run. Until your lights have had such a run, Field Scan looks for master frames where it did before. Ready-made master frames in your calibration folders, which EXOTIC uses as they are, are now used too.",
         ]),
         new("2.10.4", "2026-12-13",
         [

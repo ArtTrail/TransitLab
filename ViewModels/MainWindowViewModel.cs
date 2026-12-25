@@ -578,6 +578,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private (int X, int Y)?           _exoticInputXY, _exoticCalculatedXY;
     private bool                      _sawLdtkTracebackFrame;
     private bool                      _ldtkNetworkFailureDetected;
+    private List<string>              _readyMasters = [];        // master frames this run took ready-made from a calibration folder
     private bool                      _runStarted;               // from the click on: it takes a moment until EXOTIC itself runs
     // what EXOTIC works on; set when it starts, because the next night can be picked meanwhile
     private string[]?                 _runFolders;
@@ -2180,21 +2181,37 @@ public partial class MainWindowViewModel : ViewModelBase
         return (new FieldScanService.Options(ob.FitsDir, ob.SaveDir, FrameAnalysis.GetExcludedPaths(), ra, dec), null);
     }
 
-    private static void QuarantineCalibrationMasters(string fitsDir)
+    // Only a pre-release run on these lights that finished with a result replaces the kept set.
+    // Even an empty set counts. Until there is one, Field Scan can still use the masters
+    // moved aside before a run or after a failed or cancelled one.
+    private static void QuarantineCalibrationMasters(string fitsDir, bool keep, params string[] readyMade)
     {
-        try
+        IEnumerable<string> Masters(string dir) => Directory.Exists(dir)
+            ? Directory.GetFiles(dir).Where(f => FrameAnalysisViewModel.IsExoticMasterName(Path.GetFileName(f))) : [];
+        void MoveMasters(string from, string to)
         {
-            if (string.IsNullOrWhiteSpace(fitsDir) || !Directory.Exists(fitsDir)) return;
-            string? quarantine = null;
-            foreach (var file in Directory.EnumerateFiles(fitsDir))
+            foreach (var file in Masters(from).Except(readyMade.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase))
             {
                 var name = Path.GetFileName(file);
-                if (!FrameAnalysisViewModel.IsExoticMasterName(name)) continue;
-                quarantine ??= Directory.CreateDirectory(Path.Combine(fitsDir, "_exotic_masters")).FullName;
-                var dst = Path.Combine(quarantine, name);
-                if (File.Exists(dst)) File.Delete(dst);
-                File.Move(file, dst);
-                SessionLogService.Write($"[Run] Moved a stray calibration master out of the lights folder so EXOTIC won't read it as a science frame: {name} -> _exotic_masters\\");
+                Directory.CreateDirectory(to);
+                File.Move(file, Path.Combine(to, name), overwrite: true);
+                SessionLogService.Write($"[Run] Moved a calibration master: {file} -> {to}");
+            }
+        }
+        try
+        {
+            if (string.IsNullOrWhiteSpace(fitsDir)) return;
+            var quarantine = Path.GetFullPath(Path.Combine(fitsDir, "_exotic_masters"));
+            var earlier    = quarantine + " - earlier runs";
+            if (!keep) { MoveMasters(fitsDir, earlier); return; }
+
+            Directory.CreateDirectory(quarantine);
+            MoveMasters(quarantine, earlier);
+            MoveMasters(fitsDir, quarantine);
+            foreach (var file in readyMade)
+            {
+                var kept = Path.Combine(quarantine, Path.GetFileName(file));
+                if (!File.Exists(kept)) File.Copy(file, kept);
             }
         }
         catch (Exception ex)
@@ -2217,7 +2234,9 @@ public partial class MainWindowViewModel : ViewModelBase
         _exoticCts = new CancellationTokenSource();
 
         // Keep EXOTIC-written calibration masters from being re-read as science frames (see helper).
-        QuarantineCalibrationMasters(Observation.FitsDir);
+        // A re-fit of a report reads no frames and writes no masters.
+        var fitsDir = mode == "-pre" ? "" : Observation.FitsDir;
+        QuarantineCalibrationMasters(fitsDir, keep: false);
 
         // If the caller already resolved the runtime (e.g. SaveAndRunAsync, so the EXOTIC
         // version used for the Results-folder name is guaranteed to be the same one that
@@ -2306,8 +2325,9 @@ public partial class MainWindowViewModel : ViewModelBase
         _sawLdtkTracebackFrame      = false;
         _exoticInputXY = _exoticCalculatedXY = null;
         _ldtkNetworkFailureDetected = false;
+        _readyMasters               = [];
         var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(runtime.Version);
-        var succeeded  = false;
+        var producedRealOutput = false;
         var secondTry  = false;
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -2412,9 +2432,9 @@ public partial class MainWindowViewModel : ViewModelBase
             await Task.Run(() => proc.WaitForExit());
 
             var rc              = proc.ExitCode;
-            succeeded           = rc == 0;
+            var succeeded       = rc == 0;
             secondTry           = !succeeded && _ldtkNetworkFailureDetected && !isRetry;
-            var producedRealOutput = rc != 0 || HasRealExoticOutput(psi.WorkingDirectory);
+            producedRealOutput  = succeeded && HasRealExoticOutput(psi.WorkingDirectory);
             var errorLogPath    = FindExoticErrorLogPath(psi.WorkingDirectory);
             var logged          = errorLogPath is not null ? TryReadLastErrorFromLog(errorLogPath) : null;
             var reason          = succeeded || prerelease ? logged ?? crash : crash ?? logged;
@@ -2444,7 +2464,8 @@ public partial class MainWindowViewModel : ViewModelBase
         finally
         {
             var runTime = StopRunTimer();
-            QuarantineCalibrationMasters(Observation.FitsDir);
+            // (EXOTIC 4.3.1 writes no masters, and the ones of a run on staged raw frames don't fit the lights.)
+            QuarantineCalibrationMasters(fitsDir, producedRealOutput && prerelease && _exoticDebayerPlan is null, [.. _readyMasters]);
             AppendLog($"\n⏱  Run time: {FormatElapsed(runTime)}\n");
             SessionLogService.Write($"[Run] Run time: {FormatElapsed(runTime)}");
             _exoticProcess   = null;
@@ -2666,6 +2687,8 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 var line = buf.ToString();
                 CheckCoordinateMismatch(line);
+                if (Regex.Match(line, @"Using existing master \w+ from (.+\.fits(?:\.fz)?); ", RegexOptions.IgnoreCase) is { Success: true } master)
+                    _readyMasters.Add(master.Groups[1].Value);
                 CheckLdtkCorruption(line);
                 AppendLog(line);
                 buf.Clear();
