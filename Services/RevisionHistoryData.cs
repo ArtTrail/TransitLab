@@ -65,6 +65,9 @@ public static class RevisionHistoryData
             "• Fix: the \"Likely cause\" line after a failed run takes the error from the traceback that ended the run. It could name one EXOTIC had already dealt with, and it missed some, such as a crashed worker process or a crash of EXOTIC 4.3.1. When a run ends without a traceback, the line is still the last error in EXOTIC's log. A damaged image is no longer reported as a corrupted limb-darkening cache.",
             "• Fix: answers you type for EXOTIC arrive intact when they contain letters such as é or symbols such as ±.",
             "• Change: when EXOTIC doesn't accept a Darks, Flats or Bias folder, its question is now shown to you. TransitLab used to answer it with the same folder, without end. An automated run waits for your answer too.",
+            "• Fix: when TransitLab repaired a failed limb-darkening download, it saved a list of files for that one star only. The next star's run then crashed (KeyError or IndexError in ldtk) or quietly used fewer models. The complete list now comes with TransitLab, and an incomplete one from before is completed when the next run starts. A download mirror that doesn't answer no longer ends the download. Download Full ldtk Library no longer tries a mirror that can't be reached for every file.",
+            "• Change: Clear ldtk Cache removes ldtk's downloaded models and its saved file lists, and leaves anything else in that folder alone. It also finds the folder when LDTK_ROOT moves it.",
+            "• Fix: the repair of a failed limb-darkening download no longer depends on the PC's number format. It misread numbers written with the other decimal sign, and on a PC with a decimal comma it also asked the server for file names with commas, which the server doesn't have.",
         ]),
         new("2.10.4", "2026-12-13",
         [

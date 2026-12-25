@@ -2308,6 +2308,7 @@ public partial class MainWindowViewModel : ViewModelBase
         _ldtkNetworkFailureDetected = false;
         var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(runtime.Version);
         var succeeded  = false;
+        var secondTry  = false;
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -2328,6 +2329,9 @@ public partial class MainWindowViewModel : ViewModelBase
 
         try
         {
+            await ExoticInstallService.CompleteLdtkServerFileListAsync(
+                runtime.PythonExePath, new Progress<string>(msg => AppendLog(msg + "\n")), _exoticCts.Token);
+
             var psi = new ProcessStartInfo
             {
                 FileName               = runtime.PythonExePath,
@@ -2409,6 +2413,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             var rc              = proc.ExitCode;
             succeeded           = rc == 0;
+            secondTry           = !succeeded && _ldtkNetworkFailureDetected && !isRetry;
             var producedRealOutput = rc != 0 || HasRealExoticOutput(psi.WorkingDirectory);
             var errorLogPath    = FindExoticErrorLogPath(psi.WorkingDirectory);
             var logged          = errorLogPath is not null ? TryReadLastErrorFromLog(errorLogPath) : null;
@@ -2443,21 +2448,26 @@ public partial class MainWindowViewModel : ViewModelBase
             AppendLog($"\n⏱  Run time: {FormatElapsed(runTime)}\n");
             SessionLogService.Write($"[Run] Run time: {FormatElapsed(runTime)}");
             _exoticProcess   = null;
-            IsExoticRunning         = false;
-            Results.IsExoticRunning = false;
-            ExoticStatusText        = "";
-            Results.ExoticStatusText = "";
+            if (!secondTry) SetExoticIdle();
         }
 
-        if (_ldtkNetworkFailureDetected && !isRetry)
+        // The second try is still this run: Cancel has to work while its files download, and nothing else may start.
+        if (secondTry)
         {
-            var fetched = await TryFetchLdtkFallbackForCurrentTargetAsync();
-            if (fetched)
+            ExoticStatusText = Results.ExoticStatusText = "Fetching limb-darkening data…";
+            if (await TryFetchLdtkFallbackForCurrentTargetAsync(runtime.PythonExePath, _exoticCts.Token))
             {
                 AppendLog("\n🔁  Retrying EXOTIC now that the required limb-darkening data has been fetched via HTTPS…\n");
-                await LaunchExoticAsync(initsPath, isRetry: true, mode: mode);
+                await LaunchExoticAsync(initsPath, isRetry: true, mode: mode, preResolvedRuntime: runtime);
             }
+            else SetExoticIdle();
         }
+    }
+
+    private void SetExoticIdle()
+    {
+        IsExoticRunning  = Results.IsExoticRunning  = false;
+        ExoticStatusText = Results.ExoticStatusText = "";
     }
 
     /// <summary>
@@ -2466,19 +2476,19 @@ public partial class MainWindowViewModel : ViewModelBase
     /// — e.g. a firewall blocking passive-mode FTP data connections. Used to automatically
     /// recover from that failure and retry the run once, without a full ~2 GB download.
     /// </summary>
-    private async Task<bool> TryFetchLdtkFallbackForCurrentTargetAsync()
+    private async Task<bool> TryFetchLdtkFallbackForCurrentTargetAsync(string pythonExe, CancellationToken ct)
     {
         try
         {
-            double.TryParse(EquipmentTarget.Teff, out var teff);
-            double.TryParse(EquipmentTarget.TeffPlus, out var teffPlus);
-            double.TryParse(EquipmentTarget.TeffMinus, out var teffMinus);
-            double.TryParse(EquipmentTarget.Logg, out var logg);
-            double.TryParse(EquipmentTarget.LoggPlus, out var loggPlus);
-            double.TryParse(EquipmentTarget.LoggMinus, out var loggMinus);
-            double.TryParse(EquipmentTarget.Metallicity, out var z);
-            double.TryParse(EquipmentTarget.MetallicityPlus, out var zPlus);
-            double.TryParse(EquipmentTarget.MetallicityMinus, out var zMinus);
+            NumericParseService.TryParse(EquipmentTarget.Teff, out var teff);
+            NumericParseService.TryParse(EquipmentTarget.TeffPlus, out var teffPlus);
+            NumericParseService.TryParse(EquipmentTarget.TeffMinus, out var teffMinus);
+            NumericParseService.TryParse(EquipmentTarget.Logg, out var logg);
+            NumericParseService.TryParse(EquipmentTarget.LoggPlus, out var loggPlus);
+            NumericParseService.TryParse(EquipmentTarget.LoggMinus, out var loggMinus);
+            NumericParseService.TryParse(EquipmentTarget.Metallicity, out var z);
+            NumericParseService.TryParse(EquipmentTarget.MetallicityPlus, out var zPlus);
+            NumericParseService.TryParse(EquipmentTarget.MetallicityMinus, out var zMinus);
 
             if (teff <= 0)
             {
@@ -2486,22 +2496,20 @@ public partial class MainWindowViewModel : ViewModelBase
                 return false;
             }
 
-            var python = await ExoticInstallService.FindPythonAsync();
-            if (python is null)
-            {
-                AppendLog("⚠  Python not found — cannot fetch ldtk fallback data automatically.\n");
-                return false;
-            }
-
             AppendLog("⟳  Fetching the required limb-darkening data via an HTTPS mirror…\n");
             var progress = new Progress<string>(msg => AppendLog(msg + "\n"));
             await ExoticInstallService.FetchLdtkFilesForTargetAsync(
-                python.ExePath,
+                pythonExe,
                 teff, Math.Max(teffPlus, teffMinus),
                 logg, Math.Max(loggPlus, loggMinus),
                 z, Math.Max(zPlus, zMinus),
-                progress);
+                progress, ct);
             return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            AppendLog("\n⏹  EXOTIC run cancelled.\n");
+            return false;
         }
         catch (Exception ex)
         {

@@ -825,17 +825,16 @@ public static class ExoticInstallService
     /// </summary>
     public static Task<bool> ClearLdtkCacheAsync(IProgress<string>? log = null)
     {
-        var ldtkDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ldtk");
-
-        if (!Directory.Exists(ldtkDir))
+        if (!Directory.Exists(LdtkRoot))
         {
             Report(log, "No ldtk cache found — nothing to clear.");
             return Task.FromResult(false);
         }
 
-        Report(log, $"Clearing ldtk cache: {ldtkDir}");
-        Directory.Delete(ldtkDir, recursive: true);
+        Report(log, $"Clearing ldtk cache: {LdtkRoot}");
+        // (Only what ldtk puts there: LDTK_ROOT can be any folder of the user's.)
+        foreach (var dir in Directory.GetDirectories(LdtkRoot, "cache_*")) Directory.Delete(dir, recursive: true);
+        foreach (var list in Directory.GetFiles(LdtkRoot, "server_file_list_*.pkl")) File.Delete(list);
         Report(log, "ldtk cache cleared. It will be re-downloaded automatically on the next EXOTIC run.");
         return Task.FromResult(true);
     }
@@ -852,13 +851,13 @@ public static class ExoticInstallService
     // ldtk's "vis-lowres" dataset — the one EXOTIC/gael_ld.py uses by default.
     private const string LdtkEdir = "SpecInt50FITS/PHOENIX-ACES-AGSS-COND-SPECINT-2011";
 
-    private static string LdtkCacheDir =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".ldtk", "cache_vis-lowres");
+    // ldtk's own rule for where its files go.
+    private static string LdtkRoot => Environment.GetEnvironmentVariable("LDTK_ROOT") is { Length: > 0 } root
+        ? root : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ldtk");
 
-    private static string LdtkServerFileListPath =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-            ".ldtk", "server_file_list_vis-lowres.pkl");
+    private static string LdtkCacheDir => Path.Combine(LdtkRoot, "cache_vis-lowres");
+
+    private static string LdtkServerFileListPath => Path.Combine(LdtkRoot, "server_file_list_vis-lowres.pkl");
 
     private sealed record LdtkIndexEntry(string Name, bool IsDirectory, long Size);
 
@@ -985,25 +984,34 @@ public static class ExoticInstallService
         {
             if (remaining.Count == 0) break;
             var stillMissing = new System.Collections.Concurrent.ConcurrentBag<(string ZDir, string Name)>();
+            var unreachable = false;
             using var gate = new SemaphoreSlim(maxConcurrency);
             var tasks = remaining.Select(async item =>
             {
                 await gate.WaitAsync(ct);
+                var dest = Path.Combine(LdtkCacheDir, item.ZDir, item.Name);
+                var part = dest + ".part";   // ldtk takes every file under its final name for a whole one
                 try
                 {
+                    if (unreachable) { stillMissing.Add(item); return; }
                     var url  = $"{baseUrl}/{LdtkEdir}/{item.ZDir}/{Uri.EscapeDataString(item.Name)}";
-                    var dest = Path.Combine(LdtkCacheDir, item.ZDir, item.Name);
                     Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                    await DownloadFileAsync(url, dest, null, ct);
+                    await DownloadFileAsync(url, part, null, ct);
+                    File.Move(part, dest, overwrite: true);
                     var newDone = Interlocked.Increment(ref doneCount);
                     progress?.Report((newDone, toDownload.Count, item.Name));
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (!ct.IsCancellationRequested)
                 {
                     lastError = ex;
+                    unreachable |= doneCount == 0 && ex is HttpRequestException { StatusCode: null };   // don't wait for each file
                     stillMissing.Add(item);
                 }
-                finally { gate.Release(); }
+                finally
+                {
+                    try { File.Delete(part); } catch { }
+                    gate.Release();
+                }
             });
             await Task.WhenAll(tasks);
             remaining = stillMissing.ToList();
@@ -1073,10 +1081,38 @@ public static class ExoticInstallService
         }
     }
 
+    private static long MinimumListLength => LdtkServerFiles.All.Sum(z => z.Value.Sum(f => (long)f.Name.Length));
+
+    // Python can exit without having written the list. Check the file after either kind of repair.
+    private static void CheckLdtkServerFileList(FileInfo list, IProgress<string>? log)
+    {
+        list.Refresh();
+        if (!list.Exists || list.Length < MinimumListLength) Report(log, "Could not complete ldtk's file list.");
+    }
+
+    /// <summary>
+    /// Completes a saved server file list that isn't the whole one. TransitLab before 3.0 saved lists
+    /// holding one target's files only, and ldtk trusts the list for every later target: the run then
+    /// crashed, or quietly used fewer models.
+    /// </summary>
+    public static async Task CompleteLdtkServerFileListAsync(string pythonExe, IProgress<string>? log = null, CancellationToken ct = default)
+    {
+        try
+        {
+            var list = new FileInfo(LdtkServerFileListPath);
+            if (!list.Exists) return;
+            if (list.Length >= MinimumListLength) return;
+            Report(log, "ldtk's saved list of limb-darkening files is incomplete; completing it.");
+            await WriteLdtkServerFileListAsync(pythonExe, LdtkServerFiles.All, log, ct);
+            CheckLdtkServerFileList(list, log);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) { Report(log, $"Could not complete ldtk's file list: {ex.Message}"); }
+    }
+
     // ── Per-target ldtk grid selection (C# port of ldtk's own TEFF/LOGG/Z grid math) ──
     //    Verified line-for-line against ldtk.core's a_lims()/is_inside() with real values.
 
-    private static readonly double[] LdtkTeffPoints = BuildLdtkTeffPoints();
+    internal static readonly double[] LdtkTeffPoints = BuildLdtkTeffPoints();
     private static readonly double[] LdtkLoggPoints  = Enumerable.Range(0, 13).Select(i => i * 0.5).ToArray();
     private static readonly double[] LdtkZPoints     = { -4.0, -3.0, -2.0, -1.5, -1.0, -0.0, 0.5, 1.0 };
 
@@ -1112,11 +1148,12 @@ public static class ExoticInstallService
     private static List<double> LdtkIsInside(double[] a, double lo, double hi) =>
         a.Where(x => x >= lo && x <= hi).ToList();
 
+    // Invariant: with a decimal comma these would name files the server doesn't have.
     private static string LdtkZDirName(double z) =>
-        $"Z{(double.IsNegative(z) ? "-" : "+")}{Math.Abs(z):F1}";
+        FormattableString.Invariant($"Z{(double.IsNegative(z) ? "-" : "+")}{Math.Abs(z):F1}");
 
     private static string LdtkFileName(int teff, double logg, double z) =>
-        $"lte{teff:D5}-{logg:F2}{(double.IsNegative(z) ? "-" : "+")}{Math.Abs(z):F1}" +
+        FormattableString.Invariant($"lte{teff:D5}-{logg:F2}{(double.IsNegative(z) ? "-" : "+")}{Math.Abs(z):F1}") +
         ".PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits";
 
     /// <summary>
@@ -1143,9 +1180,20 @@ public static class ExoticInstallService
         return result;
     }
 
+    /// <summary>The files a target needs, out of the ones the server has: the PHOENIX grid has gaps,
+    /// and ldtk itself leaves out what isn't on the server's list.</summary>
+    public static Dictionary<string, List<(string Name, long Size)>> LdtkFilesOnServer(
+        IEnumerable<(string ZDir, string FileName)> needed,
+        Dictionary<string, List<(string Name, long Size)>> serverListing) =>
+        needed.GroupBy(f => f.ZDir)
+            .Where(g => serverListing.ContainsKey(g.Key))
+            .Select(g => (ZDir: g.Key, Files: serverListing[g.Key].Where(s => g.Any(f => f.FileName == s.Name)).ToList()))
+            .Where(g => g.Files.Count > 0)
+            .ToDictionary(g => g.ZDir, g => g.Files);
+
     /// <summary>
     /// Fetches just the grid files a specific target needs (via the HTTPS mirrors) and
-    /// merges the corresponding entries into ~/.ldtk/server_file_list_vis-lowres.pkl —
+    /// writes the whole list to server_file_list_vis-lowres.pkl in the ldtk folder —
     /// the lightweight counterpart to <see cref="DownloadLdtkFilesAsync"/> for the
     /// reactive mid-run fallback, rather than the full ~2 GB library.
     /// </summary>
@@ -1155,53 +1203,14 @@ public static class ExoticInstallService
         IProgress<string>? log = null,
         CancellationToken ct = default)
     {
-        var needed = ComputeNeededLdtkFiles(teff, teffErr, logg, loggErr, z, zErr);
-        Report(log, $"Target needs {needed.Count} limb-darkening grid file(s).");
+        var wanted = LdtkFilesOnServer(ComputeNeededLdtkFiles(teff, teffErr, logg, loggErr, z, zErr), LdtkServerFiles.All);
+        if (wanted.Count == 0)
+            throw new InvalidOperationException("The PHOENIX grid has no limb-darkening models for this star.");
+        Report(log, $"Target needs {wanted.Sum(kv => kv.Value.Count)} limb-darkening grid file(s).");
 
-        var listing = needed
-            .GroupBy(f => f.ZDir)
-            .ToDictionary(g => g.Key, g => g.Select(f => (Name: f.FileName, Size: 0L)).ToList());
-
-        Exception? lastError = null;
-        var downloaded = 0;
-        foreach (var (label, baseUrl) in LdtkHttpMirrors)
-        {
-            var remaining = new List<(string ZDir, string Name)>();
-            foreach (var (zdir, files) in listing)
-                foreach (var (name, _) in files)
-                    if (!File.Exists(Path.Combine(LdtkCacheDir, zdir, name)))
-                        remaining.Add((zdir, name));
-
-            if (remaining.Count == 0) break;
-
-            try
-            {
-                Report(log, $"Fetching {remaining.Count} file(s) from {label}…");
-                foreach (var item in remaining)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    var url  = $"{baseUrl}/{LdtkEdir}/{item.ZDir}/{Uri.EscapeDataString(item.Name)}";
-                    var dest = Path.Combine(LdtkCacheDir, item.ZDir, item.Name);
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                    await DownloadFileAsync(url, dest, null, ct);
-                    downloaded++;
-                }
-                break; // this mirror covered everything remaining
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                lastError = ex;
-                Report(log, $"{label} mirror failed partway: {ex.Message}");
-            }
-        }
-
-        var stillMissing = listing.SelectMany(kv => kv.Value.Select(f => Path.Combine(LdtkCacheDir, kv.Key, f.Name)))
-            .Where(p => !File.Exists(p)).ToList();
-        if (stillMissing.Count > 0)
-            throw new InvalidOperationException(
-                $"{stillMissing.Count} of {needed.Count} needed file(s) could not be fetched from any ldtk mirror.", lastError);
-
-        await WriteLdtkServerFileListAsync(pythonExe, listing, log, ct);
+        var downloaded = await DownloadLdtkFilesAsync(wanted, LdtkHttpMirrors[0].Label, log: log, ct: ct);
+        await WriteLdtkServerFileListAsync(pythonExe, LdtkServerFiles.All, log, ct);
+        CheckLdtkServerFileList(new FileInfo(LdtkServerFileListPath), log);
         return downloaded;
     }
 

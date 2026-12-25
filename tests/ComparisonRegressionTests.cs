@@ -12,6 +12,21 @@ if (args is ["-u", "-m", "exotic.exotic", _, var initsPath, ..]) { PlayExotic(in
 if (args is ["real-python", var launcherPid]) { PlayRealPython(int.Parse(launcherPid)); return; }
 if (args is ["worker"]) { Thread.Sleep(60_000); return; }
 if (args is ["-c", var code]) { if (code.Contains("__version__")) Console.Write(Environment.GetEnvironmentVariable("TL_TEST_EXOTIC_VERSION")); return; }
+// ldtk's file list, as JSON
+if (args is [var pickler, var namesJson, var pickle] && pickler.EndsWith(".py"))
+{
+    if (File.Exists(pickle + ".fail")) { Environment.ExitCode = 1; return; }
+    if (File.Exists(pickle + ".remove")) { File.Delete(pickle); return; }
+    if (File.Exists(pickle + ".wait"))
+    {
+        File.WriteAllText(pickle + ".started", "");
+        SpinWait.SpinUntil(() => !File.Exists(pickle + ".wait"), TimeSpan.FromSeconds(10));
+        File.WriteAllText(pickle + ".done", "");
+        return;
+    }
+    File.Copy(namesJson, pickle, true);
+    return;
+}
 
 // A failed check ends the program with its message and exit code 1, not as a crash that Windows reports.
 AppDomain.CurrentDomain.UnhandledException += (_, e) => { Console.Error.WriteLine(e.ExceptionObject); Environment.Exit(1); };
@@ -66,6 +81,18 @@ static void PlayExotic(string inits)
                 else if (step.StartsWith("list ")) Print($"In the folder: {string.Join(", ", Directory.GetFiles(step[5..]).Select(Path.GetFileName))}.\r\n");
                 else if (step.StartsWith("exit ")) Environment.Exit(int.Parse(step[5..]));
                 else Print(step + "\r\n");
+            break;
+        case "twice":
+            var attempts = inits + ".tries";
+            File.AppendAllText(attempts, "x");
+            if (File.ReadAllText(attempts).Length > 2) break;
+            Print("  File \"C:\\env\\ldtk\\client.py\", line 1\r\nTimeoutError: timed out\r\n");
+            Environment.Exit(1);
+            break;
+        case "no-ftp":   // ldtk asks its FTP server for the list of files when there is no saved one
+            if (File.Exists(Path.Combine(Environment.GetEnvironmentVariable("LDTK_ROOT")!, "server_file_list_vis-lowres.pkl"))) { Print("Limb darkening done\r\n"); break; }
+            Print("Traceback (most recent call last):\r\n  File \"C:\\env\\Lib\\site-packages\\ldtk\\client.py\", line 1, in __init__\r\nTimeoutError: timed out\r\n");
+            Environment.Exit(1);
             break;
         case "stop-4.3.1" or "crash-4.3.1":   // Python prints the reason; the log has none, but numba's own text with "ValueError:" in it
             File.WriteAllText(Path.Combine(Path.GetDirectoryName(inits)!, "exotic.log"), "DEBUG:numba.core.ssa:on stmt: $230load_global.0 = global(ValueError: <class 'ValueError'>)\n" +
@@ -826,6 +853,29 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
 
         ob.Latitude = "-33.85"; ob.Longitude = "151.2"; ob.Elevation = "10";
         Check((string?)Inits()["user_info"]!["Obs. Latitude"] == "-33.85", "The form's site for everything else");
+
+        // Limb darkening: names with a dot on every PC, and only files the server has.
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+            var needed = ExoticInstallService.ComputeNeededLdtkFiles(4400, 200, 4.646, 0.05, -0.05, 0.17);
+            Check(needed.All(f => !f.FileName.Contains(',') && !f.ZDir.Contains(',')), "ldtk file names on a PC with a decimal comma: " + needed[0].FileName);
+            var server = needed.Skip(1).GroupBy(f => f.ZDir).ToDictionary(g => g.Key, g => g.Select(f => (f.FileName, 1L)).Append(("lte99999-9.99-9.9.fits", 1L)).ToList());
+            needed.Add(("missing", "no folder"));
+            needed.Add(("empty", "no model"));
+            server.Add("empty", []);
+            try
+            {
+                Check(!ExoticInstallService.LdtkFilesOnServer(needed, server).ContainsKey("empty"), "Leave out missing and empty metallicity folders");
+            }
+            catch (KeyNotFoundException ex) { Check(false, $"A missing metallicity folder must be skipped: {ex.Message}"); }
+            needed.RemoveRange(needed.Count - 2, 2);
+            server.Remove("empty");
+            var wanted = ExoticInstallService.LdtkFilesOnServer(needed, server);
+            Check(wanted.Sum(z => z.Value.Count) == needed.Count - 1 && !wanted.Any(z => z.Value.Any(f => f.Name == needed[0].FileName)), "Leave out what the PHOENIX grid doesn't have");
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
     }
     finally { Directory.Delete(work, true); }
     Console.WriteLine("EXOTIC 4.3.2 run and setup checks passed.");
@@ -975,6 +1025,136 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         }
         for (int i = 0; i < 50 && Alive(); i++) Thread.Sleep(100);
         Check(!Alive(), "Cancel ends EXOTIC's worker processes too");
+
+        // Neither ldtk's FTP server nor the first mirror answers. TransitLab gets the models from the second one and
+        // starts EXOTIC again, all as one run; Cancel ends it at any point, and leaves no half of a file for ldtk.
+        var ldtk = Environment.GetEnvironmentVariable("LDTK_ROOT")!; var savedList = Path.Combine(ldtk, "server_file_list_vis-lowres.pkl");
+        void NoLdtkFiles() { if (Directory.Exists(ldtk)) Directory.Delete(ldtk, true); }
+        string[] Models()
+        {
+            var folder = Path.Combine(ldtk, "cache_vis-lowres");
+            return Directory.Exists(folder) ? Directory.GetFiles(folder, "*", SearchOption.AllDirectories) : [];
+        }
+        bool WholeList() => System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(savedList))!.Sum(z => z.Value.Length) == 7260;
+        mainVm.EquipmentTarget.Teff = "4400"; mainVm.EquipmentTarget.Logg = "4.646"; mainVm.EquipmentTarget.Metallicity = "-0.05";
+        NoLdtkFiles();
+        Finish(ExoticInstallService.CompleteLdtkServerFileListAsync(self));
+        Check(!File.Exists(savedList), "A missing list is left for ldtk to create");
+        var outside = ExoticInstallService.FetchLdtkFilesForTargetAsync(self, 50000, 1, 0, 0, -4, 0);
+        Check(outside.Exception?.InnerException?.Message == "The PHOENIX grid has no limb-darkening models for this star.", "No models for this star");
+        bool fetching = false;
+        bool running = true; int toFirst = 0;
+        CannedWeb Mirrors() => new CannedWeb(url =>
+        {
+            running &= mainVm.IsExoticRunning;
+            fetching |= mainVm.ExoticStatusText == "Fetching limb-darkening data…" && mainVm.Results.ExoticStatusText == mainVm.ExoticStatusText;
+            if (url.Contains("nextastro")) return "a model";
+            toFirst++;
+            return null;
+        }).InPlaceOf(typeof(ExoticInstallService));
+        Mirrors();
+        log = Run("no-ftp");
+        Check(log.Contains("Limb darkening done\n") && !log.Contains("incomplete") && Models().Length > 0 && Models().All(f => f.EndsWith(".fits") && File.ReadAllText(f) == "a model") && WholeList(), $"The second mirror's {Models().Length} models and the whole list:\n{log}");
+        Check(running && toFirst < 10, $"It is one run ({running}), and doesn't try the first mirror for each file ({toFirst} times)");
+        Check(fetching, "Both status lines say the models are being fetched");
+        NoLdtkFiles();
+        Directory.CreateDirectory(ldtk);
+        File.WriteAllText(savedList + ".fail", "");
+        Mirrors();
+        Run("no-ftp");
+        Check(!File.Exists(savedList) && Models().Length > 0 && SessionLogService.ReadAll().Contains("Could not complete ldtk's file list."),
+              "Report a missing list after the HTTPS download");
+        NoLdtkFiles();
+        Mirrors();
+        Run("twice");
+        Check(File.ReadAllText(Path.Combine(work, "twice", "twice.json.tries")) == "xx", "One retry even if the mirror fails again");
+
+        // A different version on a second probe must not replace the runtime that started the run.
+        NoLdtkFiles();
+        Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_VERSION", "4.3.1");
+        Mirrors();
+        Run("no-ftp");
+        Check(mainVm.Results.ExoticVersion == "EXOTIC 4.3.2.dev266", "The retry keeps the same runtime");
+        NoLdtkFiles();
+        Mirrors().Halfway = Cancel;
+        log = Run("no-ftp");
+        Check(log.Contains("EXOTIC run cancelled.") && !log.Contains("Retrying") && Models().Length == 0, $"Cancelled while it gets the models, with {Models().Length} left:\n{log}");
+
+        // A run that got past a network problem by itself needs no second one.
+        log = Run("steps", steps: ["  File \"C:\\env\\Lib\\site-packages\\ldtk\\client.py\", line 1, in __init__", "TimeoutError: timed out", "Now from a mirror"]);
+        Check(log.Contains("Now from a mirror") && !log.Contains("Fetching"), "It succeeded:\n" + log);
+
+        // Type the decimal sign the PC does not use. The fallback must select the same grid.
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            var target = mainVm.EquipmentTarget;
+            foreach (var pc in new[] { "en-US", "de-DE", "fr-FR" })
+            {
+                System.Globalization.CultureInfo.CurrentCulture = new(pc);
+                string Typed(string number) => pc == "en-US" ? number.Replace('.', ',') : number;
+                foreach (bool plus in new[] { true, false })
+                {
+                    target.Teff = Typed("4400.5"); target.Logg = Typed("4.646"); target.Metallicity = Typed("-0.2");
+                    target.TeffPlus = target.TeffMinus = target.LoggPlus = target.LoggMinus = target.MetallicityPlus = target.MetallicityMinus = "";
+                    if (plus) { target.TeffPlus = Typed("60.5"); target.LoggPlus = Typed("0.2"); target.MetallicityPlus = Typed("0.15"); }
+                    else { target.TeffMinus = Typed("60.5"); target.LoggMinus = Typed("0.2"); target.MetallicityMinus = Typed("0.15"); }
+                    var needed = ExoticInstallService.ComputeNeededLdtkFiles(4400.5, 60.5, 4.646, 0.2, -0.2, 0.15);
+                    var expected = ExoticInstallService.LdtkFilesOnServer(needed, LdtkServerFiles.All).Values
+                        .SelectMany(files => files.Select(f => f.Name)).ToHashSet();
+                    var requested = new System.Collections.Concurrent.ConcurrentBag<string>();
+                    new CannedWeb(url => { requested.Add(Path.GetFileName(url)); return "a model"; }).InPlaceOf(typeof(ExoticInstallService));
+                    NoLdtkFiles();
+                    Run("no-ftp");
+                    Check(expected.SetEquals(requested), $"{pc} with the other decimal sign, plus={plus}: {requested.Count} models, expected {expected.Count}");
+                }
+            }
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
+
+        // TransitLab 2 saved lists with one star's files. The next run gets the whole list, and
+        // later ones leave it alone.
+        NoLdtkFiles(); Directory.CreateDirectory(ldtk); File.WriteAllText(savedList, "{}");
+        log = Run("steps");
+        Check(log.Contains("list of limb-darkening files is incomplete") && WholeList(), "Complete a short list:\n" + log);
+        Check(!log.Contains("Could not complete"), "Check the new length after repairing a short list");
+        Check(!Run("steps").Contains("incomplete"), "The whole list is whole");
+        File.WriteAllText(Path.Combine(ldtk, "notes.txt"), "");
+        Directory.CreateDirectory(Path.Combine(ldtk, "cache_vis-lowres", "Z-1.0"));
+        Finish(ExoticInstallService.ClearLdtkCacheAsync());
+        Run("steps");
+        Check(Directory.GetFileSystemEntries(ldtk).Select(Path.GetFileName).SequenceEqual(["notes.txt"]), "Clearing the cache takes ldtk's files only, and without a list ldtk makes its own");
+
+        NoLdtkFiles();
+        Directory.CreateDirectory(ldtk);
+        File.WriteAllText(savedList, "{}");
+        File.WriteAllText(savedList + ".fail", "");
+        Check(Run("steps").Contains("Could not complete ldtk's file list."), "Report an unsuccessful list repair");
+        File.Delete(savedList + ".fail");
+        File.WriteAllText(savedList + ".remove", "");
+        Check(Run("steps").Contains("Could not complete ldtk's file list.") && !File.Exists(savedList), "Report a list that disappeared during repair");
+        File.Delete(savedList + ".remove");
+        File.WriteAllText(savedList, "{}");
+        File.WriteAllText(savedList + ".wait", "");
+        bool cancelled = false;
+        try
+        {
+            log = Run("steps", _ =>
+            {
+                if (cancelled || !File.Exists(savedList + ".started")) return;
+                cancelled = true;
+                Cancel();
+            }, steps: ["EXOTIC started"]);
+            Check(cancelled && log.Contains("EXOTIC run cancelled.") && !log.Contains("EXOTIC started") && !File.Exists(savedList + ".done"), "Cancel the list repair before launch");
+        }
+        finally
+        {
+            File.Delete(savedList + ".wait");
+            if (File.Exists(savedList + ".started"))
+                Check(SpinWait.SpinUntil(() => File.Exists(savedList + ".done"), TimeSpan.FromSeconds(10)), "The list writer finished");
+        }
+
+        NoLdtkFiles();
 
         var lights = Dir("lights");
         var saved = Dir("save");
