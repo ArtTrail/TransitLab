@@ -551,6 +551,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private Process?                  _exoticProcess;
     private ExclusionSession?         _activeExclSession;
     private bool                      _ldtkCorruptionAlerted;
+    // The two positions EXOTIC prints before "re-enter the pixel coordinates?", for this run.
+    private (int X, int Y)?           _exoticInputXY, _exoticCalculatedXY;
     private bool                      _sawLdtkTracebackFrame;
     private bool                      _ldtkNetworkFailureDetected;
     // what EXOTIC works on; set when it starts, because the next night can be picked meanwhile
@@ -2200,6 +2202,7 @@ public partial class MainWindowViewModel : ViewModelBase
         StartRunTimer();
         _ldtkCorruptionAlerted      = false;
         _sawLdtkTracebackFrame      = false;
+        _exoticInputXY = _exoticCalculatedXY = null;
         _ldtkNetworkFailureDetected = false;
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -2461,7 +2464,8 @@ public partial class MainWindowViewModel : ViewModelBase
                             // Auto mode: use launcher's defined parameters, no prompt needed
                             response = "1";
                         }
-                        else if (Results.AutoAnswerPrompts && stripped.Contains("re-enter the pixel coordinates"))
+                        else if (Results.AutoAnswerPrompts && stripped.Contains("re-enter the pixel coordinates")
+                                 && !IsLargePixelMismatch(stripped))
                         {
                             // Keep TransitLab's Target X,Y. It is proper-motion-corrected to the
                             // observation epoch (issue #63 — the star's real position on the night),
@@ -2470,6 +2474,13 @@ public partial class MainWindowViewModel : ViewModelBase
                             // targets. Answering "n" keeps our corrected value; "y" would revert to
                             // EXOTIC's uncorrected one. (Turn off Auto prompts to review it by hand.)
                             response = "n";
+                        }
+                        else if (stripped.Contains("re-enter the pixel coordinates"))
+                        {
+                            // Manual mode, or a mismatch larger than proper motion explains: the
+                            // stored Target X,Y is likely from other frames (an old inits.json, or
+                            // frames solved again since). Ask the user.
+                            response = await Results.RequestPromptAsync(text);
                         }
                         else if (Results.AutoAnswerPrompts && stripped.Contains("Auto-fill missing candidate parameters"))
                         {
@@ -2533,8 +2544,54 @@ public partial class MainWindowViewModel : ViewModelBase
         try { proc.StandardInput.Close(); } catch { }
     }
 
+    /// <summary>True when the two positions EXOTIC printed before its "re-enter the pixel
+    /// coordinates?" question are further apart than the target's proper motion can explain. Auto
+    /// mode then asks the user instead of keeping the stored position.</summary>
+    private bool IsLargePixelMismatch(string promptText)
+    {
+        ReadExoticPixelPositions(promptText);
+        if (_exoticInputXY is not { } a || _exoticCalculatedXY is not { } b) return false;
+        var et = EquipmentTarget;
+        var allowed = AllowedPixelShift(et.PmRa, et.PmDec, et.PixelScale, DateTime.UtcNow.Year);
+        var shift   = Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
+        var large   = shift > allowed;
+        SessionLogService.Write($"[EXOTIC] Pixel check: input [{a.X}, {a.Y}], EXOTIC's [{b.X}, {b.Y}], {shift:F1} px apart " +
+            $"(allowed {allowed:F1} px): {(large ? "asking the user" : "kept the input")}");
+        if (large)
+            AppendLog($"\n⚠  The Target X,Y given to EXOTIC is {shift:F0} px from where EXOTIC finds the target, more than " +
+                      "proper motion explains. It may come from other frames (an older inits.json, or frames solved again " +
+                      "since). Answer y to enter EXOTIC's position, or n to keep yours.\n");
+        return large;
+    }
+
+    /// <summary>The largest distance, in pixels, between TransitLab's Target X,Y and EXOTIC's
+    /// calculated one that proper motion explains: EXOTIC places the catalog (J2000) position
+    /// without proper motion. Five pixels for centering, plus twice the motion since 2000.</summary>
+    public static double AllowedPixelShift(string pmRa, string pmDec, string pixelScale, int year)
+    {
+        const double basePx = 5;
+        if (!NumericParseService.TryParse(pixelScale, out var scale) || scale <= 0) scale = 1;   // unknown: 1"/px
+        NumericParseService.TryParse(pmRa,  out var pra);
+        NumericParseService.TryParse(pmDec, out var pdec);
+        var arcsec = Math.Sqrt(pra * pra + pdec * pdec) / 1000.0 * Math.Max(0, year - 2000);
+        return basePx + 2 * arcsec / scale;
+    }
+
+    private void ReadExoticPixelPositions(string text)
+    {
+        foreach (var line in text.Split('\n'))
+        {
+            var m = Regex.Match(line, @"\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]");
+            if (!m.Success) continue;
+            var xy = (int.Parse(m.Groups[1].Value), int.Parse(m.Groups[2].Value));
+            if (line.Contains("Your input pixel coordinates"))           _exoticInputXY      = xy;
+            else if (line.Contains("calculated pixel coordinates"))      _exoticCalculatedXY = xy;
+        }
+    }
+
     private void CheckCoordinateMismatch(string line)
     {
+        ReadExoticPixelPositions(line);
         if (!line.Contains("does not match the target") &&
             !line.Contains("pixel position of your target")) return;
 
