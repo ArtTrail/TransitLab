@@ -59,6 +59,7 @@ static partial class PlateSolveTests
         await Run("ASTAP's solution reaches the frame whole, and nothing of an earlier one stays", () => SolutionCards("ASTAP"));
         await Run("StarFix's solution reaches the frame whole, and nothing of an earlier one stays", () => SolutionCards("StarFix"));
         await Run("PLTSOLVD belongs to the solution, and ASTAP reports it in its .ini file on failure", AstapSolutionFlag);
+        await Run("StarFix's SIP terms reach plain and compressed frames and are removed by a later linear solution", StarFixSip);
         await Run("StarFix gets a compressed frame as it is, and only the frame's header changes", CompressedFrame);
         await Run("Empty blocks before the header's END don't hide a solution", EmptyHeaderBlocks);
         await Run("The search starts at the position in the frame's header, and at the target's when there is none", StartPosition);
@@ -306,6 +307,37 @@ static partial class PlateSolveTests
         var astap = new StandIn("astap_cli", "*=fail");
         var result = await Solve(frame, Config("ASTAP", astap: astap, all: false));
         Check(!result.Success && result.Message.Contains("PLTSOLVD=F"), $"the result is \"{result.Message}\"");
+    }
+
+    private static async Task StarFixSip()
+    {
+        var frames = Frames("f1", "f2.fits.fz");
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "fixtures", "fz", "u16_gzip2.fits.fz"), frames[1], true);
+        var starFix = new StandIn("solve", "*=solve+sip");
+        var terms = FullSolution(StarFixRa, true)
+            .Where(c => c.Key.StartsWith("A_") || c.Key.StartsWith("B_") || c.Key.StartsWith("AP_") || c.Key.StartsWith("BP_")).ToArray();
+        foreach (var frame in frames)
+        {
+            var result = await Solve(frame, Config("StarFix", starFix: starFix, all: false));
+            Check(result.Success, $"the result is \"{result.Message}\"");
+            var header = FitsHeaderService.Read(frame);
+            foreach (var (key, value) in terms)
+                Check(header.Get(key) == value, $"{Path.GetFileName(frame)}: StarFix wrote {key} = {value}, the frame has \"{header.Get(key)}\"");
+            Check(header.Get("CTYPE1") == "RA---TAN-SIP" && header.Get("CTYPE2") == "DEC--TAN-SIP" && WcsService.ReadWcs(header)?.Sip is not null,
+                  $"{Path.GetFileName(frame)}: no SIP solution");
+        }
+
+        // With --sip StarFix still writes a linear solution when the field doesn't need distortion terms.
+        var server = new StandIn("solve", "*=solve");
+        var run = await Solve(frames[0], Config("StarFix", starFix: server));
+        Check(run.Success && server.Did("ARGS --server --sip") && server.Count("START") == 1, $"Solve All: \"{run.Message}\"");
+        foreach (var frame in frames)
+        {
+            var header = FitsHeaderService.Read(frame);
+            Check(header.Get("CTYPE1") == "RA---TAN" && header.Get("CTYPE2") == "DEC--TAN", $"{Path.GetFileName(frame)}: the linear solution is missing");
+            foreach (var (key, _) in terms)
+                Check(header.Get(key).Length == 0, $"{Path.GetFileName(frame)}: {key} of the SIP solution is still there");
+        }
     }
 
     private static async Task CompressedFrame()
@@ -1270,8 +1302,9 @@ static partial class PlateSolveTests
                             stdout.BaseStream.Write((utf8 ? Encoding.UTF8 : Encoding.Latin1).GetBytes(wcs));
                             break;
                         }
+                        bool sip = steps.Contains("sip") && (name != "solve" || args.Contains("--sip"));
                         if (step[0] != "nothing")
-                            SetCards(file, step[0] == "solve3" ? Solution(RejectedRa) : FullSolution(name == "solve" ? StarFixRa : AstapRa, steps.Contains("sip")));
+                            SetCards(file, step[0] == "solve3" ? Solution(RejectedRa) : FullSolution(name == "solve" ? StarFixRa : AstapRa, sip));
                         Answer(step[0] == "solve3" ? 3 : 42);
                         break;
                 }
