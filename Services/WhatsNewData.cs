@@ -25,6 +25,7 @@ public static class WhatsNewData
             "Fallback plate solver: if one solver fails, the other tries",
             "Automatic update check for the EXOTIC 4.3.2 pre-release (dev)",
             "Archive tab: zip a target's frames, verify, then tidy up",
+            "User Guide with screenshots; Help → Save User Guide as PDF",
         ],
         [
             "AAVSO login field now clearly labeled \"Email\"",

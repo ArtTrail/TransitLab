@@ -1,11 +1,13 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 
 namespace TransitLab.Views.Tabs;
 
@@ -24,6 +26,41 @@ public partial class InstructionsView : UserControl
     {
         InitializeComponent();
         FieldScanGuide.Text = FieldScanView.HelpText;
+
+        // Every screenshot opens full size when clicked.
+        foreach (var shot in ContentPanel.GetLogicalDescendants().OfType<Border>().Where(b => b.Classes.Contains("shot")))
+            shot.PointerPressed += OnShotPressed;
+    }
+
+    private async void SavePdf_Click(object? sender, RoutedEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is { } top)
+            await Services.UserGuidePdfService.SaveWithPickerAsync(top);
+    }
+
+    private void OnShotPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border { Child: Image { Source: Bitmap bmp } }) return;
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        e.Handled = true;
+        var screen = TopLevel.GetTopLevel(this) is Window w ? w.Screens.ScreenFromVisual(w)?.WorkingArea : null;
+        var scale  = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        double maxW = screen is { } s1 ? s1.Width / scale * 0.92 : 1400;
+        double maxH = screen is { } s2 ? s2.Height / scale * 0.9 : 950;
+        var win = new Window
+        {
+            Title   = "User Guide screenshot",
+            Width   = Math.Min(bmp.Size.Width + 24, maxW),
+            Height  = Math.Min(bmp.Size.Height + 24, maxH),
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility   = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+                Content = new Image { Source = bmp, Stretch = Stretch.None, Margin = new Avalonia.Thickness(12) },
+            },
+        };
+        if (TopLevel.GetTopLevel(this) is Window owner) win.Show(owner); else win.Show();
     }
 
     private void TocClick(object? sender, RoutedEventArgs e)

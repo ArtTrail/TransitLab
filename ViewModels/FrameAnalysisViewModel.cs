@@ -810,7 +810,7 @@ public partial class FrameAnalysisViewModel : ViewModelBase
                 _compPicks.Select(p => $"[{p.X}, {p.Y}]")) + "]";
         }
         int n = _compPicks.Count;
-        CompPickStatus  = $"✓  {n} comp star(s) sent to Equipment & Target tab";
+        CompPickStatus  = $"✓  {n} comp star(s) sent to the Parameters tab";
         _isCompPickMode = false;
         PickCompLabel   = "Pick Comp Stars";
     }

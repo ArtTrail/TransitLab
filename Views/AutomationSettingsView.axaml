@@ -52,7 +52,7 @@
                            Text="• Flag Sigma is set correctly on the Image Analysis tab"
                            TextWrapping="Wrap"/>
                 <TextBlock Margin="16,0,0,0"
-                           Text="• Observer Code (AAVSO Code) is entered on the Data tab"
+                           Text="• Observer Code (AAVSO Code) is entered on the Parameters tab"
                            TextWrapping="Wrap"/>
             </StackPanel>
         </Border>

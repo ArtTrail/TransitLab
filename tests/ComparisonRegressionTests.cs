@@ -760,3 +760,4 @@ await PlateSolveTests.RunAsync();
     Console.WriteLine("Archive checks passed.");
 }
 ArchiveTests.Run();
+UserGuideTests.Run();

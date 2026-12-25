@@ -1513,7 +1513,7 @@ public partial class MainWindowViewModel : ViewModelBase
         RequireNumeric("Observatory Latitude",        ob.Latitude);
         RequireNumeric("Observatory Longitude",       ob.Longitude);
 
-        // Equipment & Target tab
+        // Parameters tab
         Require("Camera Type",                       et.CameraType);
         Require("Pixel Binning",                     et.Binning);
         Require("Filter",                            et.Filter);

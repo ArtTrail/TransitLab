@@ -225,6 +225,9 @@ public partial class MainWindow : Window
         win.Show(this);
     }
 
+    private async void OnUserGuidePdfClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+        => await Services.UserGuidePdfService.SaveWithPickerAsync(this);
+
     private void OnUserGuideClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         var win = new Window

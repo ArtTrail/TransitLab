@@ -66,6 +66,8 @@
                           Click="OnQuickStartClick"/>
                 <MenuItem Header="User Guide"
                           Click="OnUserGuideClick"/>
+                <MenuItem Header="Save User Guide as PDF"
+                          Click="OnUserGuidePdfClick"/>
                 <MenuItem Header="Revision History"
                           Click="OnRevisionHistoryClick"/>
                 <Separator/>

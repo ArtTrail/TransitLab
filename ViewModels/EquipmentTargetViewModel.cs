@@ -1179,7 +1179,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         if (!string.IsNullOrEmpty(data.DefaultsApplied) && ShowInfoFunc is not null)
             _ = ShowInfoFunc("NEA Parameters — Defaults Applied",
                 "One or more parameters were missing from the NASA Exoplanet Archive and have been estimated. " +
-                "Please review the values below and edit them on the Equipment & Target tab if you have better data before running EXOTIC.\n\n" +
+                "Please review the values below and edit them on the Parameters tab if you have better data before running EXOTIC.\n\n" +
                 data.DefaultsApplied);
 
         // If a comp fetch was deferred while NEA was in progress (rare — only possible when
