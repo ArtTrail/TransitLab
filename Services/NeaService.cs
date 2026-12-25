@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Net.Http;
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
@@ -56,6 +58,7 @@ public static class NeaService
         public string StarDistance      { get; init; } = "";
         public string PmRa              { get; init; } = "";
         public string PmDec             { get; init; } = "";
+        internal bool IsCandidate       { get; init; }
         public bool   FromNextAstroCache { get; init; }
     }
 
@@ -162,7 +165,35 @@ public static class NeaService
             PmRa              = "",
             PmDec             = "",
             FromNextAstroCache = true,
+            IsCandidate = p["source"] is JsonObject source && S(source["table"]) is "toi" or "toi_targets",
         };
+    }
+
+    // EXOTIC looks up a name without spaces, punctuation or differences of case.
+    private static string PlanetKey(string name) => Regex.Replace(name.ToLowerInvariant(), "[^a-z0-9]", "");
+
+    internal static async Task<HashSet<string>> FetchPlanetNamesAsync()
+    {
+        const string query = "SELECT pl_name FROM ps WHERE tran_flag = 1 AND default_flag = 1";
+        var json = await Http.GetStringAsync($"{TapBase}?query={Uri.EscapeDataString(query)}&format=json");
+        var names = new HashSet<string>();
+        foreach (var row in JsonNode.Parse(json)!.AsArray())
+            if (row?["pl_name"]?.GetValue<string>() is { Length: > 0 } name) names.Add(PlanetKey(name));
+        return names;
+    }
+
+    /// <summary>EXOTIC's planet_name_lookup_candidates: try the whole name, then drop the phase
+    /// and try neighboring words, longest first. Keep the planet letter with its number.</summary>
+    internal static bool IsConfirmed(string planet, HashSet<string> names)
+    {
+        if (names.Contains(PlanetKey(planet))) return true;
+        var name = Regex.Replace(planet, @"(?:\s+(?:ingress|egress))+$", "", RegexOptions.IgnoreCase);
+        if (names.Contains(PlanetKey(name))) return true;
+        var words = Regex.Split(Regex.Replace(name, @"(?<=\d)\s+(?=[a-z](?:\s|$))", ""), @"\s+");
+        for (int width = words.Length - 1; width > 0; width--)
+            for (int start = 0; start + width <= words.Length; start++)
+                if (names.Contains(PlanetKey(string.Concat(words[start..(start + width)])))) return true;
+        return false;
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────

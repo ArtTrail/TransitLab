@@ -38,6 +38,7 @@ public partial class ResultsViewModel : ViewModelBase
     public void AppendLog(string text)
     {
         _lastLineIsSpinner = false;
+        if (text.EndsWith('\n')) text = text[..^1];   // it ends the last line, it doesn't start another
         foreach (var raw in text.Split('\n'))
         {
             var line = raw.TrimEnd('\r');
@@ -150,7 +151,7 @@ public partial class ResultsViewModel : ViewModelBase
         });
     }
 
-    private static string StripAnsi(string s) =>
+    internal static string StripAnsi(string s) =>
         Regex.Replace(s, @"\x1B\[[^m]*m", "");
 
     // ── Light curve images ────────────────────────────────────────────────────

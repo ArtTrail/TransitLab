@@ -257,7 +257,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task SelfUpdateNowAsync()
     {
         SessionLogService.Write("[Update] User clicked Update Now (self-update)");
-        if (_pendingInstallerUpdate is null) return;
+        if (_pendingInstallerUpdate is null || await SelfUpdateMustWaitAsync()) return;
 
         var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TransitLab");
         System.IO.Directory.CreateDirectory(tempDir);
@@ -295,6 +295,8 @@ public partial class MainWindowViewModel : ViewModelBase
             }
             SessionLogService.Write("[Update] Installer signature verified against the TransitLab release key.");
 
+            if (!await CanInstallUpdateAsync()) return;
+
             UpdateStatusText = "Installing update — TransitLab will close and reopen automatically…";
             SessionLogService.Write($"[Update] Launching silent installer: {destPath}");
             UpdateService.LaunchSilentInstall(destPath);
@@ -313,6 +315,26 @@ public partial class MainWindowViewModel : ViewModelBase
             IsUpdateDownloading = false;
             IsUpdateDone        = true;
         }
+    }
+
+    // A run may have started during the download. Leave Update Now available for another try.
+    private async Task<bool> CanInstallUpdateAsync()
+    {
+        if (!await SelfUpdateMustWaitAsync()) return true;
+        IsUpdateDownloading = false;
+        IsUpdateAvailable   = true;
+        return false;
+    }
+
+    /// <summary>True, and the user is told why, when TransitLab can't be updated now: the installer closes
+    /// it, which would stop EXOTIC or the Archive tab.</summary>
+    private async Task<bool> SelfUpdateMustWaitAsync()
+    {
+        const string why = "The update closes TransitLab, which would stop it. Let it finish or cancel it, then click Update Now again.";
+        if (await MustWaitForRunAsync(why)) return true;
+        if (!Archive.IsRunning) return false;
+        if (ShowInfoFunc is not null) await ShowInfoFunc("The Archive Tab Is Still Working", why);
+        return true;
     }
 
     [RelayCommand]
@@ -483,7 +505,8 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task UpdateExoticPrereleaseAsync()
     {
         SessionLogService.Write("[EXOTIC pre-release] User clicked Update on the update notice.");
-        IsExoticPrereleaseNoticeVisible = false;
+        if (await MustWaitForRunAsync("The update replaces files this run is using. Let the run finish or cancel it, then click Update again.")) return;
+        HideExoticPrereleaseNotice();
         if (UpdateExoticPrereleaseFunc is not null) await UpdateExoticPrereleaseFunc();
     }
 
@@ -555,8 +578,11 @@ public partial class MainWindowViewModel : ViewModelBase
     private (int X, int Y)?           _exoticInputXY, _exoticCalculatedXY;
     private bool                      _sawLdtkTracebackFrame;
     private bool                      _ldtkNetworkFailureDetected;
+    private List<string>              _readyMasters = [];        // master frames this run took ready-made from a calibration folder
+    private bool                      _runStarted;               // from the click on: it takes a moment until EXOTIC itself runs
     // what EXOTIC works on; set when it starts, because the next night can be picked meanwhile
     private string[]?                 _runFolders;
+    // the user's Save Plots folder and the run's own, which ob.SaveDir holds for now
     private (string Own, string Run)? _saveDirs;
 
     private AppConfig _cfg;
@@ -578,6 +604,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SaveExoticSetupLists();
             _ = RefreshPrereleaseGatingAsync();
         };
+        ExoticSetup.IsExoticRunningFunc = () => IsRunActive;
         ExoticSetup.PrereleaseInstalled = () =>
         {
             IsExoticPrereleaseNoticeVisible = false;
@@ -912,7 +939,7 @@ public partial class MainWindowViewModel : ViewModelBase
         SessionLogService.Write($"[Automation] Comp fetch result: {EquipmentTarget.AavsoCompStatus}");
 
         // 9. Save & Run EXOTIC. From here on a folder that is chosen is the user's choice, for another run.
-        while (IsExoticRunning)
+        while (IsRunActive)
         {
             Automation.AutomationStatus = "Running sequence: waiting for the EXOTIC run that is still on…";
             await Task.Delay(500);
@@ -925,6 +952,7 @@ public partial class MainWindowViewModel : ViewModelBase
         SessionLogService.Write("[Automation] ── Sequence complete ──");
     }
 
+    /// <summary>An unattended run isn't started: the log and the Automation window say why.</summary>
     private void AbortAutomation(string reason)
     {
         SessionLogService.Write($"[Automation] Aborted — {reason}");
@@ -1025,6 +1053,10 @@ public partial class MainWindowViewModel : ViewModelBase
 
     public void SaveOnExit()
     {
+        // A run that is still on doesn't get to its own clean-up once the window is gone.
+        if (IsExoticRunning) SessionLogService.Write("[Run] TransitLab closed during an EXOTIC run, which stops it.");
+        StopExoticProcess();
+        PutBackAfterRun();
         SnapshotToConfig();
         ConfigService.Save(_cfg);
     }
@@ -1462,7 +1494,7 @@ public partial class MainWindowViewModel : ViewModelBase
     // ── Toolbar commands ──────────────────────────────────────────────────────
 
     [RelayCommand]
-    private async Task SaveAndRun() => await SaveAndRunAsync("-red");
+    private async Task SaveAndRun() => await OneRunAsync(() => SaveAndRunAsync("-red"));
 
     /// <summary>
     /// Quick Look (-ql) — EXOTIC 4.3.2 pre-release only. Runs a fast least-squares fit instead
@@ -1479,8 +1511,10 @@ public partial class MainWindowViewModel : ViewModelBase
                 await ShowErrorFunc("Quick Look Unavailable", QuickLookRequirementNote);
             return;
         }
-        await SaveAndRunAsync("-ql");
+        await OneRunAsync(() => SaveAndRunAsync("-ql"));
     }
+
+    internal bool IsRunActive => IsExoticRunning || _runStarted;
 
     private string[] FormFolders() =>
         [Observation.FitsDir, Observation.DarksDir, Observation.FlatsDir, Observation.BiasDir, Observation.SaveDir];
@@ -1491,13 +1525,30 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         bool Uses(params string?[] dirs) => dirs.Where(d => !string.IsNullOrWhiteSpace(d)).Select(d => ArchiveService.FullPath(d!))
             .Any(d => ArchiveService.SamePlace(folder, d, orIn: true) || ArchiveService.SamePlace(d, folder, orIn: true));
-        return IsExoticRunning && Uses(_runFolders ?? FormFolders()) ? "EXOTIC" : Uses(PlateSolveService.WorkingIn) ? "a plate solve" : null;
+        return IsRunActive && Uses(_runFolders ?? FormFolders()) ? "EXOTIC" : Uses(PlateSolveService.WorkingIn) ? "a plate solve" : null;
+    }
+
+    /// <summary>True, and the user is told why, when something can't be done because EXOTIC is running.</summary>
+    private async Task<bool> MustWaitForRunAsync(string why)
+    {
+        if (!IsRunActive) return false;
+        if (ShowInfoFunc is not null) await ShowInfoFunc("EXOTIC Is Running", why);
+        return true;
+    }
+
+    /// <summary>Runs one thing that starts EXOTIC, unless another is on, and leaves the user's
+    /// folders as they were.</summary>
+    private async Task OneRunAsync(Func<Task> run)
+    {
+        if (IsRunActive) return;
+        _runStarted = true;
+        _runFolders = null;
+        try { await run(); }
+        finally { PutBackAfterRun(); _runStarted = false; }
     }
 
     private async Task SaveAndRunAsync(string mode)
     {
-        if (IsExoticRunning) return;
-
         if (Observation.FitsDirNeedsHeaderRead)
         {
             if (_isAutomationRunning)
@@ -1513,6 +1564,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         // The user can choose another folder during the debayering, or while Python is asked.
+        // The same holds while the archive is asked about a candidate.
         var clickedFolder = Observation.FitsDir;
         async Task<bool> IsAnotherNightAsync()
         {
@@ -1547,6 +1599,30 @@ public partial class MainWindowViewModel : ViewModelBase
         // Switch to Results tab immediately so the user lands there for validation messages and the live log
         SelectTabFunc?.Invoke(3);
 
+        // Resolve the ACTIVE environment's EXOTIC runtime ONCE, here, fresh for every run —
+        // and reuse this exact same resolution for the actual EXOTIC launch below. This used
+        // to be two independent lookups (a quick direct check here for the version, versus
+        // ExoticRuntimeService.ResolveAsync's own multi-tier fallback chain inside
+        // LaunchExoticAsync) that could genuinely disagree — the fallback chain can land on a
+        // different install than a plain direct check does, so the version used to name the
+        // Results folder wasn't guaranteed to be the version that actually ran. Resolving once
+        // and passing the result through removes that possibility entirely, and also fixes the
+        // older bug where the version was only probed once per session and went stale after
+        // switching between Stable and Pre-release environments.
+        var activeEnvForVersion  = _cfg.ExoticEnvironments.FirstOrDefault(e => e.Name == _cfg.ActiveEnvironmentName);
+        var pythonPathForVersion = !string.IsNullOrWhiteSpace(activeEnvForVersion?.PythonExePath)
+            ? activeEnvForVersion.PythonExePath
+            : _cfg.PythonExePath;
+        var resolvedRuntime = await ExoticRuntimeService.ResolveAsync(
+            pythonPathForVersion, _cfg.ExoticExePath, CancellationToken.None);
+        if (resolvedRuntime?.Version is not null)
+        {
+            _detectedExoticVersion = resolvedRuntime.Version;
+            Results.ExoticVersion  = $"EXOTIC {resolvedRuntime.Version}";
+        }
+
+        var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(resolvedRuntime?.Version);
+
         if (await IsAnotherNightAsync()) return;
 
         // ── Validate all required fields before writing inits.json ───────────────
@@ -1567,6 +1643,12 @@ public partial class MainWindowViewModel : ViewModelBase
             else if (!NumericParseService.TryParse(value, out _))
                 missing.AppendLine($"  • {label}  (\"{value}\" is not a valid number)");
         }
+        void Wrong(string label, string why) => missing.AppendLine($"  • {label}  ({why})");
+
+        // As in BuildInits: spaces can separate degrees, minutes and seconds. An apostrophe
+        // isn't a thousands separator here, even though NumericParseService would drop it.
+        static string SiteValue(string value) => value.Contains('\'') ? "" :
+            InitsReader.SiteDegrees(value.Replace('\u00A0', ' ').Replace('\u202F', ' '));
 
         var ob = Observation;
         var et = EquipmentTarget;
@@ -1575,8 +1657,22 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("FITS Files Directory",              ob.FitsDir);
         Require("Save Plots Directory",              ob.SaveDir);
         Require("Observation Date",                  ob.ObsDate);
-        RequireNumeric("Observatory Latitude",        ob.Latitude);
-        RequireNumeric("Observatory Longitude",       ob.Longitude);
+        var latitude  = SiteValue(ob.Latitude);
+        var longitude = SiteValue(ob.Longitude);
+        if (NumericParseService.TryParse(latitude, out var lat))
+        {
+            if (Math.Abs(lat) > 90) Wrong("Observatory Latitude", $"{ob.Latitude.Trim()} is outside -90 to +90");
+        }
+        else if (string.IsNullOrWhiteSpace(ob.Latitude)) Require("Observatory Latitude", ob.Latitude);
+        else Wrong("Observatory Latitude", $"\"{ob.Latitude}\" is not a valid number");
+        if (NumericParseService.TryParse(longitude, out var lon))
+        {
+            if (!InitsReader.HasSign(ob.Longitude))
+                Wrong("Observatory Longitude", $"{ob.Longitude.Trim()} needs its sign: + for east, - for west");
+            if (Math.Abs(lon) > 180) Wrong("Observatory Longitude", $"{ob.Longitude.Trim()} is outside -180 to +180: west is negative");
+        }
+        else if (string.IsNullOrWhiteSpace(ob.Longitude)) Require("Observatory Longitude", ob.Longitude);
+        else Wrong("Observatory Longitude", $"\"{ob.Longitude}\" is not a valid number");
 
         // Parameters tab
         Require("Camera Type",                       et.CameraType);
@@ -1584,7 +1680,7 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("Filter",                            et.Filter);
         RequireNumeric("Filter Min Wavelength (nm)",  et.FilterMin);
         RequireNumeric("Filter Max Wavelength (nm)",  et.FilterMax);
-        Require("Pixel Scale (arcsec/px)",           et.PixelScale);
+        RequireNumeric("Pixel Scale (arcsec/px)",     et.PixelScale);
         Require("Target Star X,Y  (select on Image Analysis tab)",        et.TargetXY);
         Require("Comparison Star(s) X,Y  (select on Image Analysis tab)", et.CompXY);
 
@@ -1595,24 +1691,32 @@ public partial class MainWindowViewModel : ViewModelBase
         Require("Host Star Name",                    et.HostStarName);
         RequireNumeric("Orbital Period",              et.OrbitalPeriod);
         RequireNumeric("Mid-Transit Time",            et.MidTransitTime);
+        if (!prerelease && !InitsReader.IsBjdTdb(et.MidTransitTimeStandard))
+            Wrong("Mid-Transit Time", $"it is in {et.MidTransitTimeStandard}, and EXOTIC 4.3.1 takes every time for BJD_TDB: enter it in BJD_TDB, or use the pre-release");
         // EXOTIC's NextAstro candidate auto-fill (Advanced: Ask / On) supplies these for a
         // candidate when they're blank, so they may be left empty then; EXOTIC asks (Ask) or
         // fills them (On). With Off they're required as before. A value that IS typed must
         // still be a number. Period, mid-transit time, host name and RA/Dec stay required:
         // NextAstro can't supply them.
-        bool estimatorFills = !string.Equals(_cfg.NextAstroCandidateEstimator, "Off", StringComparison.OrdinalIgnoreCase);
+        // A blank metallicity becomes 0. For a confirmed planet
+        // EXOTIC can supply Teff and log g only: without Rp/Rs it crashes, without a/Rs it stops,
+        // and a blank inclination becomes 0.
+        // EXOTIC 4.3.1 doesn't fill in anything.
+        bool estimatorFills = prerelease && !string.Equals(_cfg.NextAstroCandidateEstimator, "Off", StringComparison.OrdinalIgnoreCase);
+        bool planetFilled   = estimatorFills && new[] { et.RpRs, et.ARs, et.Inclination }.Any(string.IsNullOrWhiteSpace) &&
+            await et.IsCandidateAsync(planet => AppendLog($"Asking the NASA Exoplanet Archive whether {planet} is a confirmed planet…\n"));
         var leftForNextAstro = new List<string>();
-        void RequireNumericUnlessFilled(string label, string value)
+        void RequireNumericUnlessFilled(string label, string value, bool filled)
         {
-            if (estimatorFills && string.IsNullOrWhiteSpace(value)) { leftForNextAstro.Add(label); return; }
+            if (filled && string.IsNullOrWhiteSpace(value)) { leftForNextAstro.Add(label); return; }
             RequireNumeric(label, value);
         }
-        RequireNumericUnlessFilled("Rp/Rs",                       et.RpRs);
-        RequireNumericUnlessFilled("a/Rs",                        et.ARs);
-        RequireNumericUnlessFilled("Orbital Inclination",         et.Inclination);
-        RequireNumericUnlessFilled("Star Effective Temperature (Teff)", et.Teff);
-        RequireNumericUnlessFilled("Star Metallicity",            et.Metallicity);
-        RequireNumericUnlessFilled("Star Surface Gravity (log g)", et.Logg);
+        RequireNumericUnlessFilled("Rp/Rs",                       et.RpRs,        planetFilled);
+        RequireNumericUnlessFilled("a/Rs",                        et.ARs,         planetFilled);
+        RequireNumericUnlessFilled("Orbital Inclination",         et.Inclination, planetFilled);
+        RequireNumericUnlessFilled("Star Effective Temperature (Teff)", et.Teff,  estimatorFills);
+        RequireNumericUnlessFilled("Star Metallicity",            et.Metallicity, estimatorFills);
+        RequireNumericUnlessFilled("Star Surface Gravity (log g)", et.Logg,       estimatorFills);
 
         if (missing.Length == 0 && leftForNextAstro.Count > 0)
             SessionLogService.Write($"[Run] Left blank for EXOTIC's NextAstro candidate auto-fill " +
@@ -1629,11 +1733,12 @@ public partial class MainWindowViewModel : ViewModelBase
             }
             if (ShowErrorFunc is not null)
                 await ShowErrorFunc("Cannot Run EXOTIC",
-                    "The following required fields are empty:\n\n" + missing.ToString().TrimEnd() +
-                    "\n\nTip: Read FITS Header (Parameters tab) populates observation data and triggers a plate solve. Fetch from NEA populates planet and stellar parameters." +
+                    "These required fields are empty or need a correction:\n\n" + missing.ToString().TrimEnd() +
+                    "\n\nTip: Read FITS Header (Parameters tab) populates observation data and triggers a plate solve. Fetch from NEA populates planet and stellar parameters; " +
+                    "a value the archive doesn't have must come from the planet's discovery paper." +
                     (estimatorFills
                         ? "\n\nFor a candidate not in the archive, Rp/Rs, a/Rs, inclination, Teff, metallicity and log g may be left blank: EXOTIC's NextAstro candidate auto-fill supplies them. The period and mid-transit time must be entered."
-                        : "\n\nFor a candidate not in the archive, set NextAstro candidate auto-fill (Advanced settings) to Ask or On to let EXOTIC supply Rp/Rs, a/Rs, inclination, Teff, metallicity and log g."));
+                        : "\n\nFor a candidate not in the archive, the EXOTIC 4.3.2 pre-release can supply Rp/Rs, a/Rs, inclination, Teff, metallicity and log g: set NextAstro candidate auto-fill (Advanced settings) to Ask or On."));
             return;
         }
 
@@ -1644,7 +1749,7 @@ public partial class MainWindowViewModel : ViewModelBase
             SessionLogService.Write($"[Run] Validation failed — suspicious Rp/Rs = {rprsCheck:G6} (expected 0.01–0.35)");
             if (_isAutomationRunning)
             {
-                SessionLogService.Write($"[Automation] Aborted — suspicious Rp/Rs value: {rprsCheck:G6}");
+                AbortAutomation($"suspicious Rp/Rs value: {rprsCheck:G6}");
                 return;
             }
             if (ShowErrorFunc is not null)
@@ -1679,30 +1784,6 @@ public partial class MainWindowViewModel : ViewModelBase
             }
         }
 
-        // Resolve the ACTIVE environment's EXOTIC runtime ONCE, here, fresh for every run —
-        // and reuse this exact same resolution for the actual EXOTIC launch below. This used
-        // to be two independent lookups (a quick direct check here for the version, versus
-        // ExoticRuntimeService.ResolveAsync's own multi-tier fallback chain inside
-        // LaunchExoticAsync) that could genuinely disagree — the fallback chain can land on a
-        // different install than a plain direct check does, so the version used to name the
-        // Results folder wasn't guaranteed to be the version that actually ran. Resolving once
-        // and passing the result through removes that possibility entirely, and also fixes the
-        // older bug where the version was only probed once per session and went stale after
-        // switching between Stable and Pre-release environments.
-        var activeEnvForVersion  = _cfg.ExoticEnvironments.FirstOrDefault(e => e.Name == _cfg.ActiveEnvironmentName);
-        var pythonPathForVersion = !string.IsNullOrWhiteSpace(activeEnvForVersion?.PythonExePath)
-            ? activeEnvForVersion.PythonExePath
-            : _cfg.PythonExePath;
-        var resolvedRuntime = await ExoticRuntimeService.ResolveAsync(
-            pythonPathForVersion, _cfg.ExoticExePath, CancellationToken.None);
-        if (resolvedRuntime?.Version is not null)
-        {
-            _detectedExoticVersion = resolvedRuntime.Version;
-            Results.ExoticVersion  = $"EXOTIC {resolvedRuntime.Version}";
-        }
-
-        if (await IsAnotherNightAsync()) return;
-
         // ── Confirm excluded frames with the user ─────────────────────────────
         // (Asked before inits.json is written, so the EXOTIC-debayer staging below never
         // happens for a run the user then cancels here.)
@@ -1732,13 +1813,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 ob.FitsDir, ob.DarksDir, ob.FlatsDir, ob.BiasDir, excludedPaths);
             if (FrameAnalysis.ScanStatus.StartsWith("⟳  Preparing")) FrameAnalysis.ScanStatus = scanStatus;
             bool isChanged     = BuildInits().ToJsonString() != settings;   // copying the frames takes a while
-            if (isChanged || !Observation.IsStillAbout(clickedFolder))
-            {
-                ExoticDebayerService.Cleanup(plan);
-                await TellNotStartedAsync();
-                return;
-            }
-            _exoticDebayerPlan = plan;
+            _exoticDebayerPlan = plan;   // for OneRunAsync, which removes the copies
+            if (isChanged) { await TellNotStartedAsync(); return; }
             SessionLogService.Write(plan is not null
                 ? $"[Debayer/EXOTIC] EXOTIC will calibrate the raw frames and debayer them (pattern {plan.Pattern}, green). Staged lights: {plan.StagedLightsDir}"
                 : $"[Debayer/EXOTIC] Using TransitLab's debayered frames for this run instead — {reason}.");
@@ -1757,13 +1833,7 @@ public partial class MainWindowViewModel : ViewModelBase
         if (!string.IsNullOrWhiteSpace(baseSaveDir))
         {
             runSaveDir = Path.Combine(baseSaveDir, BuildRunResultsDirName(baseSaveDir));
-            try { Directory.CreateDirectory(runSaveDir); }
-            catch
-            {
-                ExoticDebayerService.Cleanup(_exoticDebayerPlan);
-                _exoticDebayerPlan = null;
-                throw;
-            }
+            if (!await MakeResultsFolderAsync(runSaveDir, "Choose another Save Plots Directory on the Data tab.")) return;
             ob.SaveDir = runSaveDir;
             _saveDirs  = (originalSaveDir, runSaveDir);
         }
@@ -1792,22 +1862,11 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         finally
         {
-            // ── Remove the staged raw lights (Debayer with EXOTIC) ────────────
-            ExoticDebayerService.Cleanup(_exoticDebayerPlan);
-            _exoticDebayerPlan = null;
-
-            // ── Restore excluded files after EXOTIC finishes ──────────────────
-            if (_activeExclSession is not null)
-            {
-                ExclusionService.RestoreSession(_activeExclSession);
+            if (PutBackAfterRun())
                 FrameAnalysis.ScanStatus = $"✓  Excluded files restored to {Path.GetFileName(fitsDir)}";
-                _activeExclSession = null;
-            }
 
             // ── Scan the run's own output subfolder after EXOTIC finishes ─────
             var saveDir = runSaveDir;
-            ob.SaveDir = OwnSaveDir;
-            _saveDirs  = null;
             if (!string.IsNullOrEmpty(saveDir))
             {
                 FixAavsoSecondaryObscodes(saveDir);
@@ -1837,6 +1896,43 @@ public partial class MainWindowViewModel : ViewModelBase
 
     /// <summary>The user's own Save Plots folder, also while a run has its results folder in that field.</summary>
     private string OwnSaveDir => _saveDirs is { } dirs && Observation.SaveDir == dirs.Run ? dirs.Own : Observation.SaveDir;
+
+    /// <summary>Makes the folder for a run's results. When that isn't possible (a drive that isn't
+    /// connected, or a folder of another computer from an inits file), a message says so and the run
+    /// isn't started.</summary>
+    private async Task<bool> MakeResultsFolderAsync(string folder, string whatToDo)
+    {
+        try { Directory.CreateDirectory(folder); return true; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            var why = $"the results folder {folder} can't be made: {ex.Message}";
+            if (_isAutomationRunning) { AbortAutomation(why); return false; }
+            SessionLogService.Write("[Run] Aborted — " + why);
+            if (ShowErrorFunc is not null)
+                await ShowErrorFunc("Cannot Run EXOTIC", $"The folder for the results can't be made:\n{folder}\n\n{ex.Message}\n\n{whatToDo}");
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Undoes what a run changed for its own duration: the staged raw lights, the excluded frames
+    /// moved aside, and the Save Plots folder. Returns true if excluded frames were put back.
+    /// </summary>
+    private bool PutBackAfterRun()
+    {
+        // ── Remove the staged raw lights (Debayer with EXOTIC) ────────────
+        ExoticDebayerService.Cleanup(_exoticDebayerPlan);
+        _exoticDebayerPlan = null;
+
+        // ── Restore excluded files after EXOTIC finishes ──────────────────
+        var hadExcluded = _activeExclSession is not null;
+        if (_activeExclSession is not null) ExclusionService.RestoreSession(_activeExclSession);
+        _activeExclSession = null;
+
+        Observation.SaveDir = OwnSaveDir;
+        _saveDirs = null;
+        return hadExcluded;
+    }
 
     // ── AAVSO output post-processing ──────────────────────────────────────────
 
@@ -1896,6 +1992,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// Diagnostics\EXOTIC_RunLog_*.log (the Pre-release build's separate, distinct convention —
     /// Stable never writes here and Pre-release never writes exotic.log). Returns null if neither
     /// exists, e.g. the process never got far enough to create either.
+    /// A Quick Look has its Diagnostics folder inside QuickLook\, hence the recursive search.
     /// </summary>
     private static string? FindExoticErrorLogPath(string dir)
     {
@@ -1904,9 +2001,7 @@ public partial class MainWindowViewModel : ViewModelBase
             var exoticLog = Path.Combine(dir, "exotic.log");
             if (File.Exists(exoticLog)) return exoticLog;
 
-            var diagDir = Path.Combine(dir, "Diagnostics");
-            if (!Directory.Exists(diagDir)) return null;
-            return Directory.GetFiles(diagDir, "EXOTIC_RunLog_*.log")
+            return Directory.GetFiles(dir, "EXOTIC_RunLog_*.log", SearchOption.AllDirectories)
                 .OrderByDescending(File.GetLastWriteTime)
                 .FirstOrDefault();
         }
@@ -1920,23 +2015,28 @@ public partial class MainWindowViewModel : ViewModelBase
     /// traceback's own final "SomeException: message" line (matched separately since a raw
     /// traceback line has no "Error:"-prefixed log_info wrapper at all — it's Python's own
     /// unformatted output appended straight to the log).
+    /// The message can be absent, as in "MemoryError". EXOTIC 4.3.1's log also holds what numba
+    /// and others write, code with "ValueError:" in it included, so only a message that starts
+    /// with "Error:" counts outside a traceback.
     /// </summary>
     private static string? TryReadLastErrorFromLog(string logPath)
     {
+        const string entry = @"^(\d{4}-\d{2}-\d{2}T.*?\] +\w+ +\S+ - |[A-Z]+:[\w.]+:)";
         try
         {
             var lines = File.ReadAllLines(logPath);
+            // The first line after a traceback's header that isn't indented names the exception.
+            var traceback = Array.FindLastIndex(lines, l => l.StartsWith("Traceback (most recent call last)", StringComparison.Ordinal));
+            var exception = traceback < 0 ? -1 : Array.FindIndex(lines, traceback + 1, l => l.Length > 0 && !char.IsWhiteSpace(l[0]));
             for (int i = lines.Length - 1; i >= 0; i--)
             {
-                var trimmed  = lines[i].TrimStart();
-                var excMatch = System.Text.RegularExpressions.Regex.Match(trimmed, @"^[A-Za-z_][\w.]*(Error|Exception):\s");
-                var idx      = lines[i].IndexOf("Error:", StringComparison.Ordinal);
-                if (!excMatch.Success && idx < 0) continue;
+                var msg = Regex.Replace(lines[i], entry, "").Trim();
+                msg = Regex.Replace(msg, @"^\[\d\d:\d\d\] ", "");
+                if (i != exception && !msg.StartsWith("Error:", StringComparison.Ordinal)) continue;
 
-                var msg = excMatch.Success ? trimmed : lines[i][idx..].Trim();
                 // The message can continue as plain indented text on following lines
                 // (no further "timestamp [thread] LEVEL" prefix) — fold those in too.
-                for (int j = i + 1; j < lines.Length && !System.Text.RegularExpressions.Regex.IsMatch(lines[j], @"^\d{4}-\d{2}-\d{2}T"); j++)
+                for (int j = i + 1; j < lines.Length && !Regex.IsMatch(lines[j], entry); j++)
                     msg += " " + lines[j].Trim();
                 return msg;
             }
@@ -2081,21 +2181,37 @@ public partial class MainWindowViewModel : ViewModelBase
         return (new FieldScanService.Options(ob.FitsDir, ob.SaveDir, FrameAnalysis.GetExcludedPaths(), ra, dec), null);
     }
 
-    private static void QuarantineCalibrationMasters(string fitsDir)
+    // Only a pre-release run on these lights that finished with a result replaces the kept set.
+    // Even an empty set counts. Until there is one, Field Scan can still use the masters
+    // moved aside before a run or after a failed or cancelled one.
+    private static void QuarantineCalibrationMasters(string fitsDir, bool keep, params string[] readyMade)
     {
-        try
+        IEnumerable<string> Masters(string dir) => Directory.Exists(dir)
+            ? Directory.GetFiles(dir).Where(f => FrameAnalysisViewModel.IsExoticMasterName(Path.GetFileName(f))) : [];
+        void MoveMasters(string from, string to)
         {
-            if (string.IsNullOrWhiteSpace(fitsDir) || !Directory.Exists(fitsDir)) return;
-            string? quarantine = null;
-            foreach (var file in Directory.EnumerateFiles(fitsDir))
+            foreach (var file in Masters(from).Except(readyMade.Select(Path.GetFullPath), StringComparer.OrdinalIgnoreCase))
             {
                 var name = Path.GetFileName(file);
-                if (!FrameAnalysisViewModel.IsExoticMasterName(name)) continue;
-                quarantine ??= Directory.CreateDirectory(Path.Combine(fitsDir, "_exotic_masters")).FullName;
-                var dst = Path.Combine(quarantine, name);
-                if (File.Exists(dst)) File.Delete(dst);
-                File.Move(file, dst);
-                SessionLogService.Write($"[Run] Moved a stray calibration master out of the lights folder so EXOTIC won't read it as a science frame: {name} -> _exotic_masters\\");
+                Directory.CreateDirectory(to);
+                File.Move(file, Path.Combine(to, name), overwrite: true);
+                SessionLogService.Write($"[Run] Moved a calibration master: {file} -> {to}");
+            }
+        }
+        try
+        {
+            if (string.IsNullOrWhiteSpace(fitsDir)) return;
+            var quarantine = Path.GetFullPath(Path.Combine(fitsDir, "_exotic_masters"));
+            var earlier    = quarantine + " - earlier runs";
+            if (!keep) { MoveMasters(fitsDir, earlier); return; }
+
+            Directory.CreateDirectory(quarantine);
+            MoveMasters(quarantine, earlier);
+            MoveMasters(fitsDir, quarantine);
+            foreach (var file in readyMade)
+            {
+                var kept = Path.Combine(quarantine, Path.GetFileName(file));
+                if (!File.Exists(kept)) File.Copy(file, kept);
             }
         }
         catch (Exception ex)
@@ -2104,13 +2220,23 @@ public partial class MainWindowViewModel : ViewModelBase
         }
     }
 
+    private bool AbortUnattendedRun()
+    {
+        if (!_isAutomationRunning) return false;
+        AbortAutomation("EXOTIC runtime could not be resolved automatically.");
+        _exoticCts = null;
+        return true;
+    }
+
     private async Task LaunchExoticAsync(string initsPath, bool isRetry = false, string mode = "-red",
         ExoticRuntime? preResolvedRuntime = null)
     {
         _exoticCts = new CancellationTokenSource();
 
         // Keep EXOTIC-written calibration masters from being re-read as science frames (see helper).
-        QuarantineCalibrationMasters(Observation.FitsDir);
+        // A re-fit of a report reads no frames and writes no masters.
+        var fitsDir = mode == "-pre" ? "" : Observation.FitsDir;
+        QuarantineCalibrationMasters(fitsDir, keep: false);
 
         // If the caller already resolved the runtime (e.g. SaveAndRunAsync, so the EXOTIC
         // version used for the Results-folder name is guaranteed to be the same one that
@@ -2137,12 +2263,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         if (runtime is null)
         {
-            if (_isAutomationRunning)
-            {
-                SessionLogService.Write("[Automation] Aborted — EXOTIC runtime could not be resolved automatically.");
-                _exoticCts = null;
-                return;
-            }
+            if (AbortUnattendedRun()) return;
             if (BrowseExoticFunc is not null)
             {
                 var selectedPath = await BrowseExoticFunc("Locate python.exe or exotic.exe for the EXOTIC environment");
@@ -2204,6 +2325,10 @@ public partial class MainWindowViewModel : ViewModelBase
         _sawLdtkTracebackFrame      = false;
         _exoticInputXY = _exoticCalculatedXY = null;
         _ldtkNetworkFailureDetected = false;
+        _readyMasters               = [];
+        var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(runtime.Version);
+        var producedRealOutput = false;
+        var secondTry  = false;
 
         var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -2217,9 +2342,16 @@ public partial class MainWindowViewModel : ViewModelBase
         var log = new StringBuilder();
 
         AppendLog($"▶  {runtime.PythonExePath} -u -m exotic.exotic {mode} \"{initsPath}\"\n\n");
+        if (mode != "-pre")
+            foreach (var (kind, dir) in new[] { ("darks", Observation.DarksDir), ("flats", Observation.FlatsDir), ("bias frames", Observation.BiasDir) })
+                if (!string.IsNullOrWhiteSpace(dir) && !DebayerService.HasCalibrationFrames(dir, prerelease))
+                    AppendLog($"⚠  This run uses no {kind}: {(!prerelease && File.Exists(dir) ? "EXOTIC 4.3.1 takes a folder, not the file" : "there are no FITS files in")} {dir}\n\n");
 
         try
         {
+            await ExoticInstallService.CompleteLdtkServerFileListAsync(
+                runtime.PythonExePath, new Progress<string>(msg => AppendLog(msg + "\n")), _exoticCts.Token);
+
             var psi = new ProcessStartInfo
             {
                 FileName               = runtime.PythonExePath,
@@ -2232,13 +2364,14 @@ public partial class MainWindowViewModel : ViewModelBase
                 CreateNoWindow         = true,
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding  = Encoding.UTF8,
+                StandardInputEncoding  = new UTF8Encoding(false),   // PYTHONIOENCODING below covers all three
             };
 
             // Advanced switches (Settings → Advanced) — all four only exist in the EXOTIC
             // 4.3.2 pre-release dev build; Stable errors on an unrecognized argument, so these
             // are only appended when the runtime actually resolved to that build, regardless
             // of whether the toggle happens to be on.
-            if (runtime.Version?.StartsWith("4.3.2.dev", StringComparison.OrdinalIgnoreCase) == true)
+            if (prerelease)
             {
                 if (_cfg.NonInteractiveRun)
                     psi.ArgumentList.Add("--non-interactive-run");
@@ -2269,11 +2402,18 @@ public partial class MainWindowViewModel : ViewModelBase
             proc.Start();
 
             // Stderr: simple background thread
+            // EXOTIC 4.3.1 leaves an error that ends it to Python, which prints it here and
+            // nowhere else: the first line after the traceback that isn't indented.
+            string? crash = null;
             var stderrTask = Task.Run(() =>
             {
                 string? line;
+                bool inTraceback = false, ignored = false;
                 while ((line = proc.StandardError.ReadLine()) is not null)
                 {
+                    if (line.StartsWith("Traceback (most recent call last)", StringComparison.Ordinal)) inTraceback = !ignored;
+                    else if (inTraceback && line.Length > 0 && !char.IsWhiteSpace(line[0])) { crash = line.Trim(); inTraceback = false; }
+                    ignored = line.StartsWith("Exception ignored", StringComparison.Ordinal);
                     CheckCoordinateMismatch(line);
                     CheckLdtkCorruption(line);
                     AppendLog(line + "\n");
@@ -2283,17 +2423,25 @@ public partial class MainWindowViewModel : ViewModelBase
             // Stdout: interactive — surfaces EXOTIC prompts to the user in the Results tab
             await ReadStdoutInteractiveAsync(proc, _exoticCts.Token);
 
+            if (_exoticCts.IsCancellationRequested)
+            {
+                await Task.Run(() => proc.WaitForExit(15_000));   // CancelExotic is ending it
+                throw new OperationCanceledException();
+            }
             await stderrTask;
             await Task.Run(() => proc.WaitForExit());
 
             var rc              = proc.ExitCode;
-            var producedRealOutput = rc != 0 || HasRealExoticOutput(psi.WorkingDirectory);
+            var succeeded       = rc == 0;
+            secondTry           = !succeeded && _ldtkNetworkFailureDetected && !isRetry;
+            producedRealOutput  = succeeded && HasRealExoticOutput(psi.WorkingDirectory);
             var errorLogPath    = FindExoticErrorLogPath(psi.WorkingDirectory);
+            var logged          = errorLogPath is not null ? TryReadLastErrorFromLog(errorLogPath) : null;
+            var reason          = succeeded || prerelease ? logged ?? crash : crash ?? logged;
 
             if (rc == 0 && !producedRealOutput)
             {
                 AppendLog("\n⚠  EXOTIC exited normally, but produced no report, light curve, or fitted parameters.\n");
-                var reason = errorLogPath is not null ? TryReadLastErrorFromLog(errorLogPath) : null;
                 AppendLog(reason is not null
                     ? $"   Likely cause (from EXOTIC's own run log): {reason}\n"
                     : "   Check that run's Diagnostics folder for EXOTIC's own run log — it may explain why nothing was produced.\n");
@@ -2305,12 +2453,9 @@ public partial class MainWindowViewModel : ViewModelBase
                     : $"\n✗  EXOTIC exited with code {rc}.\n");
             }
             if (rc != 0 && errorLogPath is not null)
-            {
                 AppendLog($"   Detailed error log: {errorLogPath}\n");
-                var reason = TryReadLastErrorFromLog(errorLogPath);
-                if (reason is not null)
-                    AppendLog($"   Likely cause: {reason}\n");
-            }
+            if (rc != 0 && reason is not null)
+                AppendLog($"   Likely cause: {reason}\n");
         }
         catch (OperationCanceledException)
         {
@@ -2319,25 +2464,31 @@ public partial class MainWindowViewModel : ViewModelBase
         finally
         {
             var runTime = StopRunTimer();
-            QuarantineCalibrationMasters(Observation.FitsDir);
+            // (EXOTIC 4.3.1 writes no masters, and the ones of a run on staged raw frames don't fit the lights.)
+            QuarantineCalibrationMasters(fitsDir, producedRealOutput && prerelease && _exoticDebayerPlan is null, [.. _readyMasters]);
             AppendLog($"\n⏱  Run time: {FormatElapsed(runTime)}\n");
             SessionLogService.Write($"[Run] Run time: {FormatElapsed(runTime)}");
             _exoticProcess   = null;
-            IsExoticRunning         = false;
-            Results.IsExoticRunning = false;
-            ExoticStatusText        = "";
-            Results.ExoticStatusText = "";
+            if (!secondTry) SetExoticIdle();
         }
 
-        if (_ldtkNetworkFailureDetected && !isRetry)
+        // The second try is still this run: Cancel has to work while its files download, and nothing else may start.
+        if (secondTry)
         {
-            var fetched = await TryFetchLdtkFallbackForCurrentTargetAsync();
-            if (fetched)
+            ExoticStatusText = Results.ExoticStatusText = "Fetching limb-darkening data…";
+            if (await TryFetchLdtkFallbackForCurrentTargetAsync(runtime.PythonExePath, _exoticCts.Token))
             {
                 AppendLog("\n🔁  Retrying EXOTIC now that the required limb-darkening data has been fetched via HTTPS…\n");
-                await LaunchExoticAsync(initsPath, isRetry: true, mode: mode);
+                await LaunchExoticAsync(initsPath, isRetry: true, mode: mode, preResolvedRuntime: runtime);
             }
+            else SetExoticIdle();
         }
+    }
+
+    private void SetExoticIdle()
+    {
+        IsExoticRunning  = Results.IsExoticRunning  = false;
+        ExoticStatusText = Results.ExoticStatusText = "";
     }
 
     /// <summary>
@@ -2346,19 +2497,19 @@ public partial class MainWindowViewModel : ViewModelBase
     /// — e.g. a firewall blocking passive-mode FTP data connections. Used to automatically
     /// recover from that failure and retry the run once, without a full ~2 GB download.
     /// </summary>
-    private async Task<bool> TryFetchLdtkFallbackForCurrentTargetAsync()
+    private async Task<bool> TryFetchLdtkFallbackForCurrentTargetAsync(string pythonExe, CancellationToken ct)
     {
         try
         {
-            double.TryParse(EquipmentTarget.Teff, out var teff);
-            double.TryParse(EquipmentTarget.TeffPlus, out var teffPlus);
-            double.TryParse(EquipmentTarget.TeffMinus, out var teffMinus);
-            double.TryParse(EquipmentTarget.Logg, out var logg);
-            double.TryParse(EquipmentTarget.LoggPlus, out var loggPlus);
-            double.TryParse(EquipmentTarget.LoggMinus, out var loggMinus);
-            double.TryParse(EquipmentTarget.Metallicity, out var z);
-            double.TryParse(EquipmentTarget.MetallicityPlus, out var zPlus);
-            double.TryParse(EquipmentTarget.MetallicityMinus, out var zMinus);
+            NumericParseService.TryParse(EquipmentTarget.Teff, out var teff);
+            NumericParseService.TryParse(EquipmentTarget.TeffPlus, out var teffPlus);
+            NumericParseService.TryParse(EquipmentTarget.TeffMinus, out var teffMinus);
+            NumericParseService.TryParse(EquipmentTarget.Logg, out var logg);
+            NumericParseService.TryParse(EquipmentTarget.LoggPlus, out var loggPlus);
+            NumericParseService.TryParse(EquipmentTarget.LoggMinus, out var loggMinus);
+            NumericParseService.TryParse(EquipmentTarget.Metallicity, out var z);
+            NumericParseService.TryParse(EquipmentTarget.MetallicityPlus, out var zPlus);
+            NumericParseService.TryParse(EquipmentTarget.MetallicityMinus, out var zMinus);
 
             if (teff <= 0)
             {
@@ -2366,22 +2517,20 @@ public partial class MainWindowViewModel : ViewModelBase
                 return false;
             }
 
-            var python = await ExoticInstallService.FindPythonAsync();
-            if (python is null)
-            {
-                AppendLog("⚠  Python not found — cannot fetch ldtk fallback data automatically.\n");
-                return false;
-            }
-
             AppendLog("⟳  Fetching the required limb-darkening data via an HTTPS mirror…\n");
             var progress = new Progress<string>(msg => AppendLog(msg + "\n"));
             await ExoticInstallService.FetchLdtkFilesForTargetAsync(
-                python.ExePath,
+                pythonExe,
                 teff, Math.Max(teffPlus, teffMinus),
                 logg, Math.Max(loggPlus, loggMinus),
                 z, Math.Max(zPlus, zMinus),
-                progress);
+                progress, ct);
             return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            AppendLog("\n⏹  EXOTIC run cancelled.\n");
+            return false;
         }
         catch (Exception ex)
         {
@@ -2394,9 +2543,30 @@ public partial class MainWindowViewModel : ViewModelBase
     private void CancelExotic()
     {
         SessionLogService.Write("[Run] User cancelled EXOTIC run.");
-        try { _exoticProcess?.Kill(entireProcessTree: true); } catch { }
-        Results.CancelPrompt();
         _exoticCts?.Cancel();
+        Results.CancelPrompt();
+        Task.Run(StopExoticProcess);
+    }
+
+    /// <summary>Ends EXOTIC and every process it started.</summary>
+    private void StopExoticProcess()
+    {
+        if (_exoticProcess is not { } proc) return;
+        try
+        {
+            // A venv's python.exe only launches the real Python. Kill(entireProcessTree) ends that launcher
+            // first, which takes the real Python with it, and then finds no children to end: EXOTIC's worker
+            // processes would stay in memory. taskkill lists the whole tree before it ends anything.
+            if (OperatingSystem.IsWindows())
+            {
+                using var taskkill = Process.Start(new ProcessStartInfo(
+                    Path.Combine(Environment.SystemDirectory, "taskkill.exe"), $"/T /F /PID {proc.Id}")
+                    { UseShellExecute = false, CreateNoWindow = true });
+                taskkill?.WaitForExit(10_000);
+            }
+            if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+        }
+        catch { /* it ended by itself */ }
     }
 
     /// <summary>
@@ -2444,6 +2614,7 @@ public partial class MainWindowViewModel : ViewModelBase
             catch (OperationCanceledException)
             {
                 // 250 ms timeout — no chars arrived; check for a prompt
+                FlushSpinnerFrame();
                 if (buf.Length > 0)
                 {
                     var text = buf.ToString();
@@ -2494,20 +2665,11 @@ public partial class MainWindowViewModel : ViewModelBase
                             // No alternate extension needed — avoids re-entering calibration loop
                             response = "n";
                         }
-                        else if (stripped.Contains("directory path where Darks"))
-                        {
-                            response = Observation.DarksDir ?? "";
-                        }
-                        else if (stripped.Contains("directory path where Flats"))
-                        {
-                            response = Observation.FlatsDir ?? "";
-                        }
-                        else if (stripped.Contains("directory path where Bias"))
-                        {
-                            response = Observation.BiasDir ?? "";
-                        }
                         else
                         {
+                            // This includes "Enter the directory path where Darks files are located":
+                            // EXOTIC asks it only after turning down the folder it was given, so
+                            // sending the same folder again would go round in circles.
                             response = await Results.RequestPromptAsync(text);
                         }
 
@@ -2519,26 +2681,33 @@ public partial class MainWindowViewModel : ViewModelBase
                 continue;
             }
 
+            if (ch != '\n') FlushSpinnerFrame();
             buf.Append(ch);
             if (ch == '\n')
             {
                 var line = buf.ToString();
                 CheckCoordinateMismatch(line);
+                if (Regex.Match(line, @"Using existing master \w+ from (.+\.fits(?:\.fz)?); ", RegexOptions.IgnoreCase) is { Success: true } master)
+                    _readyMasters.Add(master.Groups[1].Value);
                 CheckLdtkCorruption(line);
                 AppendLog(line);
                 buf.Clear();
             }
-            else if (ch == '\r')
-            {
-                // Carriage return: EXOTIC spinner frame — update UI in place, no session log
-                var frame = buf.ToString().TrimEnd('\r');
-                if (!string.IsNullOrWhiteSpace(frame))
-                    UpdateSpinnerLine(frame);
-                buf.Clear();
-            }
+        }
+
+        // Carriage return on its own: EXOTIC spinner frame — update UI in place, no session log.
+        // Followed by a line feed it is how every line ends on Windows.
+        void FlushSpinnerFrame()
+        {
+            if (buf.Length == 0 || buf[^1] != '\r') return;
+            var frame = buf.ToString().TrimEnd('\r');
+            if (!string.IsNullOrWhiteSpace(frame))
+                UpdateSpinnerLine(frame);
+            buf.Clear();
         }
 
         // Flush any partial line that did not end with \n
+        FlushSpinnerFrame();
         if (buf.Length > 0) AppendLog(buf.ToString());
 
         try { proc.StandardInput.Close(); } catch { }
@@ -2624,7 +2793,8 @@ public partial class MainWindowViewModel : ViewModelBase
             _sawLdtkTracebackFrame = true;
         }
 
-        if (!_ldtkCorruptionAlerted && line.Contains("Empty or corrupt FITS file"))
+        // Without an ldtk frame before it, this is about one of the user's own images.
+        if (!_ldtkCorruptionAlerted && _sawLdtkTracebackFrame && line.Contains("Empty or corrupt FITS file"))
         {
             _ldtkCorruptionAlerted = true;
             if (ShowErrorFunc is not null)
@@ -2660,6 +2830,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     private void AppendLog(string text)
     {
+        text = ResultsViewModel.StripAnsi(text);
         foreach (var line in text.Split('\n'))
         {
             var trimmed = line.TrimEnd('\r');
@@ -2676,7 +2847,7 @@ public partial class MainWindowViewModel : ViewModelBase
     /// </summary>
     private void UpdateSpinnerLine(string text) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            Results.UpdateSpinnerLine(text));
+            Results.UpdateSpinnerLine(ResultsViewModel.StripAnsi(text)));
 
     private void RecordSession(string path)
     {
@@ -2735,6 +2906,12 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task ImportAavsoReport()
     {
         SessionLogService.Write("[Run] User clicked Import AAVSO Report");
+        if (await MustWaitForRunAsync("Importing a report starts EXOTIC too. Let this run finish or cancel it, then import the report.")) return;
+        await OneRunAsync(ImportAavsoReportAsync);
+    }
+
+    private async Task ImportAavsoReportAsync()
+    {
         if (OpenAavsoFilePickerFunc is null) return;
 
         var path = await OpenAavsoFilePickerFunc(
@@ -2772,7 +2949,7 @@ public partial class MainWindowViewModel : ViewModelBase
         var reimportDir = Path.Combine(
             Path.GetDirectoryName(path) ?? InitsDefaultPath(),
             $"pre_import_{DateTime.Now:yyyyMMdd_HHmmss}");
-        Directory.CreateDirectory(reimportDir);
+        if (!await MakeResultsFolderAsync(reimportDir, "The results go next to the report: copy it to a folder you can write to, then import it again.")) return;
         ob.SaveDir = reimportDir;
         _saveDirs  = (originalSaveDir, reimportDir);
 
@@ -2789,8 +2966,6 @@ public partial class MainWindowViewModel : ViewModelBase
         }
         finally
         {
-            ob.SaveDir = OwnSaveDir;
-            _saveDirs  = null;
             FixAavsoSecondaryObscodes(reimportDir);
             CreateWebObsCompatibleAidFile(reimportDir);
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -3032,6 +3207,7 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task ClearLdtkCache()
     {
         SessionLogService.Write("[Tools] User clicked Clear ldtk Cache");
+        if (await MustWaitForRunAsync("This run may be using the cache. Let it finish or cancel it, then clear the cache.")) return;
 
         if (ShowConfirmFunc is not null)
         {
