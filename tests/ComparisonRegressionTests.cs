@@ -915,6 +915,10 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
     void Cancel() => vmType.GetMethod("CancelExotic", fields)!.Invoke(mainVm, null);
     bool passed = false;
 
+    // LaunchExoticAsync goes on where it is pumped, in Finish, as on the app's UI thread. Otherwise the
+    // retry clears the log on a pool thread, while Finish may be adding lines to it.
+    var context = SynchronizationContext.Current;
+    SynchronizationContext.SetSynchronizationContext(new Avalonia.Threading.AvaloniaSynchronizationContext());
     try
     {
         var log = Run("talk", view =>
@@ -1397,6 +1401,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
     }
     finally
     {
+        SynchronizationContext.SetSynchronizationContext(context);
         sessionLog.SetValue(null, "");
         try { Directory.Delete(work, true); }
         catch (IOException) when (!passed) { }   // a worker holding a file mustn't hide the failed check
