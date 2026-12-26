@@ -1048,7 +1048,7 @@ public partial class MainWindowViewModel : ViewModelBase
         // Restore output file paths from the last session's SaveDir so the
         // Upload button is available without needing to re-run EXOTIC.
         if (!string.IsNullOrEmpty(cfg.LastUi.SaveDir) && Directory.Exists(cfg.LastUi.SaveDir))
-            Results.ScanOutputFiles(cfg.LastUi.SaveDir);
+            Results.ScanOutputFiles(ResultsViewModel.LatestReportRun(cfg.LastUi.SaveDir), false, cfg.LastUi.SaveDir);
     }
 
     public void SaveOnExit()
@@ -1875,7 +1875,7 @@ public partial class MainWindowViewModel : ViewModelBase
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
                     Results.LoadOutputImages(saveDir, EquipmentTarget.StellarVariabilityOnly);
-                    Results.ScanOutputFiles(saveDir);
+                    Results.ScanOutputFiles(saveDir, EquipmentTarget.StellarVariabilityOnly);
                 });
             }
         }
@@ -1980,8 +1980,8 @@ public partial class MainWindowViewModel : ViewModelBase
         {
             return Directory.Exists(dir) && (
                 Directory.GetFiles(dir, "AAVSO_*.txt", SearchOption.AllDirectories).Length > 0 ||
-                Directory.GetFiles(dir, "FinalParams_*.json", SearchOption.AllDirectories).Length > 0 ||
-                Directory.GetFiles(dir, "FinalLightCurve_*.png", SearchOption.AllDirectories).Length > 0);
+                ResultsViewModel.TargetFiles(dir, "FinalParams_*.json").Count > 0 ||
+                ResultsViewModel.TargetFiles(dir, "FinalLightCurve_*.png").Count > 0);
         }
         catch { return false; }
     }
@@ -2899,9 +2899,11 @@ public partial class MainWindowViewModel : ViewModelBase
     /// <summary>
     /// Re-fit an existing "AAVSO_&lt;planet&gt;_&lt;date&gt;.txt" Exoplanet Watch report via EXOTIC's
     /// -pre mode — no FITS files, comp star selection, or plate solve needed. The orbital solution
-    /// (period, Rp/Rs, a/Rs, inc, ecc, Tc) is recovered exactly from the file's own #PRIORS-XC /
-    /// #RESULTS-XC metadata; only stellar parameters (Teff/logg/FeH, needed solely for EXOTIC's own
-    /// limb-darkening recompute) come from a fresh NASA Exoplanet Archive query.
+    /// (period, Rp/Rs, a/Rs, inc, ecc, Tc) is recovered exactly from the file's own #PRIORS-XC and
+    /// #TIMING-XC metadata; only stellar parameters (Teff/logg/FeH, needed solely for EXOTIC's own
+    /// limb-darkening recompute) come from a fresh NASA Exoplanet Archive query, and so does the
+    /// published Tc for a report written before EXOTIC 4.3.2, which has only the night's own, or
+    /// for one whose Tc EXOTIC 4.3.1 can't use.
     /// </summary>
     [RelayCommand]
     private async Task ImportAavsoReport()
@@ -2972,7 +2974,7 @@ public partial class MainWindowViewModel : ViewModelBase
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 Results.LoadOutputImages(reimportDir, EquipmentTarget.StellarVariabilityOnly);
-                Results.ScanOutputFiles(reimportDir);
+                Results.ScanOutputFiles(reimportDir, EquipmentTarget.StellarVariabilityOnly);
             });
         }
     }
@@ -3018,7 +3020,8 @@ public partial class MainWindowViewModel : ViewModelBase
         static string? SU(double? v) => v is double d ? S(d) : null;
 
         // Override the fit-driving parameters with the file's own exact original values —
-        // NEA is only trusted above for stellar parameters, never for the orbital solution.
+        // NEA is only trusted above for stellar parameters, never for the orbital solution (but for
+        // the published Tc, when the file has none, or none EXOTIC 4.3.1 can use).
         et.OrbitalPeriod       = S(data.Period);
         et.OrbitalPeriodUnc    = SU(data.PeriodUnc) ?? "";
         et.RpRs                = S(data.RpRs);
@@ -3028,16 +3031,27 @@ public partial class MainWindowViewModel : ViewModelBase
         et.Inclination         = S(data.Inc);
         et.InclinationUnc      = SU(data.IncUnc) ?? "";
         et.Eccentricity        = S(data.Ecc);
-        et.MidTransitTime      = S(data.Tc);
-        et.MidTransitTimeUnc   = SU(data.TcUnc) ?? "";
+        // EXOTIC 4.3.1 doesn't know time standards, so it gets the time already converted. Without a
+        // conversion the archive's time stays, as for a report without one.
+        if (data.Tc is double tc && (IsPrereleaseActive ? tc : data.TcBjdTdb) is double usable)
+        {
+            et.SetMidTransitTime(IsPrereleaseActive || InitsReader.IsBjdTdb(data.TcStandard)
+                ? (S(tc), data.TcStandard, data.TcReference) : (S(usable), "", ""));
+            et.MidTransitTimeUnc = SU(data.TcUnc) ?? "";
+        }
+        else if (string.IsNullOrWhiteSpace(et.MidTransitTime))
+        {
+            // Neither the report nor the archive has a published time to use. With the night's own, the
+            // fit still runs, but its timing offset comes out as zero.
+            et.MidTransitTime    = S(data.FittedTc);
+            et.MidTransitTimeUnc = SU(data.FittedTcUnc) ?? "";
+        }
         et.HostStarName        = string.IsNullOrWhiteSpace(et.HostStarName) ? data.HostStarName : et.HostStarName;
 
-        et.Filter      = data.Filter;
+        et.SetFilter(data.Filter, SU(data.WlMin) ?? "", SU(data.WlMax) ?? "");
         et.CameraType  = data.Camera;
         et.Binning     = data.Binning;
         et.Notes       = data.Notes;
-        et.FilterMin   = SU(data.WlMin) ?? "";
-        et.FilterMax   = SU(data.WlMax) ?? "";
         ob.AavsoCode      = data.ObsCode;
         ob.SecondaryCode  = data.SecondaryObsCodes;
         et.RecordLoadedPlanet();
@@ -3053,21 +3067,17 @@ public partial class MainWindowViewModel : ViewModelBase
         // last-scanned report path still knows. Using Observation.SaveDir here silently found
         // nothing and never added a History row. Fall back to it only if the report path is
         // somehow unavailable.
-        var reportDir = !string.IsNullOrEmpty(Results.ReportFullPath)
-            ? Path.GetDirectoryName(Results.ReportFullPath)
-            : Observation.SaveDir;
+        var report    = Results.ReportFullPath;
+        var reportDir = !string.IsNullOrEmpty(report) ? Path.GetDirectoryName(report) : Observation.SaveDir;
         if (string.IsNullOrEmpty(reportDir)) return;
 
         // EXOTIC's dev keeps moving FinalParams_*.json to different subfolders between versions
         // (confirmed twice now: a bare run root, then an "AAVSO_Files"-sibling layout) — rather
-        // than chasing each new location by name, search the whole tree under the run's parent
-        // folder recursively. "Most recently written" (below) picks the right file even though
-        // this can also pick up FinalParams_*.json from older runs sitting in sibling folders.
-        var searchRoot = Path.GetDirectoryName(reportDir) ?? reportDir;
-        var candidates = Directory.Exists(searchRoot)
-            ? Directory.GetFiles(searchRoot, "FinalParams_*.json", SearchOption.AllDirectories)
-            : [];
-        if (candidates.Length == 0) return;
+        // than chasing each new location by name, search the report's whole run folder: the
+        // report's own folder, or the one its AAVSO_Files is in.
+        var runDir = Path.GetFileName(reportDir) == "AAVSO_Files" ? Path.GetDirectoryName(reportDir)! : reportDir;
+        var candidates = Directory.Exists(runDir) ? ResultsViewModel.TargetFiles(runDir, "FinalParams_*.json") : [];
+        if (candidates.Count == 0) return;
 
         var latest = candidates.OrderByDescending(File.GetLastWriteTime).First();
         try
@@ -3076,9 +3086,16 @@ public partial class MainWindowViewModel : ViewModelBase
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("FINAL PLANETARY PARAMETERS", out var pp)) return;
 
+            // Since October 2026 EXOTIC 4.3.2 writes the posterior interval under a parameter's own name
+            // ("0.1715 -0.0062/+0.0066") and the best fit with its adjusted uncertainty ("0.1730 +/- 0.0087")
+            // under that name plus a suffix, so the suffixed one is looked for first. For Rp/R* its AAVSO
+            // report has that uncertainty; for the mid-transit time and the inclination the report has the
+            // model fit's, and this is the larger of the two, with the red noise.
             static (string Val, string Unc) ParseVU(JsonElement el, string key)
             {
-                if (!el.TryGetProperty(key, out var v)) return ("", "");
+                bool hasAdjusted = el.TryGetProperty(key + " best-fit with adjusted uncertainty", out var v) &&
+                                   !string.IsNullOrWhiteSpace(v.ToString());
+                if (!hasAdjusted && !el.TryGetProperty(key, out v)) return ("", "");
                 var s   = v.ToString().Trim();
                 var idx = s.IndexOf("+/-");
                 if (idx < 0) return (s.Split(' ')[0], "");
@@ -3122,8 +3139,8 @@ public partial class MainWindowViewModel : ViewModelBase
             {
                 // Derive from depth percentage: depth% = (Rp/Rs)^2 * 100
                 rpRs = depthV; rpRsUnc = depthU;
-                if (double.TryParse(depthV, out var dv) &&
-                    double.TryParse(depthU, out var du) && dv > 0.1)
+                if (NumericParseService.TryParse(depthV, out var dv) &&
+                    NumericParseService.TryParse(depthU, out var du) && dv > 0.1)
                 {
                     rpRs    = (dv / 100.0).ToString("F6");
                     rpRsUnc = (du / 100.0).ToString("F6");
@@ -3131,13 +3148,21 @@ public partial class MainWindowViewModel : ViewModelBase
             }
 
             string snr = "";
-            if (double.TryParse(rpRs, out var rv) &&
-                double.TryParse(rpRsUnc, out var ru) && ru > 0)
+            if (NumericParseService.TryParse(rpRs, out var rv) &&
+                NumericParseService.TryParse(rpRsUnc, out var ru) && ru > 0)
                 snr = (rv / ru).ToString("F1");
 
+            var planet  = EquipmentTarget.PlanetName.Trim();
             var obsDate = Observation.ObsDate;
+            // The form can hold another target by now, or nothing after a restart; the report can't.
+            if (File.Exists(report))
+            {
+                var header = AavsoReportImportService.ReadHeader(report);
+                if (header.GetValueOrDefault("EXOPLANET_NAME")       is { Length: > 0 } p) planet  = p;
+                if (AavsoReportImportService.NightOf(report, header) is { Length: > 0 } d) obsDate = d;
+            }
             if (string.IsNullOrEmpty(obsDate) &&
-                !string.IsNullOrEmpty(tmidV) && double.TryParse(tmidV, out var jd))
+                NumericParseService.TryParse(tmidV, out var jd))
             {
                 try
                 {
@@ -3150,7 +3175,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
             var entry = new Models.HistoryEntry
             {
-                Planet    = EquipmentTarget.PlanetName.Trim(),
+                Planet    = planet,
                 Obs       = Observation.AavsoCode,
                 ObsDate   = obsDate,
                 Submitted = DateTime.Today,
