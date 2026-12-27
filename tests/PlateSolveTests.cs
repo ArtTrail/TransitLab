@@ -760,10 +760,13 @@ static partial class PlateSolveTests
 
     private static async Task SaveFolderInAnyScript()
     {
-        var frame = Frames("f1")[0];
         var saveDir = Directory.CreateDirectory(Path.Combine(Work, "Дмитрий 観測")).FullName;
-        var result = await Solve(frame, Config("AstrometryNet", all: false), new StandIn("python", "*=solve"), saveDir);
-        Check(result.Success && SolvedBy(frame) == OnlineRa, $"the result is \"{result.Message}\"");
+        foreach (var solver in new[] { "AstrometryNet", "NextAstro" })
+        {
+            var frame = Frames("f1")[0];
+            var result = await Solve(frame, Config(solver, all: false), new StandIn("python", "*=solve"), saveDir);
+            Check(result.Success && SolvedBy(frame) == OnlineRa, $"{solver}: the result is \"{result.Message}\"");
+        }
     }
 
     // ── The windows' view models ──────────────────────────────────────────────
