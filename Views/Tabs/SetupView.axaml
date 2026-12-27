@@ -4,7 +4,7 @@
              x:DataType="vm:ExoticSetupViewModel"
              x:Class="TransitLab.Views.Tabs.SetupView">
 
-    <DockPanel Margin="11,7,11,7">
+    <DockPanel x:Name="RootPanel" Margin="11,7,11,7">
 
         <!-- ── Headline ─────────────────────────────────────────────────────── -->
         <TextBlock DockPanel.Dock="Top"
@@ -43,7 +43,10 @@
                    Text="The active environment (●) is what runs when you click Save &amp; Run. Install, reinstall, or remove either one independently — no need to uninstall one to use the other."
                    Margin="0,0,0,8"/>
 
-        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,10,*" Margin="0,0,0,8">
+        <!-- On a low window the cards scroll (height capped in code-behind), so the log doesn't cover their buttons. -->
+        <ScrollViewer x:Name="CardsScroll" DockPanel.Dock="Top" Margin="0,0,0,8" AllowAutoHide="False"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <Grid ColumnDefinitions="*,10,*">
 
             <!-- Stable card -->
             <Border Grid.Column="0"
@@ -248,6 +251,7 @@
                 </StackPanel>
             </Border>
         </Grid>
+        </ScrollViewer>
 
         <!-- ── Progress bar ─────────────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top"

@@ -12,9 +12,11 @@
     <!-- Issue #100 (shared layout with VariLab #149). Rows and settings scroll when the window is short (height capped in code-behind); the status,
          buttons and progress log below always stay visible and never overlap them. -->
     <Grid x:Name="RootGrid" Margin="17,14,17,11" RowDefinitions="Auto,Auto,*">
+        <!-- Room for the scroll bars is a Margin on the content, not a Padding: a ScrollViewer measures its content without
+             taking its Padding off, so a row came out wider than its place and its last button was cut off. -->
         <ScrollViewer x:Name="SettingsScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      Padding="0,0,16,8" AllowAutoHide="False">
-            <StackPanel Spacing="9" MinWidth="700" Grid.IsSharedSizeScope="True">
+                      AllowAutoHide="False">
+            <StackPanel Margin="0,0,16,8" Spacing="9" MinWidth="700" Grid.IsSharedSizeScope="True">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                     <TextBlock Classes="h2" Text="Archive" VerticalAlignment="Center"/>
                     <Button Content="[?]" FontSize="12" Padding="3,0" Margin="8,0,0,0" VerticalAlignment="Center" Click="OnHelp_Click"
@@ -43,8 +45,8 @@
                                ToolTip.Tip="The evening date where the telescope is, yyyy-MM-dd, from the light frames' DATE-OBS and the site's longitude (without one: UT minus 12 h). What you type yourself stays."/>
                     <TextBlock Grid.Column="5" Text="Archive folder" Classes="hint" Margin="6,0,0,0"/>
                 </Grid>
-                <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,14,0" AllowAutoHide="False">
-                    <ItemsControl ItemsSource="{Binding Rows}">
+                <ScrollViewer MaxHeight="330" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+                    <ItemsControl Margin="0,0,14,0" ItemsSource="{Binding Rows}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:ArchiveRow">
                                 <StackPanel Spacing="1" Margin="0,2">

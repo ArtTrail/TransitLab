@@ -10,7 +10,7 @@ static class UserGuideTests
         if (!condition) throw new Exception("user guide: " + message);
     }
 
-    static string RepoRoot()
+    internal static string RepoRoot()
     {
         for (var d = new DirectoryInfo(AppContext.BaseDirectory); d is not null; d = d.Parent)
             if (File.Exists(Path.Combine(d.FullName, "TransitLab.csproj"))) return d.FullName;

@@ -11,7 +11,7 @@
 
         <!-- ── Control bar ───────────────────────────────────────────────────── -->
         <Border DockPanel.Dock="Top" Padding="0,0,0,8">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto">
 
                 <!-- [?] + Play / Pause -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -70,7 +70,7 @@
                            Classes="hint"
                            Foreground="{Binding Transit.StatusText, Converter={StaticResource StatusBrushConverter}}"
                            VerticalAlignment="Center" TextWrapping="NoWrap"
-                           TextTrimming="CharacterEllipsis"/>
+                           TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Transit.StatusText}"/>
 
                 <!-- Spacer -->
                 <Rectangle Grid.Column="11" Width="1" Margin="11,0"/>
