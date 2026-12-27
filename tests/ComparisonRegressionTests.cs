@@ -689,6 +689,59 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
             Check(((Task<bool>)applyReport.Invoke(mainVm, [other with { PlanetName = "55 Cnc e" }])!).Result && et.MidTransitTime == "2461389.94992", $"Stable version, {what}, and none in the archive: the night's own: {et.MidTransitTime}");
         }
 
+        // A report with the archive's own time, rounded: the archive's stays, with its uncertainty, when the report's
+        // standard is unknown or it has no uncertainty. What the form gets with the pre-release and with the stable
+        // version: time, uncertainty, standard, reference. (The first two are real reports'
+        // numbers. The PC's number format has a decimal comma here.)
+        var pcNumbers = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new("de-DE");
+        const string unknown = "UNKNOWN", half = "2458584.1425 0.00017";
+        foreach (var (what, archiveTime, archiveUnc, time, unc, standard, converted, prereleaseGets, stableGets) in new[]
+        {
+            ("Qatar-9 b, no standard and no uncertainty: the archive's", "2459275.4837", "0.00012", "2459275.484", "null", unknown, "", "2459275.4837 0.00012", "2459275.4837 0.00012"),
+            ("WASP-177 b, no standard: the archive's", "2458584.14248", "0.00017", "2458584.142", "\"0.00017\"", unknown, "", "2458584.14248 0.00017", "2458584.14248 0.00017"),
+            ("in BJD_TDB, no uncertainty: the archive's", "2458584.14248", "0.00017", "2458584.142", "null", "BJD_TDB", "2458584.142", "2458584.14248 0.00017", "2458584.14248 0.00017"),
+            ("in HJD_UTC, no uncertainty: the archive's, but the stable version gets the converted one", "2458584.14248", "0.00017", "2458584.142", "null", "HJD_UTC", "2458584.1459", "2458584.14248 0.00017", "2458584.1459"),
+            ("no uncertainty in the archive: its time with the report's uncertainty", "2458584.14248", "null", "2458584.142", "\"0.00019\"", unknown, "", "2458584.14248 0.00019", "2458584.14248 0.00019"),
+            ("the same number: the archive's uncertainty", "2458584.14248", "0.00017", "2458584.14248", "\"0.00019\"", unknown, "", "2458584.14248 0.00017", "2458584.14248 0.00017"),
+            ("halfway, rounded down: the archive's", "2458584.1425", "0.00017", "2458584.142", "null", unknown, "", half, half),
+            ("halfway, rounded up: the archive's", "2458584.1425", "0.00017", "2458584.143", "null", unknown, "", half, half),
+            ("a zero as its one decimal: the archive's", "2458584.04", "0.00017", "2458584.0", "null", unknown, "", "2458584.04 0.00017", "2458584.04 0.00017"),
+            ("a zero as its one decimal, and another time: the report's", "2458584.4", "0.00017", "2458584.0", "null", unknown, "", "2458584 Smith 2016", "2458584.4 0.00017"),
+            ("more decimals than the archive's: the report's", "2458584.142", "0.00017", "2458584.14248", "\"0.00019\"", unknown, "", "2458584.14248 0.00019 Smith 2016", "2458584.142 0.00017"),
+            ("a time that rounds to the next one: the report's", "2458584.14251", "0.00017", "2458584.142", "\"0.00019\"", unknown, "", "2458584.142 0.00019 Smith 2016", "2458584.14251 0.00017"),
+            ("in BJD_TDB with an uncertainty: the report's", "2458584.14248", "0.00017", "2458584.142", "\"0.00019\"", "BJD_TDB", "2458584.142", "2458584.142 0.00019 BJD_TDB Smith 2016", "2458584.142 0.00019 BJD_TDB Smith 2016"),
+            ("in HJD with an uncertainty: the report's", "2458584.14248", "0.00017", "2458584.142", "\"0.00019\"", "HJD", "", "2458584.142 0.00019 HJD Smith 2016", "2458584.14248 0.00017"),
+            ("too large to double, from a damaged file: the report's", "2458584.14248", "0.00017", "7E28", "null", unknown, "", "7E+28 Smith 2016", "2458584.14248 0.00017"),
+            ("as large as the archive's, but not its sign: the report's", "-7E28", "0.00017", "7E28", "null", unknown, "", "7E+28 Smith 2016", "-7E+28 0.00017"),
+            ("with 28 decimals: the report's", "2458584.14248", "0.00017", "1E-28", "null", unknown, "", "1E-28 Smith 2016", "2458584.14248 0.00017"),
+            ("no time in the archive: the report's", "null", "null", "2458584.142", "null", unknown, "", "2458584.142 Smith 2016", "2461389.94992 0.00095"),
+        })
+        {
+            new CannedWeb(_ => $"[{{\"pl_name\":\"WASP-177 b\",\"pl_orbper\":3.0717,\"pl_tranmid\":{archiveTime},\"pl_tranmiderr1\":{archiveUnc}}}]").InPlaceOf(typeof(NeaService));
+            File.WriteAllLines(report, [.. common, "#PRIORS-XC={" + priors + ",\"Tc\":{\"value\":\"" + time + "\",\"uncertainty\":" + unc + "}}", fitted,
+                "#TIMING-XC={\"ephemeris\":{\"source_epoch\":" + time + ",\"source_standard\":\"" + standard + "\",\"source_reference\":\"Smith 2016\",\"model_epoch\":" +
+                (converted.Length > 0 ? converted + ",\"status\":\"verified\"}}" : time + ",\"status\":\"unverified_assumed_model_standard\"}}")]);
+            foreach (var (prerelease, expected) in new[] { (true, prereleaseGets), (false, stableGets) })
+            {
+                vmType.GetField("_isPrereleaseActive", fields)!.SetValue(mainVm, prerelease);
+                var import = (Task<bool>)applyReport.Invoke(mainVm, [AavsoReportImportService.Parse(report)])!;
+                Check(Task.WhenAny(import).Result.IsCompletedSuccessfully && import.Result, $"{(prerelease ? "Pre-release" : "Stable version")}, a report's time {what}: the import fails: {import.Exception?.InnerException?.Message}");
+                var got = string.Join(" ", new[] { et.MidTransitTime, et.MidTransitTimeUnc, et.MidTransitTimeStandard, et.MidTransitTimeReference }.Where(part => part.Length > 0));
+                Check(got == expected, $"{(prerelease ? "Pre-release" : "Stable version")}, a report's time {what}: \"{got}\", not \"{expected}\"");
+            }
+        }
+        System.Globalization.CultureInfo.CurrentCulture = pcNumbers;
+
+        // Without the archive nothing is imported, and the message says what it is needed for.
+        string? refusal = null;
+        var showError = mainVm.ShowErrorFunc;
+        mainVm.ShowErrorFunc = (_, text) => { refusal = text; return Task.CompletedTask; };
+        new CannedWeb(_ => null).InPlaceOf(typeof(NeaService));
+        Check(!((Task<bool>)applyReport.Invoke(mainVm, [AavsoReportImportService.Parse(report)])!).Result && refusal!.Contains("Teff/logg/FeH") && refusal.Contains("mid-transit time"), $"The archive is needed for a mid-transit time too: {refusal}");
+        mainVm.ShowErrorFunc = showError;
+        new CannedWeb(Archive).InPlaceOf(typeof(NeaService));
+
         // The filter's range: the newer form first, numbers without quotes too, and the filter code's own when the report has none.
         foreach (var (what, filter, range) in new[]
         {

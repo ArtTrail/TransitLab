@@ -16,7 +16,7 @@ namespace TransitLab.Services;
 /// EXOTIC's -pre (--prereduced) mode can reproduce the original transit solution without a fresh
 /// NASA Exoplanet Archive query — only stellar parameters (Teff/logg/FeH, needed solely for
 /// EXOTIC's own limb-darkening recompute), and the published Tc for a report written before
-/// EXOTIC 4.3.2, still require an NEA lookup.
+/// EXOTIC 4.3.2 or rounded, still require an NEA lookup.
 /// </summary>
 public static class AavsoReportImportService
 {
@@ -32,6 +32,7 @@ public static class AavsoReportImportService
         double Inc, double? IncUnc,
         double Ecc,
         double? Tc, double? TcUnc, string TcStandard, string TcReference,   // published; null if not in the file
+        string TcText,                                                      // Tc with the decimals it has in the file, zeros too
         double? TcBjdTdb,                                                   // the same time in BJD_TDB; null if EXOTIC couldn't convert it
         double FittedTc, double? FittedTcUnc,
         string ObsDate, string FileTimeFormat, string FileUnits);
@@ -63,6 +64,16 @@ public static class AavsoReportImportService
     /// <summary>The night a report is of.</summary>
     public static string NightOf(string path, Dictionary<string, string> header) =>
         header.GetValueOrDefault("OBSDATE") is { Length: > 0 } date ? date : FirstDate(path);
+
+    /// <summary>Whether a report's time is the archive's, rounded to the report's number of decimals. Exactly
+    /// halfway between two such times it is either.</summary>
+    public static bool IsRounded(string archiveTime, string reportTime) =>
+        IsDecimal(archiveTime, out var full) && IsDecimal(reportTime, out var rounded) &&
+        Math.Sign(full) == Math.Sign(rounded) &&   // the difference of two huge ones could overflow otherwise
+        Math.Abs(full - rounded) <= new decimal(1, 0, 0, false, rounded.Scale) / 2;
+
+    private static bool IsDecimal(string text, out decimal value) =>
+        decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
 
     public static AavsoReportData Parse(string path)
     {
@@ -146,6 +157,7 @@ public static class AavsoReportImportService
             Ecc:               PriorValue("ecc"),
             Tc:                publishedTc,           TcUnc:     PriorUnc("Tc"),
             TcStandard:        tcStandard,            TcReference: InitsReader.Text(ephemeris["source_reference"]),
+            TcText:            InitsReader.Text(ephemeris["source_epoch"]),
             TcBjdTdb:          convertedTc,
             FittedTc:          ResultValue("Tc"),      FittedTcUnc: ResultUnc("Tc"),
             ObsDate:           NightOf(path, kv),

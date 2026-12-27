@@ -2902,8 +2902,8 @@ public partial class MainWindowViewModel : ViewModelBase
     /// (period, Rp/Rs, a/Rs, inc, ecc, Tc) is recovered exactly from the file's own #PRIORS-XC and
     /// #TIMING-XC metadata; only stellar parameters (Teff/logg/FeH, needed solely for EXOTIC's own
     /// limb-darkening recompute) come from a fresh NASA Exoplanet Archive query, and so does the
-    /// published Tc for a report written before EXOTIC 4.3.2, which has only the night's own, or
-    /// for one whose Tc EXOTIC 4.3.1 can't use.
+    /// published Tc for a report written before EXOTIC 4.3.2, which has only the night's own, for
+    /// one whose Tc EXOTIC 4.3.1 can't use, or for one whose Tc is the archive's, rounded.
     /// </summary>
     [RelayCommand]
     private async Task ImportAavsoReport()
@@ -3011,7 +3011,7 @@ public partial class MainWindowViewModel : ViewModelBase
             if (ShowErrorFunc is not null)
                 await ShowErrorFunc("Can't Import This File",
                     $"The orbital solution was recovered from the file, but a NASA Exoplanet Archive lookup for " +
-                    $"\"{data.PlanetName}\" (needed only for stellar Teff/logg/FeH, which drive limb-darkening) failed:\n\n{et.NeaStatus}\n\n" +
+                    $"\"{data.PlanetName}\" (needed for stellar Teff/logg/FeH, which drive limb-darkening, and for some reports' mid-transit time) failed:\n\n{et.NeaStatus}\n\n" +
                     "Correct the planet name in this file or try again once NEA is reachable.");
             return false;
         }
@@ -3021,7 +3021,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         // Override the fit-driving parameters with the file's own exact original values —
         // NEA is only trusted above for stellar parameters, never for the orbital solution (but for
-        // the published Tc, when the file has none, or none EXOTIC 4.3.1 can use).
+        // the published Tc, when the file has none, none EXOTIC 4.3.1 can use, or the archive's, rounded).
         et.OrbitalPeriod       = S(data.Period);
         et.OrbitalPeriodUnc    = SU(data.PeriodUnc) ?? "";
         et.RpRs                = S(data.RpRs);
@@ -3031,9 +3031,18 @@ public partial class MainWindowViewModel : ViewModelBase
         et.Inclination         = S(data.Inc);
         et.InclinationUnc      = SU(data.IncUnc) ?? "";
         et.Eccentricity        = S(data.Ecc);
+        // TransitLab used to round the archive's time to ten significant digits. Where the report has such a time,
+        // but not its standard or not its uncertainty, the archive's own stays. (Not for EXOTIC 4.3.1 when the
+        // time isn't in BJD_TDB: it would take the archive's for that, and the report may have it converted.)
+        if ((string.IsNullOrEmpty(data.TcStandard) || data.TcUnc is null) &&
+            (IsPrereleaseActive || InitsReader.IsBjdTdb(data.TcStandard)) &&
+            AavsoReportImportService.IsRounded(et.MidTransitTime, data.TcText))
+        {
+            if (string.IsNullOrWhiteSpace(et.MidTransitTimeUnc)) et.MidTransitTimeUnc = SU(data.TcUnc) ?? "";
+        }
         // EXOTIC 4.3.1 doesn't know time standards, so it gets the time already converted. Without a
         // conversion the archive's time stays, as for a report without one.
-        if (data.Tc is double tc && (IsPrereleaseActive ? tc : data.TcBjdTdb) is double usable)
+        else if (data.Tc is double tc && (IsPrereleaseActive ? tc : data.TcBjdTdb) is double usable)
         {
             et.SetMidTransitTime(IsPrereleaseActive || InitsReader.IsBjdTdb(data.TcStandard)
                 ? (S(tc), data.TcStandard, data.TcReference) : (S(usable), "", ""));
