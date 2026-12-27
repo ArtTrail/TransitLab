@@ -101,9 +101,16 @@ public partial class HistoryViewModel : ViewModelBase
             // EXOTIC 4.3.1 and earlier: parameters are at the root level.
             var pp = root.TryGetProperty("FINAL PLANETARY PARAMETERS", out var inner) ? inner : root;
 
+            // Since October 2026 EXOTIC 4.3.2 writes the posterior interval under a parameter's own name
+            // ("0.1715 -0.0062/+0.0066") and the best fit with its adjusted uncertainty ("0.1730 +/- 0.0087")
+            // under that name plus a suffix, so the suffixed one is looked for first. For Rp/R* its AAVSO
+            // report has that uncertainty; for the mid-transit time and the inclination the report has the
+            // model fit's, and this is the larger of the two, with the red noise.
             static (string Val, string Unc) ParseVU(JsonElement el, string key)
             {
-                if (!el.TryGetProperty(key, out var v)) return ("", "");
+                bool hasAdjusted = el.TryGetProperty(key + " best-fit with adjusted uncertainty", out var v) &&
+                                   !string.IsNullOrWhiteSpace(v.ToString());
+                if (!hasAdjusted && !el.TryGetProperty(key, out v)) return ("", "");
                 var s   = v.ToString().Trim();
                 var idx = s.IndexOf("+/-");
                 if (idx < 0) return (s.Split(' ')[0], "");

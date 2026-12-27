@@ -219,7 +219,7 @@ public static class NeaService
             "pl_orbper,pl_orbpererr1,pl_orbpererr2," +
             "pl_tranmid,pl_tranmiderr1,pl_tranmiderr2," +
             "pl_ratror,pl_ratrorerr1,pl_ratrorerr2," +
-            "pl_trandep,pl_trandeperr1," +             // transit depth (ppm) — Rp/Rs fallback
+            "pl_trandep,pl_trandeperr1," +             // transit depth (percent) — Rp/Rs fallback
             "pl_radj,pl_radjerr1,pl_radjerr2," +       // planet radius (Rj) — Rp/Rs calculation
             "pl_ratdor,pl_ratdorerr1,pl_ratdorerr2," +
             "pl_orbincl,pl_orbinclerr1,pl_orbinclerr2," +
@@ -277,7 +277,7 @@ public static class NeaService
         // ── Rp/Rs ─────────────────────────────────────────────────────────────────
         // Preference order (matches EXOTIC):
         //   1. pl_ratror  (direct Rp/Rs ratio)
-        //   2. sqrt(pl_trandep [ppm] / 1e6)
+        //   2. sqrt(pl_trandep [percent] / 100)
         //   3. pl_radj * R_Jup / (st_rad * R_Sun)
         var rprs    = Pick("pl_ratror");
         var rprsUnc = Pick("pl_ratrorerr1");
@@ -287,11 +287,11 @@ public static class NeaService
             if (!string.IsNullOrEmpty(dep) &&
                 NumericParseService.TryParse(dep, out double depVal) && depVal > 0)
             {
-                rprs = Fmt(Math.Sqrt(depVal / 1e6));
+                rprs = Fmt(Math.Sqrt(depVal / 100));
                 var depUnc = Pick("pl_trandeperr1");
                 if (!string.IsNullOrEmpty(depUnc) &&
                     NumericParseService.TryParse(depUnc, out double depUncVal) && depUncVal > 0)
-                    rprsUnc = Fmt(0.5 * (depUncVal / 1e6) / (depVal / 1e6) * double.Parse(rprs,
+                    rprsUnc = Fmt(0.5 * depUncVal / depVal * double.Parse(rprs,
                                   System.Globalization.CultureInfo.InvariantCulture));
             }
             if (string.IsNullOrEmpty(rprs))
@@ -320,12 +320,12 @@ public static class NeaService
             string  altSource  = "";
             double  altDepVal  = 0, altRadjVal = 0, altStradVal = 0;
 
-            // Alt 1: sqrt(pl_trandep [ppm] / 1e6)
+            // Alt 1: sqrt(pl_trandep [percent] / 100)
             var dep = Pick("pl_trandep");
             if (!string.IsNullOrEmpty(dep) &&
                 NumericParseService.TryParse(dep, out altDepVal) && altDepVal > 0)
             {
-                double candidate = Math.Sqrt(altDepVal / 1e6);
+                double candidate = Math.Sqrt(altDepVal / 100);
                 if (candidate >= 0.01 && candidate <= 0.35)
                 { alt = Fmt(candidate); altSource = "transit depth"; }
             }
@@ -359,7 +359,7 @@ public static class NeaService
                     if (!string.IsNullOrEmpty(depUncStr) &&
                         NumericParseService.TryParse(depUncStr, out double depUnc) && depUnc > 0 &&
                         NumericParseService.TryParse(alt, out double altRpRsD))
-                        rprsUnc = Fmt(0.5 * (depUnc / 1e6) / (altDepVal / 1e6) * altRpRsD);
+                        rprsUnc = Fmt(0.5 * depUnc / altDepVal * altRpRsD);
                 }
                 else if (altSource == "planet/star radii" && altRadjVal > 0 && altStradVal > 0)
                 {
@@ -497,7 +497,10 @@ public static class NeaService
         return s.Trim();
     }
 
-    /// <summary>Numeric field — format to reasonable precision, return "" for null/NaN.</summary>
+    /// <summary>Numeric field — the archive's value with every digit it has, "" for null/NaN.
+    /// The ten significant digits it had before left a mid-transit time only three decimals
+    /// (2457202.184881 became 2457202.185): up to 43 s off, and no longer the value EXOTIC 4.3.2
+    /// looks up in the archive to learn its time standard.</summary>
     private static string F(JsonNode? n)
     {
         if (n is null) return "";
@@ -505,7 +508,7 @@ public static class NeaService
         {
             var d = n.GetValue<double>();
             if (double.IsNaN(d) || double.IsInfinity(d)) return "";
-            return d.ToString("G10", System.Globalization.CultureInfo.InvariantCulture);
+            return d.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
         }
         catch
         {
