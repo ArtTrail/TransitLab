@@ -58,6 +58,7 @@ static partial class PlateSolveTests
         await Run("A report that is imported leaves nothing for the frames, and ends when another target is loaded", NextReport);
         await Run("Clear All Fields clears the status lines too", NextIsNothing);
         await Run("Stars picked by hand stay with their folder", NextFolderInAnalysis);
+        await Run("Use This Data asks first when it would stop Fetch Comps or a plate solve (#116)", UseDataWhileBusy);
     }
 
     private static Task NextFolder() => UiThread.Run(async () =>
@@ -1293,6 +1294,84 @@ static partial class PlateSolveTests
         app.Target.CompXY = "[[5, 5]]"; app.Target.AavsoCompStatus = "✓  1 comparison star";      // and stars are chosen
         Check(await solve && frames.All(f => SolvedBy(f) == StarFixRa) && app.Target.FetchCompsCommand.CanExecute(null), $"the solve didn't go on: {app.Target.PlateSolveStatus}");
         Check(app.Target.AavsoCompStatus == "✓  1 comparison star", $"the end of the solve hides what is said about the stars: {app.Target.AavsoCompStatus}");
+    });
+
+    // MObs has downloaded another night, and Use This Data is clicked while the current target's search or solve goes on (#116).
+    private static Task UseDataWhileBusy() => UiThread.Run(async () =>
+    {
+        var downloads = Directory.CreateDirectory(Path.Combine(Work, Guid.NewGuid().ToString("N"))).FullName;
+        var next = Path.Combine(downloads, "HAT-P-32_2026-12-24");
+        Directory.Move(Folder("HAT-P-32"), next);
+        async Task<(List<string> Asked, bool Used)> Click(App app, bool proceed)
+        {
+            var mobs = app.Main.MObs;
+            typeof(MObsViewModel).GetField("_lastDownloaded", Private)!.SetValue(mobs, new MObsService.Observation { ObjectName = "HAT-P-32", Date = new DateTime(2026, 12, 24) });
+            mobs.DownloadFolder = downloads;
+            var asked = new List<string>();
+            app.Main.ShowConfirmFunc = (title, text) => { asked.Add($"{title}: {text}"); return Task.FromResult(proceed); };
+            var use = mobs.UseDataCallback!;
+            bool called = false;
+            mobs.UseDataCallback = (science, darks) => { called = true; use(science, darks); };
+            await mobs.UseDataCommand.ExecuteAsync(null);
+            mobs.UseDataCallback = use;
+            return (asked, called && Path.GetFullPath(app.Observation.FitsDir.TrimEnd('\\', '/')) == next);
+        }
+
+        // Nothing is running: no question.
+        var app = await App.WithTarget("WASP-43 b");
+        var (asked, used) = await Click(app, proceed: false);
+        Check(asked.Count == 0 && used, $"Nothing running: asked {string.Join(" | ", asked)}, used {used}");
+
+        // A plate solve of the current folder: Cancel leaves it running, Proceed ends it and takes the new folder.
+        app = new App();
+        var starFix = new StandIn("solve", "*=hang");
+        var frames = Frames("f1", "f2");
+        app.Observation.FitsDir = Path.GetDirectoryName(frames[0])!;
+        app.Target.PlateSolverConfig = Config("StarFix", starFix: starFix);
+        var solve = app.Target.StartPlateSolveAsync(frames[0], Work, "");
+        await starFix.Until("FRAME f1.fits");
+        (asked, used) = await Click(app, proceed: false);
+        Check(asked is [var solving] && solving.StartsWith("Stop What Is Running?: The plate solve is still running") && !used && app.Target.IsPsCancelVisible && !solve.IsCompleted,
+            $"Solve, Cancel: asked {string.Join(" | ", asked)}, used {used}, solving {app.Target.IsPsCancelVisible}");
+        (asked, used) = await Click(app, proceed: true);
+        var tookItself = await solve.WaitAsync(TimeSpan.FromSeconds(10));   // ends, and takes its temporary files along, whatever was asked
+        Check(asked.Count == 1 && used && !tookItself && !app.Target.IsPsCancelVisible,
+            $"Solve, Proceed: asked {asked.Count}, used {used}, solving {app.Target.IsPsCancelVisible}");
+
+        // A plate solve of the downloaded night itself goes on: nothing is asked.
+        app = new App();
+        starFix = new StandIn("solve", "*=hang");
+        var downloaded = Directory.GetFiles(next, "*.fits")[0];
+        app.Observation.FitsDir = next;
+        app.Target.PlateSolverConfig = Config("StarFix", starFix: starFix);
+        solve = app.Target.StartPlateSolveAsync(downloaded, Work, "");
+        await starFix.Until($"FRAME {Path.GetFileName(downloaded)}");
+        (asked, used) = await Click(app, proceed: false);
+        Check(asked.Count == 0 && used && app.Target.IsPsCancelVisible && !solve.IsCompleted,
+            $"Solve of the same night: asked {string.Join(" | ", asked)}, used {used}, solving {app.Target.IsPsCancelVisible}");
+        app.Target.CancelPlateSolveCommand.Execute(null);
+        await solve.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Fetch Comps waits for a catalog's answer: the same.
+        app = await App.WithTarget("WASP-43 b");
+        app.Target.Filter = "V";
+        app.Target.SelectedCompMethod = "Stone";
+        using var answers = new ManualResetEventSlim();
+        var web = Web(_ => { answers.Wait(10000); return null; });
+        web.Late = true;                                       // the answer is awaited on another thread, as it is on the network
+        var search = app.Target.FetchCompsCommand.ExecuteAsync(null);
+        try
+        {
+            await app.Until(() => web.Requests > 0 && app.Target.IsCompQuerying, "a search");
+            (asked, used) = await Click(app, proceed: false);
+            Check(asked is [var searching] && searching.StartsWith("Stop What Is Running?: Fetch Comps is still running") && !used && app.Target.IsCompQuerying,
+                $"Fetch Comps, Cancel: asked {string.Join(" | ", asked)}, used {used}, searching {app.Target.IsCompQuerying}");
+            (asked, used) = await Click(app, proceed: true);
+            Check(asked.Count == 1 && used && !app.Target.IsCompQuerying, $"Fetch Comps, Proceed: asked {asked.Count}, used {used}, searching {app.Target.IsCompQuerying}");
+        }
+        finally { answers.Set(); }
+        await search;
+        Check(!app.Target.IsCompQuerying, "the search still counts as running afterwards");
     });
 
     private static Task NextBeforeSolving() => UiThread.Run(async () =>

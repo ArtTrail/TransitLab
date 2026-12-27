@@ -57,6 +57,10 @@ public partial class MObsViewModel : ViewModelBase
 
     // Called by MainWindowViewModel after a successful download, to populate Observation tab
     public Action<string, string>? UseDataCallback { get; set; }   // (scienceDir, darksDir)
+    /// <summary>What is still working on the previous target and ends when this folder is used; empty when
+    /// nothing is (wired by MainWindowViewModel). Issue #116.</summary>
+    public Func<string, IReadOnlyList<string>>? WouldStopFunc { get; set; }
+    public Func<string, string, Task<bool>>? ShowConfirmFunc { get; set; }
 
     // Internal state
     private List<MObsService.Observation> _fetched = [];
@@ -225,7 +229,7 @@ public partial class MObsViewModel : ViewModelBase
     }
 
     [RelayCommand]
-    private void UseData()
+    private async Task UseData()
     {
         if (_lastDownloaded is null)
         {
@@ -237,6 +241,19 @@ public partial class MObsViewModel : ViewModelBase
         var folderName = $"{obs.ObjectName}_{dateToken}".Replace(" ", "_");
         var scienceDir = System.IO.Path.Combine(DownloadFolder, folderName);
         var darksDir   = System.IO.Path.Combine(scienceDir, "Darks");
+        if (WouldStopFunc?.Invoke(scienceDir) is { Count: > 0 } busy && ShowConfirmFunc is not null)
+        {
+            var what = string.Join(" and ", busy);
+            if (!await ShowConfirmFunc("Stop What Is Running?",
+                    $"{char.ToUpperInvariant(what[0])}{what[1..]} {(busy.Count == 1 ? "is" : "are")} still running for the current target. " +
+                    $"Using the new data stops {(busy.Count == 1 ? "it" : "them")}, because the results would belong to the previous target.\n\n" +
+                    "Click Proceed to use the new data now, or Cancel to let it finish first."))
+            {
+                Services.SessionLogService.Write($"[MObs] Use This Data called off: {what} still running");
+                return;
+            }
+            Services.SessionLogService.Write($"[MObs] Use This Data: stopping {what}");
+        }
         UseDataCallback?.Invoke(scienceDir, darksDir);
     }
 }

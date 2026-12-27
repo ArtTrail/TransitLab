@@ -298,6 +298,9 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     // FetchFromNeaAsync checks this flag on completion and re-triggers the fetch.
     private bool   _compFetchDeferredForNea = false;
 
+    /// <summary>Whether a plate solve is running that ResetWcs would end if this folder became the Lights folder.</summary>
+    public bool IsSolvingOutside(string folder) => IsPsCancelVisible && !FitsHeaderService.IsIn(_psFitsPath, folder);
+
     /// <summary>Called by ObservationViewModel at the start of ReadFitsHeader to invalidate the previous plate solve.</summary>
     public void ResetWcs()
     {

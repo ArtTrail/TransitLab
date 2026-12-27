@@ -675,6 +675,14 @@ public partial class MainWindowViewModel : ViewModelBase
             Observation.SaveDir  = scienceDir;  // override parent-default; save plots into the science folder
             SelectTabFunc?.Invoke(0); // stay on Data=0
         };
+        // Using other data ends what the user started on the previous target's frames: Fetch Comps always
+        // (ResetStars), a plate solve unless it is of the new folder (ResetWcs). A run keeps its own folders
+        // and goes on. An archive lookup and the frame scan end too, but they take seconds and start again
+        // by themselves for the new night, so they aren't asked about (#116).
+        MObs.WouldStopFunc = folder =>
+            new[] { (EquipmentTarget.IsCompQuerying, "Fetch Comps"), (EquipmentTarget.IsSolvingOutside(folder), "the plate solve") }
+                .Where(t => t.Item1).Select(t => t.Item2).ToList();
+        MObs.ShowConfirmFunc = (title, text) => ShowConfirmFunc?.Invoke(title, text) ?? Task.FromResult(true);
 
         // Propagate FitsDirNeedsHeaderRead changes to CanSaveAndRun / CanQuickLook
         Observation.FitsDirNeedsHeaderReadChanged = () =>

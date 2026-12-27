@@ -163,7 +163,7 @@
             <TextBlock TextWrapping="Wrap" Text="• Set Lookback days and click Fetch List to list recent observations (object, date, science frames, calibration frames, weather). Columns are sortable by clicking the header."/>
             <TextBlock TextWrapping="Wrap" Text="• Set your Download Directory and tick 'Set as default download directory' to remember it. A target subdirectory is created automatically inside it."/>
             <TextBlock TextWrapping="Wrap" Text="• Select an observation and click Download Selected. Science frames go into the target subfolder; dark calibration frames go into a Darks subfolder."/>
-            <TextBlock TextWrapping="Wrap" Text="• Click Use This Data to set the Lights and Darks directories to the download. Then go to the Parameters tab and click Read FITS Header (at the top of the tab) to fill in date, filter, binning, and planet parameters."/>
+            <TextBlock TextWrapping="Wrap" Text="• Click Use This Data to set the Lights and Darks directories to the download (if Fetch Comps or a plate solve is still running for the current target, you're asked first, because it would stop). Then go to the Parameters tab and click Read FITS Header (at the top of the tab) to fill in date, filter, binning, and planet parameters."/>
             <TextBlock TextWrapping="Wrap" Text="• Planet name is auto-formatted: 'HATP-36' → 'HAT-P-36 b',  'WASP-160B' → 'WASP-160 B b', etc." Margin="0,0,0,8"/>
 
             <!-- ── 2. Image Analysis tab ─────────────────────────────────────── -->
