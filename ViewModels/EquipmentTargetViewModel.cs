@@ -552,7 +552,15 @@ public partial class EquipmentTargetViewModel : ViewModelBase
             if (NumericParseService.TryParse(TargetRa, out var tra) && NumericParseService.TryParse(TargetDec, out var tdec))
                 config = config with { Ra = tra, Dec = tdec };
             var saveDir = string.IsNullOrEmpty(_psSaveDir) ? (Path.GetDirectoryName(path) ?? "") : _psSaveDir;
-            var r = await PlateSolveService.SolveAsync(path, saveDir, _psExoticExe, config, progress, ct, _psPythonExe);
+            var runtime = await SolverRuntimeAsync(config);
+            ct.ThrowIfCancellationRequested();
+            if (runtime is null)
+            {
+                Services.SessionLogService.Write($"[CompFrame] Plate solve of {Path.GetFileName(path)} skipped: EXOTIC not found");
+                return false;
+            }
+            var (python, exotic) = runtime.Value;
+            var r = await PlateSolveService.SolveAsync(path, saveDir, exotic, config, progress, ct, python);
             if (!r.Success) Services.SessionLogService.Write($"[CompFrame] Plate solve of {Path.GetFileName(path)} failed: {r.Message}");
             return r.Success;
         }
@@ -806,6 +814,22 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     private string _psSaveDir     = "";
     private string _psExoticExe   = "";
     private string _psPythonExe   = "";
+
+    /// <summary>Finds the EXOTIC install that Save &amp; Run uses (the Setup tab's active environment)
+    /// for the solvers that run through EXOTIC. A frame whose header already had a WCS starts no
+    /// solve here, so the Python to use would otherwise be unknown when Fetch Comps solves a frame.
+    /// Set by MainWindowViewModel.</summary>
+    public Func<Task<Services.ExoticRuntime?>>? ResolveExoticRuntimeFunc { get; set; }
+
+    /// <summary>The Python and EXOTIC to solve with: the active environment's when the solver needs
+    /// EXOTIC and it can be found, otherwise those of the last solve.</summary>
+    private async Task<(string Python, string Exotic)?> SolverRuntimeAsync(PlateSolveService.SolverConfig? config)
+    {
+        if (!PlateSolveService.NeedsExotic(config) || ResolveExoticRuntimeFunc is not { } resolve) return (_psPythonExe, _psExoticExe);
+        var runtime = await resolve();
+        if (runtime is null) return null;
+        return (runtime.PythonExePath, string.IsNullOrWhiteSpace(runtime.ExoticExePath) ? _psExoticExe : runtime.ExoticExePath);
+    }
 
     // MicroObservatory FITS headers report OBSERVAT='Whipple Observatory' (the facility
     // hosting every MObs telescope) and TELESCOP as one of its four named instruments —
@@ -1080,7 +1104,7 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         if (string.IsNullOrEmpty(_psFitsPath)) return;
         if (PlateSolveService.NeedsExotic(PlateSolverConfig))   // ASTAP and StarFix run without it
         {
-            var runtime = await ExoticRuntimeService.ResolveAsync(_psPythonExe, _psExoticExe);
+            var runtime = ResolveExoticRuntimeFunc is { } resolve ? await resolve() : await ExoticRuntimeService.ResolveAsync(_psPythonExe, _psExoticExe);
             if (!FitsHeaderService.IsIn(_psFitsPath, FitsDirFunc?.Invoke() ?? "")) return;   // the user has chosen another folder meanwhile
             if (runtime is null)
             {

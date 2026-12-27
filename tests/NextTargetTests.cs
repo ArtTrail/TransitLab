@@ -59,6 +59,7 @@ static partial class PlateSolveTests
         await Run("Clear All Fields clears the status lines too", NextIsNothing);
         await Run("Stars picked by hand stay with their folder", NextFolderInAnalysis);
         await Run("Use This Data asks first when it would stop Fetch Comps or a plate solve (#116)", UseDataWhileBusy);
+        await Run("Fetch Comps solves its clearest frame with the active EXOTIC environment, also when the frames had a WCS", CompSolveInActiveEnvironment);
     }
 
     private static Task NextFolder() => UiThread.Run(async () =>
@@ -1294,6 +1295,40 @@ static partial class PlateSolveTests
         app.Target.CompXY = "[[5, 5]]"; app.Target.AavsoCompStatus = "✓  1 comparison star";      // and stars are chosen
         Check(await solve && frames.All(f => SolvedBy(f) == StarFixRa) && app.Target.FetchCompsCommand.CanExecute(null), $"the solve didn't go on: {app.Target.PlateSolveStatus}");
         Check(app.Target.AavsoCompStatus == "✓  1 comparison star", $"the end of the solve hides what is said about the stars: {app.Target.AavsoCompStatus}");
+    });
+
+    // A user's frames already had a WCS, so Read FITS Header started no solve; Fetch Comps then solved its
+    // clearest frame with the base Python, which had the stable EXOTIC, and NextAstro failed there.
+    private static Task CompSolveInActiveEnvironment() => UiThread.Run(async () =>
+    {
+        var active = new StandIn("python", "*=solve");
+        var other = new StandIn("python", "*=solve");
+        var app = new App(new AppConfig
+        {
+            PythonExePath = other.Exe,
+            ExoticEnvironments = [new ExoticEnvironment { Name = "Stable", PythonExePath = other.Exe },
+                                  new ExoticEnvironment { Name = "Pre-release", PythonExePath = active.Exe }],
+            ActiveEnvironmentName = "Pre-release",
+        });
+        var folder = Folder("WASP-43");
+        File.Move(Frames("f2")[0], Path.Combine(folder, "f2.fits"));
+        AddStars(Path.Combine(folder, "f2.fits"));
+        await app.Load(folder, "WASP-43 b");
+        app.Target.SelectedCompMethod = "Stone";
+        app.Target.PlateSolverConfig = Config("AstrometryNet", all: false);
+        string said = "";
+        app.Target.CompLogAction = line =>
+        {
+            // The solve's own end, not the line about the best frame solved before it
+            if (!line.Contains("Measuring comps on f2.fits") && !line.Contains("f2.fits solved") && !line.Contains("Could not plate-solve f2.fits")) return;
+            said = line;
+            app.Observation.UseLights(Folder("HAT-P-32"));   // nothing more is needed from the search
+        };
+        await app.Target.FetchCompsCommand.ExecuteAsync(null);
+        Check(said.Contains("Measuring comps on f2.fits") || said.Contains("f2.fits solved"), $"the clearest frame wasn't solved: \"{said}\"");   // the stand-in's solution may leave the target out
+        Check(active.Did("FRAME f2.fits") && !other.Did("FRAME"), $"solved with the active environment {active.Did("FRAME f2.fits")}, with the other {other.Did("FRAME")}");
+        Check(app.Observation.PythonExePath == other.Exe, $"the saved Python became {app.Observation.PythonExePath}");
+        await app.IsEmpty();
     });
 
     // MObs has downloaded another night, and Use This Data is clicked while the current target's search or solve goes on (#116).

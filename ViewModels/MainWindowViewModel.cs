@@ -745,6 +745,9 @@ public partial class MainWindowViewModel : ViewModelBase
             var activeEnv = _cfg.ExoticEnvironments.FirstOrDefault(e => e.Name == _cfg.ActiveEnvironmentName);
             return !string.IsNullOrWhiteSpace(activeEnv?.PythonExePath) ? activeEnv.PythonExePath : _cfg.PythonExePath;
         };
+        // The same for the solves that start without Plate Solve: Retry, and Fetch Comps solving its
+        // clearest frame when the folder's first frames already had a WCS.
+        EquipmentTarget.ResolveExoticRuntimeFunc = Observation.ResolveExoticRuntimeAsync;
 
         // Wire automation sequence callback
         Automation.RunSequenceFunc = RunAutomationSequenceAsync;
@@ -2396,6 +2399,10 @@ public partial class MainWindowViewModel : ViewModelBase
                     psi.ArgumentList.Add(mplf.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 }
             }
+            // The line above names only the inits file; these change how EXOTIC reduces (multiprocessing
+            // takes another aperture search), so a log must show them to tell two runs apart.
+            if (psi.ArgumentList.Count > 5)
+                AppendLog($"   with Advanced switches: {string.Join(" ", psi.ArgumentList.Skip(5))}\n\n");
 
             foreach (var kv in env) psi.Environment[kv.Key] = kv.Value;
 

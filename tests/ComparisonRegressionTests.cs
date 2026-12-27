@@ -1387,6 +1387,11 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         Check(Run("late", exotic: "4.3.1").Contains("Likely cause: ValueError: late"), "Read stderr to its end after stdout closes");
         config.NonInteractiveRun = true;
         Check(!Run("switches", exotic: "4.3.1").Contains("--non-interactive-run") && Run("switches").Contains("--non-interactive-run"), "Advanced switches on the pre-release only");
+        config.MultiprocessTransformations = 10;
+        log = Run("switches");
+        Check(log.Contains("with Advanced switches: --non-interactive-run --multiprocess-transformations 10\n"), "The log names the Advanced switches a run had:\n" + log);
+        Check(!Run("switches", exotic: "4.3.1").Contains("with Advanced switches"), "Stable gets none, and the log names none");
+        config.MultiprocessTransformations = null;
         config.NonInteractiveRun = false;
         var seen = Path.Combine(work, "idle", "idle.json.seen");
         log = Run("idle", view =>

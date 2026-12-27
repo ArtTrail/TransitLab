@@ -1135,6 +1135,14 @@ public partial class ObservationViewModel : ViewModelBase
         await EquipmentTarget.StartPlateSolveAsync(path, SaveDir, ExoticExePath, PythonExePath);
     }
 
+    /// <summary>The EXOTIC install that Plate Solve uses (the active environment's); null when there is none.
+    /// Unlike the Plate Solve button it changes none of the saved paths.</summary>
+    public Task<Services.ExoticRuntime?> ResolveExoticRuntimeAsync()
+    {
+        var pythonPath = ResolveActivePythonPathFunc?.Invoke();
+        return Services.ExoticRuntimeService.ResolveAsync(string.IsNullOrWhiteSpace(pythonPath) ? PythonExePath : pythonPath, ExoticExePath);
+    }
+
     private async Task<bool> ResolveExoticRuntimeForPlateSolveAsync()
     {
         var pythonPath = ResolveActivePythonPathFunc?.Invoke();

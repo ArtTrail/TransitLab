@@ -75,6 +75,8 @@ public static class RevisionHistoryData
             "• Fix: Fetch from NEA keeps every digit of the mid-transit time. It was rounded to three decimals, up to 43 seconds off, and EXOTIC 4.3.2, which looks the exact value up in the archive to learn its time standard, didn't recognize it. Transit depths from the archive are now read in percent, as the archive gives them, not in ppm.",
             "• Fix: importing an AAVSO report takes the mid-transit time and its uncertainty from the archive when the report's time is the archive's, whole or rounded, but its time standard is unknown or its uncertainty is missing. Reports made with an earlier TransitLab have that time rounded to three decimals, up to 43 seconds off, and without an uncertainty it barely constrained the new fit. EXOTIC 4.3.1 still gets a time EXOTIC 4.3.2 converted to BJD_TDB from another standard.",
             "• Change (issue #116): on the Data tab, Use This Data asks first when Fetch Comps or a plate solve is still running for the current target, because using the new data stops it. An EXOTIC run isn't affected and goes on.",
+            "• Fix: when a folder's frames already had a plate solution, Fetch Comps plate-solved its clearest frame with the Python that has the stable EXOTIC instead of the active environment's, so a NextAstro solve failed and the comps were measured on another frame. Retry Plate Solve uses the active environment too.",
+            "• Fix: the EXOTIC Log shows the Settings → Advanced switches a run was started with. They change how EXOTIC measures, so two runs of the same night can differ by them, and the log named only the inits file.",
         ]),
         new("2.10.4", "2026-12-13",
         [
