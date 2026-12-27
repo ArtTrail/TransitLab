@@ -289,12 +289,12 @@ var config = new AppConfig { UseEnsemblePhotometry = true, UseExactlyTheCompsPro
 vmType.GetField("_cfg", fields)!.SetValue(mainVm, config);
 var versionField = vmType.GetField("_detectedExoticVersion", fields)!;
 var buildInits = vmType.GetMethod("BuildInits", fields)!;
-foreach (var version in new string?[] { "4.3.1", null, "4.3.2.dev199+g4ec846c61.d20261104" })
+foreach (var version in new string?[] { "4.3.1", null, "4.3.2.dev199+g4ec846c61.d20261104", "4.3.2", "4.4.0.dev1" })
 {
     versionField.SetValue(mainVm, version);
     var init = (System.Text.Json.Nodes.JsonObject)buildInits.Invoke(mainVm, new object?[] { null })!;
     var optional = init["optional_info"]!.AsObject();
-    bool prerelease = version?.StartsWith("4.3.2.dev") == true;
+    bool prerelease = version is not (null or "4.3.1");
     foreach (var key in new[] { "use_ensemble_photometry_rather_than_single_comp", "use_exactly_the_comps_provided", "allow_partial_comparison_ensemble" })
         Check(optional.ContainsKey(key) == prerelease, $"Version {version ?? "unknown"}: gate {key} correctly");
     if (prerelease) Check(optional["allow_partial_comparison_ensemble"]!.GetValue<bool>(), "Send partial ensemble opt-in to updated prerelease");
@@ -937,7 +937,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         Touch(Path.Combine(flats, "flat_001.fts.gz")); ob.FlatsDir = flats;
         Check(Inits()["user_info"]!["Directory of Flats"] is null, "A folder with files EXOTIC can't take isn't sent");
         Touch(masterFlat); ob.FlatsDir = masterFlat;
-        foreach (var (version, sent) in new[] { ("4.3.1", null), ("4.3.2.dev266+g139833d6b.d20261223", masterFlat) })
+        foreach (var (version, sent) in new[] { ("4.3.1", null), ("4.3.2", masterFlat), ("4.3.2.dev266+g139833d6b.d20261223", masterFlat) })
         {
             versionField.SetValue(mainVm, version);
             Check((string?)Inits()["user_info"]!["Directory of Flats"] == sent, $"A single master file for EXOTIC {version}: {sent ?? "no"}");

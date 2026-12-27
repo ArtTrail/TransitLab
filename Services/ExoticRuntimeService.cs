@@ -21,6 +21,14 @@ public static class ExoticRuntimeService
         return release.Success && Version.TryParse(release.Groups[1].Value, out var v) && v >= new Version(4, 3, 2);
     }
 
+    /// <summary>True when two version strings name the same EXOTIC build. A development version can end
+    /// with the day it was built (".d20261223"), which differs between two builds of one commit.</summary>
+    public static bool IsSameBuild(string? a, string? b)
+    {
+        static string WithoutBuildDay(string? v) => Regex.Replace(v?.Trim() ?? "", @"[.+]d\d{8}$", "");
+        return string.Equals(WithoutBuildDay(a), WithoutBuildDay(b), StringComparison.OrdinalIgnoreCase);
+    }
+
     public static async Task<ExoticRuntime?> ResolveAsync(
         string savedPythonPath,
         string savedExoticPath,
@@ -67,10 +75,10 @@ public static class ExoticRuntimeService
 
     public static string? DerivePythonExe(string? exoticPath)
     {
-        if (string.IsNullOrWhiteSpace(exoticPath) || !File.Exists(exoticPath))
+        if (string.IsNullOrWhiteSpace(exoticPath))
             return null;
 
-        if (LooksLikePython(exoticPath))
+        if (LooksLikePython(exoticPath) && File.Exists(exoticPath))
             return exoticPath;
 
         var commandDir = Path.GetDirectoryName(exoticPath);
@@ -85,6 +93,7 @@ public static class ExoticRuntimeService
                 candidates.Add(Path.Combine(envDir, "python.exe"));
                 candidates.Add(Path.Combine(envDir, "python3.exe"));
             }
+            candidates.Add(Path.Combine(commandDir, "python.exe"));   // a venv keeps both in Scripts
         }
         else
         {

@@ -530,8 +530,8 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Detects whether the active EXOTIC environment is the 4.3.2 pre-release dev build, for
-    /// gating Quick Look mode and the Advanced settings' CLI switches. Called at startup and
+    /// Detects whether the active EXOTIC environment is 4.3.2 or later, development builds included,
+    /// for gating Quick Look mode and the Advanced settings' CLI switches. Called at startup and
     /// whenever the active environment changes in Setup.
     /// </summary>
     private async Task RefreshPrereleaseGatingAsync()
@@ -542,7 +542,7 @@ public partial class MainWindowViewModel : ViewModelBase
             var version = !string.IsNullOrWhiteSpace(pythonExe)
                 ? await ExoticInstallService.GetExoticVersionAsync(pythonExe)
                 : null;
-            IsPrereleaseActive = version?.StartsWith("4.3.2.dev", StringComparison.OrdinalIgnoreCase) == true;
+            IsPrereleaseActive = ExoticRuntimeService.HasPrereleaseFeatures(version);
             _activeExoticVersion = version;
         }
         catch
@@ -1206,7 +1206,7 @@ public partial class MainWindowViewModel : ViewModelBase
         static JsonNode? IfSigned(string s) => InitsReader.HasSign(s) ? Signed(s) : N(s);
 
         // EXOTIC asks for another folder, over and over, when one it is given holds no FITS files.
-        var prerelease = _detectedExoticVersion?.StartsWith("4.3.2.dev", StringComparison.OrdinalIgnoreCase) == true;
+        var prerelease = ExoticRuntimeService.HasPrereleaseFeatures(_detectedExoticVersion);
         // A report that is fitted again has no frames: the folders on the form are another night's.
         bool hasFrames = preReduced is null;
         JsonNode? Calibration(string dir) => hasFrames && DebayerService.HasCalibrationFrames(dir, prerelease) ? JsonValue.Create(dir) : null;

@@ -174,12 +174,13 @@ else:
 
         // Python is needed only for the online solvers (Astrometry.net, NextAstro), which run
         // through EXOTIC. Derive python.exe from exotic.exe's location (conda: <env>\Scripts\
-        // exotic.exe → <env>\python.exe), falling back to FindPythonAsync for --user pip installs.
+        // exotic.exe → <env>\python.exe; venv: both in Scripts), falling back to FindPythonAsync
+        // for --user pip installs.
         string? pythonExe = null;
         if (IsOnlineSolver(config.Solver))
         {
             pythonExe = NormalizePythonExe(pythonExePath)
-                     ?? DerivePythonExe(exoticExePath)
+                     ?? ExoticRuntimeService.DerivePythonExe(exoticExePath)
                      ?? (await ExoticInstallService.FindPythonAsync(ct))?.ExePath;
         }
 
@@ -1100,23 +1101,6 @@ else:
         }
         catch { /* best-effort */ }
         return 0;
-    }
-
-    private static string? DerivePythonExe(string exoticExePath)
-    {
-        if (string.IsNullOrEmpty(exoticExePath)) return null;
-
-        var directPython = NormalizePythonExe(exoticExePath);
-        if (directPython is not null) return directPython;
-
-        // exotic.exe is in <env>\Scripts\  →  python.exe is in <env>\
-        var scriptsDir = Path.GetDirectoryName(exoticExePath);
-        if (scriptsDir is null) return null;
-        var envDir = Path.GetDirectoryName(scriptsDir);
-        if (envDir is null) return null;
-
-        var python = Path.Combine(envDir, "python.exe");
-        return File.Exists(python) ? python : null;
     }
 
     private static string? NormalizePythonExe(string pythonExePath)

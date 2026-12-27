@@ -21,7 +21,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
     [ObservableProperty] private string  _headlineText     = "Detecting your Python and EXOTIC installation…";
     [ObservableProperty] private string  _logText          = "";
 
-    // ── Pre-release's own base interpreter (Python 3.12+) ───────────────────────
+    // ── Pre-release's own base interpreter (Python 3.12–3.14) ───────────────────
     // Some EXOTIC branches now require Python >=3.12, which the shared Stable-oriented
     // interpreter above (searched/installed as 3.10) can't satisfy — so Pre-release gets
     // its own, entirely independent base-interpreter search/install below.
@@ -131,7 +131,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
         RemoveBranchUrlCommand.NotifyCanExecuteChanged();
     }
 
-    // Installing the pre-release needs its OWN base Python (3.12+) to be ready (to create its venv) —
+    // Installing the pre-release needs its OWN base Python (3.12–3.14) to be ready (to create its venv) —
     // independent of Stable's shared _pythonExe.
     private void UpdateCanInstallBranch() =>
         CanInstallBranch = !string.IsNullOrWhiteSpace(BranchUrl) && _prereleasePythonBaseExe is not null;
@@ -384,6 +384,9 @@ public partial class ExoticSetupViewModel : ViewModelBase
     public Func<string, string, Task<bool>>? ShowConfirmAsync { get; set; }  // (title, message) → proceed?
     public Action?                ConfigSaveCallback     { get; set; }
     public Func<bool>?            IsExoticRunningFunc    { get; set; }
+    // The search for the pre-release's base Python: (lowest, highest minor version). The tests put a stand-in here.
+    public Func<int, int, CancellationToken, Task<PythonInfo?>> FindPythonFunc { get; set; } =
+        (minMinor, maxMinor, ct) => ExoticInstallService.FindPythonAsync(ct, minMinor, maxMinor);
 
     // ── Commands ───────────────────────────────────────────────────────────────
 
@@ -405,7 +408,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
         try
         {
             await CheckSystem();            // Stable base Python (3.10–3.12) + Stable EXOTIC status
-            await CheckPrereleasePython();  // Pre-release base Python (3.12+) + Pre-release EXOTIC status
+            await CheckPrereleasePython();  // Pre-release base Python (3.12–3.14) + Pre-release EXOTIC status
         }
         finally { _detectingAll = false; }
 
@@ -585,13 +588,13 @@ public partial class ExoticSetupViewModel : ViewModelBase
         finally { ClearBusy(); _cts = null; }
     }
 
-    /// <summary>Pre-release's own "Check System", scoped to finding a Python >=3.12 independently of Stable's search.</summary>
+    /// <summary>Pre-release's own "Check System", scoped to finding a Python 3.12–3.14 independently of Stable's search.</summary>
     [RelayCommand]
     private async Task CheckPrereleasePython()
     {
         SetBusy();
         if (!_detectingAll) ClearLog();
-        HeadlineText        = "Scanning for Python 3.12+…";
+        HeadlineText        = "Scanning for Python 3.12–3.14…";
         IsProgressVisible   = true;
         IsProgressIndeterminate = true;
 
@@ -605,16 +608,17 @@ public partial class ExoticSetupViewModel : ViewModelBase
             Log("Checking installed Pre-release environment…");
             await RefreshEnvironmentVersionAsync(isStable: false, cts.Token);
 
-            Log("Searching for Python (≥ 3.12) for Pre-release…");
-            var py = await ExoticInstallService.FindPythonAsync(cts.Token, minMinor: 12);
-            if (py is null)
+            Log("Searching for Python 3.12–3.14 for Pre-release…");
+            var py = await FindPythonFunc(PythonInfo.PrereleaseMinMinor, PythonInfo.PrereleaseMaxMinor, cts.Token);
+            if (py is null || !PythonInfo.SupportsPrerelease(py.Version))
             {
                 PrereleasePythonStatusIcon = "✗";
-                PrereleasePythonStatus     = "Not found";
-                Log("  Python 3.12+ not found.");
+                PrereleasePythonStatus     = py is null ? "Not found" : $"Python {py.Version} is too new for EXOTIC   {py.ExePath}";
+                Log(py is null ? "  Python 3.12–3.14 not found." : $"  Found only Python {py.Version} at {py.ExePath}; EXOTIC can't be installed on it.");
+                if (py is not null) _prereleasePythonBaseExe = null;   // an earlier version may have saved it
                 HeadlineText     = OperatingSystem.IsWindows()
-                    ? "Python 3.12+ is not installed.  Download and install it below, then install the pre-release branch."
-                    : "Python 3.12+ is not installed.  Install it manually, then click Check System again.";
+                    ? "Python 3.12–3.14 is not installed.  Download and install 3.12 below, then install the pre-release branch."
+                    : "Python 3.12–3.14 is not installed.  Install it manually, then click Check System again.";
                 PrereleaseGetPythonLabel = OperatingSystem.IsWindows() ? "Download & Install Python 3.12" : "Python 3.12 Setup Help";
                 PrereleaseCanGetPython   = true;
                 PrereleaseCanInstall     = false;
@@ -665,7 +669,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
         if (OperatingSystem.IsLinux())
         {
             HeadlineText = "Python must be installed manually on Linux.";
-            Log("Python 3.12 or higher is required for the pre-release branch. Open a terminal and run:");
+            Log("Python 3.12, 3.13 or 3.14 is required for the pre-release branch. Open a terminal and run:");
             Log("");
             Log("  sudo add-apt-repository ppa:deadsnakes/ppa");
             Log("  sudo apt-get update");
@@ -677,8 +681,8 @@ public partial class ExoticSetupViewModel : ViewModelBase
 
         if (OperatingSystem.IsMacOS())
         {
-            HeadlineText = "Download and install Python 3.12 or higher for macOS.";
-            Log("Python 3.12 or higher is required for the pre-release branch. Download the latest 3.12.x installer from:");
+            HeadlineText = "Download and install Python 3.12 for macOS.";
+            Log("Python 3.12, 3.13 or 3.14 is required for the pre-release branch. Download the latest 3.12.x installer from:");
             Log("");
             Log("  https://www.python.org/downloads/macos/");
             Log("");
@@ -773,15 +777,15 @@ public partial class ExoticSetupViewModel : ViewModelBase
 
         var venvPython = ExoticInstallService.GetVenvPythonExe(venvPath);
 
-        // Pre-release requires Python >=3.12. A venv created before that requirement existed
-        // (or from an older base interpreter) would silently keep running its own stale Python
+        // Pre-release requires Python 3.12–3.14. A venv created before that requirement existed
+        // (or from another base interpreter) would silently keep running its own unusable Python
         // forever otherwise — EXISTS is not the same as COMPATIBLE. Rebuild it fresh in that case.
         if (!isStable && File.Exists(venvPython))
         {
             var existingVer = await ExoticInstallService.GetVersionAsync(venvPython, ct);
-            if (existingVer is null || !PythonInfo.IsCompatible(existingVer, minMinor: 12))
+            if (!PythonInfo.SupportsPrerelease(existingVer))
             {
-                Log($"Existing Pre-release environment uses Python {existingVer ?? "?"}, which no longer meets the ≥3.12 requirement — rebuilding it fresh…");
+                Log($"Existing Pre-release environment uses Python {existingVer ?? "?"}, which doesn't meet the 3.12–3.14 requirement — rebuilding it fresh…");
                 try { Directory.Delete(venvPath, recursive: true); } catch (Exception ex) { Log($"  (could not remove old environment: {ex.Message})"); }
             }
         }
@@ -915,7 +919,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
             }
         }
         var pythonForCheck = !string.IsNullOrEmpty(_prereleasePythonExe) ? _prereleasePythonExe : _prereleasePythonBaseExe;
-        if (pythonForCheck is null) { PrereleaseVersionCheckStatus = "✗  Python 3.12+ is not detected. Run Check System on the Pre-release card first."; return; }
+        if (pythonForCheck is null) { PrereleaseVersionCheckStatus = "✗  Python 3.12–3.14 is not detected. Run Check System on the Pre-release card first."; return; }
 
         SetBusy();
         PrereleaseVersionCheckStatus = "⟳  Checking… (resolves the branch's real version — can take up to a minute)";
@@ -935,7 +939,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
             {
                 PrereleaseVersionCheckStatus = $"ℹ  Not installed yet — latest on this branch: {result.RemoteVersion}";
             }
-            else if (string.Equals(result.RemoteVersion, _prereleaseCachedVersion, StringComparison.OrdinalIgnoreCase))
+            else if (ExoticRuntimeService.IsSameBuild(result.RemoteVersion, _prereleaseCachedVersion))
             {
                 PrereleaseVersionCheckStatus = $"✓  Up to date  ({result.RemoteVersion})";
             }
@@ -955,7 +959,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
     private async Task InstallBranch()
     {
         if (BlockedByRun()) return;
-        if (_prereleasePythonBaseExe is null) { HeadlineText = "Python 3.12+ is not detected.  Run  Check System  on the Pre-release card first."; return; }
+        if (_prereleasePythonBaseExe is null) { HeadlineText = "Python 3.12–3.14 is not detected.  Run  Check System  on the Pre-release card first."; return; }
         if (string.IsNullOrWhiteSpace(BranchUrl)) { HeadlineText = "Paste a GitHub repository URL above before installing."; return; }
 
         if (ShowConfirmAsync is not null)

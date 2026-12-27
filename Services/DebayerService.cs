@@ -151,7 +151,7 @@ print(f"DONE:{written}")
             return new DebayerResult(false, $"Directory not found: {sourceDir}", "", 0);
         pattern ??= BayerPatternService.ResolveFolder(sourceDir);
 
-        var pythonExe = NormalizePythonExe(pythonExePath) ?? DerivePythonExe(exoticExePath);
+        var pythonExe = NormalizePythonExe(pythonExePath) ?? ExoticRuntimeService.DerivePythonExe(exoticExePath);
         if (pythonExe is null)
             return new DebayerResult(false,
                 "Python not found — install Python and EXOTIC using the EXOTIC Setup tab first.", "", 0);
@@ -318,20 +318,7 @@ print(f"DONE:{written}")
         }
     }
 
-    // ── Python resolution — mirrors PlateSolveService's identical private helpers ──
-    private static string? DerivePythonExe(string exoticExePath)
-    {
-        if (string.IsNullOrEmpty(exoticExePath)) return null;
-        var directPython = NormalizePythonExe(exoticExePath);
-        if (directPython is not null) return directPython;
-        var scriptsDir = Path.GetDirectoryName(exoticExePath);
-        if (scriptsDir is null) return null;
-        var envDir = Path.GetDirectoryName(scriptsDir);
-        if (envDir is null) return null;
-        var python = Path.Combine(envDir, "python.exe");
-        return File.Exists(python) ? python : null;
-    }
-
+    // ── Python resolution — mirrors PlateSolveService's identical private helper ──
     private static string? NormalizePythonExe(string pythonExePath)
     {
         if (string.IsNullOrWhiteSpace(pythonExePath)) return null;

@@ -189,13 +189,13 @@
                                         Content="Check System"
                                         Command="{Binding CheckPrereleasePythonCommand}"
                                         IsEnabled="{Binding CanCheck}"
-                                        ToolTip.Tip="Searches for a Python 3.12+ interpreter, used only to create this environment — independent of Stable's Python in its own card."/>
+                                        ToolTip.Tip="Searches for a Python 3.12–3.14 interpreter, used only to create this environment — independent of Stable's Python in its own card."/>
                                 <Button Classes="toolbar" Margin="0,0,0,4"
                                         Content="{Binding PrereleaseGetPythonLabel}"
                                         Command="{Binding GetPrereleasePythonCommand}"
                                         IsEnabled="{Binding PrereleaseCanGetPython}"
                                         IsVisible="{Binding IsNotLinux}"
-                                        ToolTip.Tip="Downloads and installs Python 3.12.10 from python.org — used only to build the Pre-release environment (some dev branches require 3.12+, which Stable's Python can't satisfy). Use it if no 3.12 was found, or to repair a corrupt one. Installs Python only; it doesn't touch EXOTIC."/>
+                                        ToolTip.Tip="Downloads and installs Python 3.12.10 from python.org — used only to build the Pre-release environment (some dev branches require 3.12–3.14, which Stable's Python can't satisfy). Use it if no 3.12 was found, or to repair a corrupt one. Installs Python only; it doesn't touch EXOTIC."/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>

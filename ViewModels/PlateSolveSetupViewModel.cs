@@ -17,9 +17,9 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [ObservableProperty] private bool _useNextAstro      = false;
     [ObservableProperty] private bool _useStarFix        = false;
 
-    // NextAstroPlateSolution only exists in the EXOTIC pre-release dev build built off the
-    // 4.3.2 tag — reported by pip/setuptools_scm as "4.3.2.dev<N>+g<hash>.d<date>", not a
-    // clean "4.3.2". Defaults to false (grayed out) until CheckNextAstroSupportAsync confirms it.
+    // NextAstroPlateSolution only exists in EXOTIC 4.3.2 and later, development builds included
+    // ("4.3.2.dev<N>+g<hash>.d<date>"). Defaults to false (grayed out) until
+    // CheckNextAstroSupportAsync confirms it.
     [ObservableProperty] private bool _isNextAstroSupported = false;
 
     public string NextAstroRequirementNote { get; } =
@@ -471,7 +471,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Detects whether the installed EXOTIC is the pre-release dev build that contains
+    /// Detects whether the installed EXOTIC is 4.3.2 or later, the versions that contain
     /// NextAstroPlateSolution, and enables/disables the NextAstro option accordingly. If a
     /// previously-saved config had NextAstro selected but it's no longer supported (e.g. the
     /// user reinstalled stable EXOTIC since last saving), falls back to Astrometry.net rather
@@ -496,7 +496,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             var version = pythonExe is not null
                 ? await ExoticInstallService.GetExoticVersionAsync(pythonExe)
                 : null;
-            IsNextAstroSupported = version?.StartsWith("4.3.2.dev", StringComparison.OrdinalIgnoreCase) == true;
+            IsNextAstroSupported = ExoticRuntimeService.HasPrereleaseFeatures(version);
         }
         catch
         {
