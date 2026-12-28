@@ -73,8 +73,9 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     public Func<string, string, Task>? ShowInfoFunc { get; set; }
 
     // ── Fallback solver (issue #94) ───────────────────────────────────────────
-    // Tried on a frame the active solver fails. Only the local solvers, only when installed,
-    // and never the active solver itself.
+    // Tried on a frame the active solver fails. ASTAP and StarFix when installed, NextAstro when the
+    // EXOTIC in use has it, Astrometry.net, and never the active solver itself. The list holds the
+    // names the user sees ("Astrometry.net"); config.json holds the keys ("AstrometryNet").
     [ObservableProperty] private System.Collections.ObjectModel.ObservableCollection<string> _fallbackChoices = ["None"];
     [ObservableProperty] private string _selectedFallback = "None";
     [ObservableProperty] private string _fallbackNote = "";
@@ -115,6 +116,9 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             if (!string.IsNullOrWhiteSpace(AstapExePath) && File.Exists(AstapExePath)) choices.Add("ASTAP");
             else missing.Add("ASTAP");
         }
+        // The online services, for the nights one of them is down (#94). NextAstro is in EXOTIC 4.3.2 and later only.
+        if (ActiveSolverKey != "NextAstro" && IsNextAstroSupported) choices.Add("NextAstro");
+        if (ActiveSolverKey != "AstrometryNet") choices.Add(PlateSolveService.SolverLabel("AstrometryNet"));
         var rebuilding = _rebuildingFallbackChoices;
         _rebuildingFallbackChoices = true;   // a new list also clears the drop-down for a moment
         if (!choices.SequenceEqual(FallbackChoices)) FallbackChoices = new(choices);
@@ -171,6 +175,8 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     }
 
     partial void OnSolveAllFramesChanged(bool value) => CheckOnlineSolveAllWarning();
+
+    partial void OnIsNextAstroSupportedChanged(bool value) => RefreshFallbackChoices();
 
     // Astrometry.net/NextAstro solve one frame per network round-trip to a hosted service —
     // solving every frame in a directory can take a while, unlike ASTAP's instant local solve.
@@ -287,9 +293,10 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [RelayCommand]
     private void Save()
     {
-        var solver = ActiveSolverKey;
+        var solver   = ActiveSolverKey;
+        var fallback = PlateSolveService.SolverKey(SelectedFallback ?? "None");
         SaveCallback?.Invoke(solver, AstapExePath, AstapCatalogDir, SearchRadius, Downsample, SolveAllFrames, StarFixExePath,
-                             SelectedFallback is "ASTAP" or "StarFix" && SelectedFallback != solver ? SelectedFallback : "None");
+                             PlateSolveService.FallbackSolvers.Contains(fallback) && fallback != solver ? fallback : "None");
         CloseCallback?.Invoke();
     }
 
@@ -453,6 +460,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
 
     public void LoadFromConfig(string solver, string astapPath, string catalogDir, int searchRadius, int downsample, bool solveAllFrames = false, string starFixPath = "", string fallbackSolver = "None")
     {
+        fallbackSolver   = PlateSolveService.SolverLabel(fallbackSolver);
         _savedFallback   = fallbackSolver;
         StarFixExePath   = starFixPath;   // set before UseStarFix so detection reflects the saved path, not a fresh registry lookup
         UseAstap         = solver == "ASTAP";

@@ -1071,7 +1071,7 @@ public partial class ObservationViewModel : ViewModelBase
             else
             {
                 // ASTAP and StarFix don't need EXOTIC; Astrometry.net and NextAstro do (#94).
-                bool canSolve = !PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig) || await ResolveExoticRuntimeForPlateSolveAsync();
+                bool canSolve = await RuntimeReadyForPlateSolveAsync();
                 if (FitsDir != folder) return;   // or this solve would end among the new folder's values
                 if (!canSolve)
                 {
@@ -1129,7 +1129,7 @@ public partial class ObservationViewModel : ViewModelBase
             EquipmentTarget.PlateSolveStatus = "⚠  No FITS file found — set FITS Files Directory first";
             return;
         }
-        bool canSolve = !PlateSolveService.NeedsExotic(EquipmentTarget.PlateSolverConfig) || await ResolveExoticRuntimeForPlateSolveAsync();
+        bool canSolve = await RuntimeReadyForPlateSolveAsync();
         if (FitsDir != folder) return;
         if (!canSolve)
         {
@@ -1146,6 +1146,17 @@ public partial class ObservationViewModel : ViewModelBase
     {
         var pythonPath = ResolveActivePythonPathFunc?.Invoke();
         return Services.ExoticRuntimeService.ResolveAsync(string.IsNullOrWhiteSpace(pythonPath) ? PythonExePath : pythonPath, ExoticExePath);
+    }
+
+    /// <summary>Whether a plate solve can start: Astrometry.net and NextAstro need EXOTIC, ASTAP and StarFix
+    /// don't. With an online fallback EXOTIC is looked for too, but without it the active solver still runs
+    /// and only the fallback is given up (#94).</summary>
+    private async Task<bool> RuntimeReadyForPlateSolveAsync()
+    {
+        var config = EquipmentTarget.PlateSolverConfig;
+        if (PlateSolveService.NeedsExotic(config)) return await ResolveExoticRuntimeForPlateSolveAsync();
+        if (PlateSolveService.FallbackNeedsExotic(config)) await ResolveExoticRuntimeForPlateSolveAsync();
+        return true;
     }
 
     private async Task<bool> ResolveExoticRuntimeForPlateSolveAsync()

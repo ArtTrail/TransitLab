@@ -873,9 +873,10 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     /// EXOTIC and it can be found, otherwise those of the last solve.</summary>
     private async Task<(string Python, string Exotic)?> SolverRuntimeAsync(PlateSolveService.SolverConfig? config)
     {
-        if (!PlateSolveService.NeedsExotic(config) || ResolveExoticRuntimeFunc is not { } resolve) return (_psPythonExe, _psExoticExe);
+        bool needed = PlateSolveService.NeedsExotic(config);
+        if (!needed && !PlateSolveService.FallbackNeedsExotic(config) || ResolveExoticRuntimeFunc is not { } resolve) return (_psPythonExe, _psExoticExe);
         var runtime = await resolve();
-        if (runtime is null) return null;
+        if (runtime is null) return needed ? null : (_psPythonExe, _psExoticExe);   // only an online fallback is then given up (#94)
         return (runtime.PythonExePath, string.IsNullOrWhiteSpace(runtime.ExoticExePath) ? _psExoticExe : runtime.ExoticExePath);
     }
 
@@ -1150,18 +1151,23 @@ public partial class EquipmentTargetViewModel : ViewModelBase
     [RelayCommand] private async Task RetryPlateSolve()
     {
         if (string.IsNullOrEmpty(_psFitsPath)) return;
-        if (PlateSolveService.NeedsExotic(PlateSolverConfig))   // ASTAP and StarFix run without it
+        // ASTAP and StarFix run without EXOTIC; with an online fallback it is looked for, but not required (#94).
+        bool needed = PlateSolveService.NeedsExotic(PlateSolverConfig);
+        if (needed || PlateSolveService.FallbackNeedsExotic(PlateSolverConfig))
         {
             var runtime = ResolveExoticRuntimeFunc is { } resolve ? await resolve() : await ExoticRuntimeService.ResolveAsync(_psPythonExe, _psExoticExe);
             if (!FitsHeaderService.IsIn(_psFitsPath, FitsDirFunc?.Invoke() ?? "")) return;   // the user has chosen another folder meanwhile
-            if (runtime is null)
+            if (runtime is null && needed)
             {
                 PlateSolveStatus = "⚠  EXOTIC not found — install EXOTIC and retry";
                 return;
             }
-            _psPythonExe = runtime.PythonExePath;
-            if (!string.IsNullOrWhiteSpace(runtime.ExoticExePath))
-                _psExoticExe = runtime.ExoticExePath;
+            if (runtime is not null)
+            {
+                _psPythonExe = runtime.PythonExePath;
+                if (!string.IsNullOrWhiteSpace(runtime.ExoticExePath))
+                    _psExoticExe = runtime.ExoticExePath;
+            }
         }
         await StartPlateSolveAsync(_psFitsPath, _psSaveDir, _psExoticExe, _psPythonExe);
     }

@@ -86,6 +86,8 @@ public static class RevisionHistoryData
             "• Fix (issue #120): with AAVSO VSP comparison stars, stars that are saturated in the image are reported as too bright instead of as having no detectable signal. When every chart star is saturated, the message no longer suggests the field is too faint.",
             "• Fix: Python & EXOTIC Setup no longer lets the Stable environment be installed on a Python that stable EXOTIC can't run on (3.13 or later). Install Environment stays off for Stable, and the message says to install Python 3.10–3.12 or use the pre-release. On 3.13 the install ended in a long pip error.",
             "• Change: the MicroObservatory list notes that MicroObservatory's \"% Clear\" weather figure hasn't changed since 21 October 2026, also on cloudy nights, a known problem on their side.",
+            "• New (issue #94): NextAstro and Astrometry.net can now be the fallback solver too, for nights when one online service is down: with Astrometry.net active and NextAstro as the fallback, a frame nova.astrometry.net doesn't solve goes to NextAstro. NextAstro is offered when the EXOTIC in use is the pre-release. With ASTAP or StarFix active, an online fallback is skipped when EXOTIC isn't installed.",
+            "• Fix (issue #94): when an online plate solver fails, the message now names the step that failed, for example that nova.astrometry.net didn't answer at its Login step, instead of \"plate solver returned no file\". It then names the other solvers to try. A service that fails its Login before solving any frame is not asked again for the remaining frames, which saves several minutes per frame.",
         ]),
         new("2.10.4", "2026-12-13",
         [

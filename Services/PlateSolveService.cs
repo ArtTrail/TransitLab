@@ -22,7 +22,8 @@ public static partial class PlateSolveService
 {
     public record Result(bool Success, string Message, double WcsPixelScaleArcsec = 0, bool SmallImageWarning = false, string FirstSolvedPath = "", bool IsPartialSuccess = false,
         bool SolverUnavailable = false,    // the solver itself can't be started, so it would fail on every frame
-        string Details = "");              // about the solution, for the session log: "48/49 matched, RMS 1.81px"
+        string Details = "",               // about the solution, for the session log: "48/49 matched, RMS 1.81px"
+        bool ServiceProblem = false);      // an online service failed at one of its steps, not the frame (#94)
 
     /// <summary>Solver selection and ASTAP parameters.</summary>
     public record SolverConfig(
@@ -36,7 +37,7 @@ public static partial class PlateSolveService
         double? Ra              = null,  // decimal degrees — hint for every solver (ASTAP: when the frame's header has no position)
         double? Dec             = null,  // decimal degrees
         string StarFixExePath   = "",    // StarFix install root
-        string FallbackSolver   = "None"); // issue #94: "None" | "ASTAP" | "StarFix" — tried on a frame the main solver fails
+        string FallbackSolver   = "None"); // issue #94: "None" | "ASTAP" | "StarFix" | "NextAstro" | "AstrometryNet" — tried on a frame the main solver fails
 
     // Inline Python script — called by the conda Python that has EXOTIC installed.
     // Shared by both online solvers (AstrometryNet's PlateSolution and NextAstro's
@@ -57,8 +58,15 @@ app_version = sys.argv[7]
 
 # Redirect library stdout to stderr so progress text doesn't pollute our
 # result channel — only the final path (or FAILED: line) goes to stdout.
+# What EXOTIC prints is also kept: EXOTIC 4.3.1 names the step that failed only there.
+class _Kept:
+    def __init__(self, stream): self.stream, self.text = stream, []
+    def write(self, s): self.text.append(s); return self.stream.write(s)
+    def flush(self): self.stream.flush()
+    def __getattr__(self, name): return getattr(self.stream, name)   # encoding, isatty, fileno, buffer, ...
 _real_stdout = sys.stdout
-sys.stdout   = sys.stderr
+_kept        = _Kept(sys.stderr)
+sys.stdout   = _kept
 
 try:
     Path(save_dir, "temp").mkdir(parents=True, exist_ok=True)
@@ -109,12 +117,24 @@ sys.stdout = _real_stdout
 if wcs_file and Path(str(wcs_file)).exists():
     print(str(wcs_file))
 else:
-    # EXOTIC 4.3.2 notes the step that failed; 4.3.1 doesn't.
+    # EXOTIC 4.3.2 notes the step that failed; 4.3.1 only prints it ("... due to Login. EXOTIC will continue ...").
+    import re
     step = " ".join(str(getattr(ps, "last_error_type", None) or "").split())
+    if not step:
+        said = re.findall(r"could not retrieve a plate solution from .*? due to (.+?)\. EXOTIC will continue", "".join(_kept.text), re.S)
+        step = " ".join(said[-1].split()) if said else ""
+    service = "NextAstro" if solver_name == "nextastro" else "nova.astrometry.net"
     if step.startswith("Source extraction"):
         print("FAILED: no stars were found in this frame. If it is overexposed or empty, exclude it in Image Analysis and solve again")
+    elif step == "Login":
+        # The first step: the service didn't answer at all, so no frame will get through.
+        print(f"FAILED: {service} didn't answer (its Login step failed after several tries), so the service may be down or unreachable")
+        sys.exit(3)
+    elif step:
+        print(f"FAILED: {service} gave no solution: its {step} step failed after several tries")
+        sys.exit(4)
     else:
-        print("FAILED: plate solver returned no file" + (f" ({step})" if step else ""))
+        print("FAILED: plate solver returned no file")
 """;
 
     // One solve at a time, so that two solves never write into the same frame.
@@ -192,7 +212,7 @@ else:
         // exotic.exe → <env>\python.exe; venv: both in Scripts), falling back to FindPythonAsync
         // for --user pip installs.
         string? pythonExe = null;
-        if (IsOnlineSolver(config.Solver))
+        if (IsOnlineSolver(config.Solver) || fbName is not null && IsOnlineSolver(fbName))
         {
             pythonExe = NormalizePythonExe(pythonExePath)
                      ?? ExoticRuntimeService.DerivePythonExe(exoticExePath)
@@ -200,7 +220,13 @@ else:
         }
 
         await using var main     = CreateFrameSolver(config.Solver, config, saveDir, pythonExe);
-        await using var fallback = fbName is null ? null : CreateFrameSolver(fbName, config, saveDir, null);
+        // An online fallback for ASTAP or StarFix is skipped when no Python for EXOTIC is found.
+        if (fbName is not null && IsOnlineSolver(fbName) && !IsOnlineSolver(config.Solver) && pythonExe is null)
+        {
+            SessionLogService.Write($"[PlateSolve] The fallback solver, {SolverLabel(fbName)}, is skipped: it needs EXOTIC, and no Python was found.");
+            fbName = null;
+        }
+        await using var fallback = fbName is null ? null : CreateFrameSolver(fbName, config, saveDir, pythonExe);
 
         return config.SolveAllFrames
             ? await SolveAllFramesAsync(fitsPath, main, fallback, progress, ct, excludedSet)
@@ -467,7 +493,9 @@ else:
             {
                 var reason = output.Length > 7 ? output[8..].Trim() : "unknown error";
                 SessionLogService.Write($"[PlateSolve] ✗  {Path.GetFileName(fitsPath)} — {reason}");
-                return new Result(false, $"Plate solve failed — {reason}", SolverUnavailable: proc.ExitCode == 2);
+                // 2: EXOTIC can't be loaded; 3: the service didn't answer; 4: the service failed at a later step.
+                return new Result(false, $"Plate solve failed — {reason}", SolverUnavailable: proc.ExitCode is 2 or 3,
+                                  ServiceProblem: proc.ExitCode is 3 or 4);
             }
 
             // output is the wcs.fits path

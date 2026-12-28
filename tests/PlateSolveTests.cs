@@ -82,6 +82,11 @@ static partial class PlateSolveTests
         await Run("With no solver that can be started the reason is said once", NoSolverLeft);
         await Run("A solver that has worked before is given up only after three failed starts in a row", FailedStarts);
         await Run("Without EXOTIC the online solver is tried once, and the fallback solves the frames", NoExotic);
+        await Run("When nova.astrometry.net doesn't answer, the result says so and names the other solvers (#94)", AstrometryNetDown);
+        await Run("NextAstro as the fallback solves the frames, and the service that is down is asked once (#94)", NextAstroAfterAstrometryNet);
+        await Run("A later step of a service that fails is the frame's failure, and is named (#94)", LaterStepFails);
+        await Run("ASTAP with Astrometry.net as the fallback (#94)", OnlineFallbackForAstap);
+        await Run("Plate Solve Setup offers the online solvers as fallbacks (#94)", OnlineFallbackChoices);
         await Run("When StarFix ends between two frames, the run goes on one process per frame", StarFixEndsBetweenFrames);
         await Run("When StarFix crashes while writing, the next process gets the whole frame", StarFixCrashes);
         await Run("Other text on StarFix's output isn't taken for an answer", StarFixNoise);

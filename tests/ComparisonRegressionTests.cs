@@ -2216,8 +2216,14 @@ finally
     PlateSolveService.SolverConfig Cfg(string s, string fb) => new(s, "", FallbackSolver: fb);
     Check(PlateSolveService.EffectiveFallback(Cfg("ASTAP", "StarFix")) == "StarFix", "fallback: ASTAP → StarFix");
     Check(PlateSolveService.EffectiveFallback(Cfg("StarFix", "StarFix")) is null, "fallback: never the active solver");
-    Check(PlateSolveService.EffectiveFallback(Cfg("ASTAP", "None")) is null && PlateSolveService.EffectiveFallback(Cfg("ASTAP", "AstrometryNet")) is null,
-          "fallback: None, or an online solver, means no fallback");
+    Check(PlateSolveService.EffectiveFallback(Cfg("ASTAP", "None")) is null && PlateSolveService.EffectiveFallback(Cfg("ASTAP", "Unknown")) is null,
+          "fallback: None, or an unknown solver, means no fallback");
+    Check(PlateSolveService.EffectiveFallback(Cfg("ASTAP", "AstrometryNet")) == "AstrometryNet" && PlateSolveService.EffectiveFallback(Cfg("AstrometryNet", "NextAstro")) == "NextAstro" &&
+          PlateSolveService.EffectiveFallback(Cfg("NextAstro", "NextAstro")) is null,
+          "fallback: the online solvers can be fallbacks too (#94)");
+    Check(PlateSolveService.FallbackNeedsExotic(Cfg("ASTAP", "AstrometryNet")) && !PlateSolveService.FallbackNeedsExotic(Cfg("ASTAP", "StarFix")) &&
+          !PlateSolveService.FallbackNeedsExotic(Cfg("AstrometryNet", "NextAstro")),
+          "fallback: EXOTIC is looked for when only the fallback needs it");
     Check(!PlateSolveService.NeedsExotic(Cfg("StarFix", "ASTAP")) && !PlateSolveService.NeedsExotic(Cfg("ASTAP", "None")) &&
           PlateSolveService.NeedsExotic(Cfg("AstrometryNet", "StarFix")) && PlateSolveService.NeedsExotic(Cfg("NextAstro", "None")),
           "EXOTIC is needed only for an online active solver");

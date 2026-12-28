@@ -782,7 +782,7 @@ public partial class MainWindowViewModel : ViewModelBase
             "NextAstro" => "Solver: NextAstro",
             "StarFix"   => "Solver: StarFix",
             _           => "Solver: Astrometry.net",
-        } + (PlateSolveService.EffectiveFallback(config) is { } fb ? $"  (fallback: {fb})" : "");
+        } + (PlateSolveService.EffectiveFallback(config) is { } fb ? $"  (fallback: {PlateSolveService.SolverLabel(fb)})" : "");
 
         if (save) ConfigService.Save(_cfg);
     }

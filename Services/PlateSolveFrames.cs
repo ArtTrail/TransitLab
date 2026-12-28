@@ -13,16 +13,27 @@ namespace TransitLab.Services;
 /// </summary>
 public static partial class PlateSolveService
 {
-    /// <summary>The solvers that can be a fallback: the two local ones.</summary>
-    public static readonly string[] FallbackSolvers = ["ASTAP", "StarFix"];
+    /// <summary>The solvers that can be a fallback: the two local ones and, since the online services
+    /// are sometimes down, the two online ones too.</summary>
+    public static readonly string[] FallbackSolvers = ["ASTAP", "StarFix", "NextAstro", "AstrometryNet"];
 
     public static bool IsOnlineSolver(string? solver) => solver is not ("ASTAP" or "StarFix");
+
+    /// <summary>A solver's name as the user sees it: "Astrometry.net" for the key "AstrometryNet".</summary>
+    public static string SolverLabel(string key) => key == "AstrometryNet" ? "Astrometry.net" : key;
+
+    /// <summary>The key of a solver's name as the user sees it.</summary>
+    public static string SolverKey(string label) => label == "Astrometry.net" ? "AstrometryNet" : label;
 
     /// <summary>
     /// True when a plate solve with this config needs EXOTIC's Python: only the online solvers
     /// (Astrometry.net, NextAstro) go through EXOTIC; ASTAP and StarFix run on their own.
     /// </summary>
     public static bool NeedsExotic(SolverConfig? config) => IsOnlineSolver(config?.Solver ?? "AstrometryNet");
+
+    /// <summary>True when only the fallback goes through EXOTIC. EXOTIC is then looked for, but a solve
+    /// can start without it: the fallback is given up, and the active solver still runs.</summary>
+    public static bool FallbackNeedsExotic(SolverConfig? config) => !NeedsExotic(config) && EffectiveFallback(config) is { } fb && IsOnlineSolver(fb);
 
     /// <summary>The fallback to use, or null: "None", unknown, or the same as the active solver.</summary>
     public static string? EffectiveFallback(SolverConfig? config)
@@ -46,7 +57,12 @@ public static partial class PlateSolveService
         int Total, int Solved, int Failed,
         IReadOnlyDictionary<string, int> SolvedBy,
         string FirstSolvedPath, bool AnySmallImageWarning,
-        string SolverProblem = "");   // which solver can't be started, and why
+        string SolverProblem = "",    // which solver can't be started, and why
+        bool AnyServiceProblem = false);   // an online service failed, rather than a frame
+
+    /// <summary>What to do when an online service fails and no fallback is set.</summary>
+    public static string OtherSolversAdvice(string failedSolver) =>
+        $"Choose another solver in Tools → Plate Solve Setup ({(failedSolver == "NextAstro" ? "Astrometry.net" : "NextAstro with the EXOTIC pre-release")}, ASTAP or StarFix), or set one as the fallback solver.";
 
     /// <summary>
     /// Solves <paramref name="files"/> in order with <paramref name="main"/>; a frame it fails is
@@ -61,7 +77,7 @@ public static partial class PlateSolveService
         var solvedBy = new Dictionary<string, int> { [main.Name] = 0 };
         if (fallback is not null) solvedBy[fallback.Name] = 0;
         int solved = 0, failed = 0;
-        bool smallImage = false, fallbackStarted = false;
+        bool smallImage = false, fallbackStarted = false, serviceProblem = false;
         string first = "";
         SolverState mainState = new(), fallbackState = new();
 
@@ -90,6 +106,7 @@ public static partial class PlateSolveService
             var r = skipMain ? new Result(false, mainState.Problem) : await TryFrameAsync(main, files[i], ct);
             if (!skipMain) mainState.Add(r);
             if (r.SmallImageWarning) smallImage = true;
+            if (r.ServiceProblem) serviceProblem = true;
             string? by = r.Success ? main.Name : null;
 
             if (!r.Success && fallback is not null && !fallbackState.GivenUp)
@@ -127,7 +144,7 @@ public static partial class PlateSolveService
         var problems = new[] { (Solver: main, State: mainState), (Solver: fallback, State: fallbackState) }
             .Where(s => s.State.GivenUp)
             .Select(s => $"{s.Solver!.Name} can't be used: {s.State.Problem.TrimEnd('.')}.");
-        return new FrameRunResult(files.Count, solved, failed, solvedBy, first, smallImage, string.Join(" ", problems));
+        return new FrameRunResult(files.Count, solved, failed, solvedBy, first, smallImage, string.Join(" ", problems), serviceProblem);
     }
 
     /// <summary>
@@ -290,7 +307,7 @@ public static partial class PlateSolveService
         if (fallback is null || readOnly is not null)
         {
             SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {Path.GetFileName(fitsPath)} — {r.Message}");
-            return r;
+            return r.ServiceProblem && fallback is null ? r with { Message = $"{r.Message}. {OtherSolversAdvice(main.Name)}" } : r;
         }
 
         SessionLogService.Write($"[PlateSolve/{main.Name}] ✗  {Path.GetFileName(fitsPath)} — {r.Message} — trying the fallback solver, {fallback.Name}.");
@@ -329,6 +346,9 @@ public static partial class PlateSolveService
                                 $", {run.Failed} failed, in {sw.Elapsed.TotalSeconds:F1} s.");
 
         string summary = $"{SummarizeRun(run, showSolvers: fallback is not null)} {run.SolverProblem}".TrimEnd();
+
+        if (run.Solved == 0 && main.IsOnline && fallback is null && run.AnyServiceProblem)
+            summary = $"{summary} {OtherSolversAdvice(main.Name)}";
 
         if (run.Solved == 0 && main.Name == "ASTAP")
         {
