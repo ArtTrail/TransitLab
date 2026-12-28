@@ -27,8 +27,10 @@ Additional features include:
   • Editable submission history table (export CSV/XLSX, import FinalParams JSON)
   • Python & EXOTIC setup wizard (install, upgrade, uninstall)
   • Automation mode for hands-off, time-triggered reduction runs
-  • Automatic update checker with one-click download, plus a notice when
-    the EXOTIC 4.3.2 pre-release you have installed is out of date
+  • Automatic update checker. Update Now installs a new version and
+    reopens TransitLab, on Windows, macOS and Linux (each download is
+    checked against its signature first). Also a notice when the EXOTIC
+    4.3.2 pre-release you have installed is out of date
   • In-app feedback submission (Help → Submit Feedback) and
     Help → Support (email and the Exoplanet Watch Slack)
 

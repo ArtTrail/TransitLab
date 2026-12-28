@@ -236,10 +236,9 @@ public partial class MainWindowViewModel : ViewModelBase
         await CheckSelfUpdateAsync();
     }
 
-    // Only offered when this instance is an Inno-managed install (installer\TransitLab.iss)
-    // AND the latest release actually has a Setup .exe asset — both are independently checked
-    // since older releases predate the installer and a portable/manual copy can't be safely
-    // reinstalled over silently.
+    // Only offered when this copy can be updated in place (an Inno-managed install on Windows, a
+    // TransitLab.app on a Mac, any Linux folder) AND the latest release has the file this system
+    // installs from: the Windows installer, the DMG for this Mac's processor, the Linux tar.gz (#125).
     private async Task CheckSelfUpdateAsync()
     {
         _pendingInstallerUpdate = null;
@@ -247,7 +246,7 @@ public partial class MainWindowViewModel : ViewModelBase
         if (!UpdateService.IsSelfUpdateCapable()) return;
 
         var installerInfo = await UpdateService.CheckInstallerAsync(Version);
-        if (installerInfo is null) return;
+        if (installerInfo is null || installerInfo.DownloadUrl.Length == 0) return;
 
         _pendingInstallerUpdate = installerInfo;
         CanSelfUpdate = true;
@@ -258,48 +257,53 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         SessionLogService.Write("[Update] User clicked Update Now (self-update)");
         if (_pendingInstallerUpdate is null || await SelfUpdateMustWaitAsync()) return;
-
-        var tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "TransitLab");
-        System.IO.Directory.CreateDirectory(tempDir);
-        var destPath = System.IO.Path.Combine(tempDir, _pendingInstallerUpdate.AssetName);
+        var update = _pendingInstallerUpdate;
 
         IsUpdateAvailable   = false;
         IsUpdateDownloading = true;
         UpdateStatusText    = "Downloading update…";
 
-        try
+        var progress = new Progress<(long done, long total)>(t =>
         {
-            var progress = new Progress<(long done, long total)>(t =>
+            if (t.total > 0)
             {
-                if (t.total > 0)
-                {
-                    UpdateProgress   = (double)t.done / t.total * 100;
-                    UpdateStatusText = $"Downloading update… {t.done / 1_048_576.0:F1} MB / {t.total / 1_048_576.0:F1} MB";
-                }
-            });
-            await ExoticInstallService.DownloadFileAsync(_pendingInstallerUpdate.DownloadUrl, destPath, progress, default);
+                UpdateProgress   = (double)t.done / t.total * 100;
+                UpdateStatusText = $"Downloading update… {t.done / 1_048_576.0:F1} MB / {t.total / 1_048_576.0:F1} MB";
+            }
+        });
+        // Downloads it, checks that the offline TransitLab release key signed it and that it is the TransitLab version
+        // announced, and on macOS/Linux unpacks it (UpdateInstaller). Nothing is installed if a check fails, so a
+        // tampered or replaced release file can't be installed.
+        UpdateOutcome outcome;
+        // Off the UI thread: checking the folder, hashing the download and unpacking it (hdiutil, ditto, tar) block.
+        try { outcome = await Task.Run(() => UpdateInstaller.PrepareAsync(update, progress)); }
+        catch (Exception ex) { outcome = new UpdateOutcome(false, ex.Message); }
+        if (!outcome.Ok)
+        {
+            SessionLogService.Write($"[Update] {update.AssetName} not installed: {outcome.Reason}");
+            UpdateStatusText    = $"Update not installed: {outcome.Reason}. Download it from TransitLab's releases page on GitHub instead.";
+            IsUpdateDownloading = false;
+            IsUpdateDone        = true;
+            return;
+        }
+        SessionLogService.Write($"[Update] {update.AssetName}: signature and version checked.");
 
-            // ── Verify the downloaded installer's signature BEFORE running it ──────────
-            // Refuses to launch anything that wasn't signed by the offline TransitLab release key,
-            // so a tampered/replaced release asset can't be silently installed.
-            UpdateStatusText = "Verifying update authenticity…";
-            var verify = await UpdateService.VerifyInstallerAsync(destPath, _pendingInstallerUpdate.SignatureUrl, default);
-            if (!verify.Ok)
+        if (!await CanInstallUpdateAsync()) { UpdateInstaller.Discard(outcome); return; }
+
+        UpdateStatusText = "Installing update — TransitLab will close and reopen automatically…";
+        if (outcome.InstallerPath is not null)
+        {
+            SessionLogService.Write($"[Update] Launching silent installer: {outcome.InstallerPath}");
+            try { UpdateService.LaunchSilentInstall(outcome.InstallerPath); }
+            catch (Exception ex)
             {
-                SessionLogService.Write($"[Update] SIGNATURE CHECK FAILED ({verify.Reason}); installer NOT run and discarded: {destPath}");
-                try { System.IO.File.Delete(destPath); } catch { }
-                UpdateStatusText    = $"Update blocked — could not verify authenticity ({verify.Reason}). The download was discarded and NOT installed. Download the release manually from GitHub if this persists.";
+                UpdateInstaller.Discard(outcome);
+                SessionLogService.Write($"[Update] Self-update failed: {ex.Message}");
+                UpdateStatusText    = $"Update failed: {ex.Message}";
                 IsUpdateDownloading = false;
                 IsUpdateDone        = true;
                 return;
             }
-            SessionLogService.Write("[Update] Installer signature verified against the TransitLab release key.");
-
-            if (!await CanInstallUpdateAsync()) return;
-
-            UpdateStatusText = "Installing update — TransitLab will close and reopen automatically…";
-            SessionLogService.Write($"[Update] Launching silent installer: {destPath}");
-            UpdateService.LaunchSilentInstall(destPath);
 
             // The installer's Restart Manager-based CloseApplications should close this window
             // on its own once it detects the file lock on TransitLab.exe. This is a fallback in
@@ -307,14 +311,25 @@ public partial class MainWindowViewModel : ViewModelBase
             // processes running.
             await Task.Delay(TimeSpan.FromSeconds(5));
             RequestAppExitAction?.Invoke();
+            return;
         }
+
+        // macOS/Linux: the script waits for TransitLab to quit, swaps in the new copy and opens it again.
+        try { await Task.Run(() => UpdateInstaller.StartRestartScript(outcome.RestartScript!)); }
         catch (Exception ex)
         {
-            SessionLogService.Write($"[Update] Self-update failed: {ex.Message}");
-            UpdateStatusText    = $"Update failed: {ex.Message}";
+            // After a timeout the script may still start: mark the update cancelled so it installs nothing and
+            // cleans up, instead of deleting files it may be using.
+            if (ex is TimeoutException) UpdateInstaller.Cancel(outcome);
+            else UpdateInstaller.Discard(outcome);
+            SessionLogService.Write($"[Update] Could not start the install step: {ex}");
+            UpdateStatusText    = $"Update not installed: {ex.Message}. Download it from TransitLab's releases page on GitHub instead.";
             IsUpdateDownloading = false;
             IsUpdateDone        = true;
+            return;
         }
+        SessionLogService.Write($"[Update] Restarting to install (log: {UpdateInstaller.LogPath}).");
+        RequestAppExitAction?.Invoke();
     }
 
     // A run may have started during the download. Leave Update Now available for another try.
@@ -353,7 +368,16 @@ public partial class MainWindowViewModel : ViewModelBase
     private async Task DownloadUpdate()
     {
         SessionLogService.Write("[Update] User clicked Download Update");
-        if (_pendingUpdate is null || BrowseUpdateFolderFunc is null) return;
+        if (_pendingUpdate is null) return;
+        if (_pendingUpdate.DownloadUrl.Length == 0)
+        {
+            // The release has no file for this system: its page has what there is.
+            SessionLogService.Write($"[Update] No {_pendingUpdate.AssetName} in the release; opening the release page");
+            IsUpdateAvailable = false;
+            OpenUrlAction(_pendingUpdate.ReleasePageUrl ?? "https://github.com/ArtTrail/TransitLab/releases/latest");
+            return;
+        }
+        if (BrowseUpdateFolderFunc is null) return;
 
         var folder = await BrowseUpdateFolderFunc();
         if (folder is null) return;
@@ -374,7 +398,8 @@ public partial class MainWindowViewModel : ViewModelBase
                 }
             });
             await ExoticInstallService.DownloadFileAsync(_pendingUpdate.DownloadUrl, destPath, progress, default);
-            UpdateStatusText    = $"Downloaded to {destPath} — extract to update.";
+            UpdateStatusText    = $"Downloaded to {destPath} — " + (OperatingSystem.IsWindows() ? "extract it to update."
+                                  : OperatingSystem.IsMacOS() ? "open it and drag TransitLab to Applications to update." : "unpack it to update.");
             IsUpdateDownloading = false;
             IsUpdateDone        = true;
         }
@@ -388,6 +413,15 @@ public partial class MainWindowViewModel : ViewModelBase
 
     [RelayCommand]
     private void DismissUpdateDone() => IsUpdateDone = false;
+
+    /// <summary>Opens a web page in the browser; tests replace it.</summary>
+    internal Action<string> OpenUrlAction { get; set; } = OpenUrl;
+
+    private static void OpenUrl(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) { SessionLogService.Write($"[Update] Could not open {url}: {ex.Message}"); }
+    }
 
     [RelayCommand]
     private async Task CheckForUpdates()

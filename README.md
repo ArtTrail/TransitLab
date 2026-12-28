@@ -60,10 +60,12 @@
    - **Windows:** `TransitLab-v3.0.0-win-x64.zip` — extract and run `TransitLab.exe` (or use the Inno Setup installer, `TransitLab-Setup-v3.0.0.exe`)
    - **macOS (Apple Silicon):** `TransitLab-v3.0.0-osx-arm64.dmg` — drag to Applications, right-click → Open the first time
    - **macOS (Intel):** `TransitLab-v3.0.0-osx-x64.dmg` — drag to Applications, right-click → Open the first time
-   - **Linux:** `TransitLab-v3.0.0-linux-x64.zip` — extract and run `./TransitLab`
+   - **Linux:** `TransitLab-v3.0.0-linux-x64.tar.gz` — unpack it into a folder of its own (`mkdir TransitLab && tar -xzf TransitLab-v3.0.0-linux-x64.tar.gz -C TransitLab`) and run `./TransitLab`
 2. Open **Tools → Python & EXOTIC Setup** and click **Check System** to verify or install Python and EXOTIC
 
 No installer required. No .NET installation required.
+
+**Updates:** when a new version is out, a banner offers **Update Now**, which downloads it, checks it against its signature, installs it and reopens TransitLab — on Windows (installer copies), macOS and Linux. On macOS and Linux this starts with version 3.0.0, so moving to 3.0.0 itself is a manual install. On Linux, keep TransitLab in a folder of its own: Update Now won't replace a folder that holds other files.
 
 ---
 

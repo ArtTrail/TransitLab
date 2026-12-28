@@ -1,0 +1,2 @@
+# The signed sample must keep its exact bytes, or its signature no longer matches.
+tests/fixtures/update/** -text

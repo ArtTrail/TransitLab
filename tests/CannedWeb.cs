@@ -7,6 +7,7 @@ sealed class CannedWeb(Func<string, string?> reply) : HttpMessageHandler
     public int Requests;
     public Action? Halfway;   // called when half of a reply has arrived
     public bool Late;         // the reply comes from another thread, and not at once
+    public Func<string, byte[]?>? Binary;   // a reply that isn't text (a signature); asked before reply
 
     /// <summary>From here on no service of the app reaches the network, whatever a test makes it ask for.</summary>
     public static void NoNetwork() => new CannedWeb(_ => null).InPlaceOf(
@@ -30,8 +31,10 @@ sealed class CannedWeb(Func<string, string?> reply) : HttpMessageHandler
 
     private Task<HttpResponseMessage> Answer(HttpRequestMessage request)
     {
-        return reply(Uri.UnescapeDataString(request.RequestUri!.ToString())) is { } body
-            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new TwoHalves(System.Text.Encoding.UTF8.GetBytes(body), this)) })
+        var url = Uri.UnescapeDataString(request.RequestUri!.ToString());
+        var bytes = Binary?.Invoke(url) ?? (reply(url) is { } body ? System.Text.Encoding.UTF8.GetBytes(body) : null);
+        return bytes is not null
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new TwoHalves(bytes, this)) })
             : throw new HttpRequestException("No network in this test.");
     }
 

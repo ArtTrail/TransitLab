@@ -2352,6 +2352,114 @@ finally
     Finish(install);
     Check(install.Result && told.Count == 0, "An idle app can install a verified download");
 
+    // #125: Update Now on every system. GitHub's own v2.10.4 release record, and a file signed with the release key.
+    {
+        string Fx(string n) => Path.Combine(AppContext.BaseDirectory, "fixtures", "update", n);
+        var real = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(Fx("transitlab-v2.10.4-release.json")))!;
+        Check(UpdateService.AssetNameFor("3.0.1") == "TransitLab-Setup-v3.0.1.exe" && UpdateService.DownloadNameFor("3.0.1") == "TransitLab-v3.0.1-win-x64.zip",
+              "update: Windows installs from the installer, and Download Update saves the zip");
+        var win = UpdateService.ParseRelease(real, "2.10.3", UpdateService.AssetNameFor)!;
+        Check(win.DownloadUrl.EndsWith("/TransitLab-Setup-v2.10.4.exe") && win.SignatureUrl!.EndsWith("/TransitLab-Setup-v2.10.4.exe.sig")
+              && win.ReleasePageUrl == "https://github.com/ArtTrail/TransitLab/releases/tag/v2.10.4", $"update: the installer, its signature and the page: {win}");
+        var dmg = UpdateService.ParseRelease(real, "2.10.3", v => $"TransitLab-v{v}-osx-x64.dmg")!;
+        Check(dmg.DownloadUrl.EndsWith("/TransitLab-v2.10.4-osx-x64.dmg") && dmg.SignatureUrl is null, "update: a DMG released without a signature has none, so it is refused");
+        var tar = UpdateService.ParseRelease(real, "2.10.3", v => $"TransitLab-v{v}-linux-x64.tar.gz")!;
+        Check(tar.Version == "2.10.4" && tar.DownloadUrl.Length == 0, "update: a newer release without this system's file is still an update");
+        Check(UpdateService.ParseRelease(real, "2.10.4", UpdateService.AssetNameFor) is null, "update: the same version is no update");
+
+        var sample = Fx("signed-sample.bin");
+        var signature = File.ReadAllBytes(sample + ".sig");
+        Check(UpdateService.VerifySignature(sample, signature).Ok, "update: a file the release key signed");
+        var changed = Path.Combine(Directory.CreateTempSubdirectory("tl-update-test-").FullName, "changed.bin");
+        File.WriteAllText(changed, File.ReadAllText(sample) + " ");
+        Check(UpdateService.VerifySignature(changed, signature) == (false, "the download does not match its signature"), "update: a changed file is refused");
+        Directory.Delete(Path.GetDirectoryName(changed)!, true);
+        var appDll = typeof(TransitLab.App).Assembly.Location;
+        Check(UpdateService.CheckAppIdentity(appDll, TransitLab.AppInfo.Version).Ok, "update: TransitLab.dll is TransitLab at AppInfo.Version (the csproj's Version and Product)");
+        Check(UpdateService.CheckAppIdentity(appDll, "3.0.1") is (false, var older) && older == $"the update is TransitLab {TransitLab.AppInfo.Version}, not 3.0.1",
+              "update: an older build under a newer tag is refused");
+        Check(UpdateService.CheckAppIdentity(typeof(Avalonia.Application).Assembly.Location, TransitLab.AppInfo.Version) is (false, var other) && other.EndsWith("not TransitLab"),
+              "update: another program's file is refused");
+
+        // The folder a Linux update replaces holds only TransitLab's files, and not its settings.
+        var folder = Directory.CreateTempSubdirectory("tl-update-target-").FullName;
+        foreach (var f in new[] { "TransitLab", "TransitLab.dll", "libSkiaSharp.so", "TransitLab.deps.json", "TransitLab.pdb", "LICENSE", "README.txt", "createdump" })
+            File.WriteAllText(Path.Combine(folder, f), "");
+        Directory.CreateDirectory(Path.Combine(folder, "de"));
+        File.WriteAllText(Path.Combine(folder, "de", "Microsoft.CodeAnalysis.resources.dll"), "");
+        Check(UpdateInstaller.CheckTarget(folder) is null, "update: a folder of TransitLab's own files: " + UpdateInstaller.CheckTarget(folder));
+        File.WriteAllText(Path.Combine(folder, "de", "notes.txt"), "");
+        Check(UpdateInstaller.CheckTarget(folder)?.EndsWith("also holds other files (de)") == true, "update: a folder with other files in it: " + UpdateInstaller.CheckTarget(folder));
+        Directory.Delete(Path.Combine(folder, "de"), true);
+        File.WriteAllText(Path.Combine(folder, "holiday photos.zip"), "");
+        Check(UpdateInstaller.CheckTarget(folder)?.EndsWith("also holds other files (holiday photos.zip)") == true, "update: other files: " + UpdateInstaller.CheckTarget(folder));
+        File.Delete(Path.Combine(folder, "holiday photos.zip"));
+        // A user's own .json beside the program (an EXOTIC inits file) would be deleted by the swap.
+        File.WriteAllText(Path.Combine(folder, "wasp12b_inits.json"), "{}");
+        Check(UpdateInstaller.CheckTarget(folder)?.EndsWith("also holds other files (wasp12b_inits.json)") == true, "update: a user's .json in the folder: " + UpdateInstaller.CheckTarget(folder));
+        Directory.Delete(folder, true);
+
+        // The restart script runs in bash, so it has LF line endings whatever this checkout's are.
+        var script = (string)typeof(UpdateInstaller).GetMethod("Script", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new object[] { 1234, "/opt/tl", "/tmp/w/app", "/tmp/w", true, "/usr/bin/flock" })!;
+        Check(script.StartsWith("#!/bin/bash\n") && !script.Contains('\r'), "update: the restart script has LF line endings");
+
+        // The version shown (AppInfo) and the one TransitLab.dll carries (csproj <Version>, which Update Now on
+        // macOS/Linux compares with the release) are bumped together.
+        var product = System.Diagnostics.FileVersionInfo.GetVersionInfo(appDll).ProductVersion?.Split('+')[0];
+        Check(product == TransitLab.AppInfo.Version, $"update: TransitLab.csproj <Version> ({product}) is AppInfo.Version ({TransitLab.AppInfo.Version})");
+        var settings = Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR")!;
+        Check(UpdateInstaller.CheckTarget(Path.GetDirectoryName(Path.GetFullPath(settings))!) == "TransitLab keeps its settings inside its own folder",
+              "update: settings inside the folder");
+
+        // Update Now, through GitHub's release list as it arrives. Nothing is installed unless all checks pass.
+        string List(params string[] files) => "[" + new System.Text.Json.Nodes.JsonObject
+        {
+            ["tag_name"] = "v99.0.0", ["html_url"] = "https://github.com/ArtTrail/TransitLab/releases/tag/v99.0.0",
+            ["assets"] = new System.Text.Json.Nodes.JsonArray([.. files.Select(n => (System.Text.Json.Nodes.JsonNode)new System.Text.Json.Nodes.JsonObject
+                { ["name"] = n, ["browser_download_url"] = "https://github.com/ArtTrail/TransitLab/releases/download/v99.0.0/" + n })]),
+        }.ToJsonString() + "]";
+        var list = "";
+        byte[]? sig = signature;
+        var web = new CannedWeb(url => url.StartsWith("https://api.github.com/") ? list : url.EndsWith(".exe") ? File.ReadAllText(sample) : null)
+            { Binary = url => url.EndsWith(".sig") ? sig : null };
+        web.InPlaceOf(typeof(UpdateService), typeof(ExoticInstallService));
+        int Leftovers() => Directory.GetDirectories(Path.GetTempPath(), "TransitLab-update-*").Length;
+        var before = Leftovers();
+        foreach (var (what, files, signedBy, reason) in new (string, string[], byte[]?, string)[]
+        {
+            ("signed by the release key, but not a TransitLab installer", ["TransitLab-Setup-v99.0.0.exe", "TransitLab-Setup-v99.0.0.exe.sig"], signature, "the download is not a TransitLab installer"),
+            ("a signature that doesn't match", ["TransitLab-Setup-v99.0.0.exe", "TransitLab-Setup-v99.0.0.exe.sig"], [.. signature.Reverse()], "the download does not match its signature"),
+            ("no signature", ["TransitLab-Setup-v99.0.0.exe"], null, "no signature was published with this release"),
+        })
+        {
+            list = List(files); sig = signedBy;
+            var check = UpdateService.CheckInstallerAsync("3.0.0");
+            Finish(check);
+            Set("_pendingInstallerUpdate", check.Result);
+            mainVm.IsUpdateAvailable = true; mainVm.IsUpdateDone = false;
+            Finish(mainVm.SelfUpdateNowCommand.ExecuteAsync(null));
+            Check(mainVm is { IsUpdateDone: true, IsUpdateDownloading: false } && mainVm.UpdateStatusText.StartsWith($"Update not installed: {reason}."),
+                  $"Update Now, {what}: {mainVm.UpdateStatusText}");
+        }
+        Check(Leftovers() == before, "update: a refused download is deleted");
+
+        // A newer release with no file for this system is shown, not "up to date"; Download Update opens its page.
+        list = List("TransitLab-v99.0.0-linux-x64.zip");
+        Set("<Version>k__BackingField", TransitLab.AppInfo.Version);   // this view model was made without its constructor
+        told.Clear();
+        var opened = new List<string>();
+        typeof(MainWindowViewModel).GetProperty("OpenUrlAction", fields)!.SetValue(mainVm, (Action<string>)opened.Add);
+        Finish(mainVm.CheckForUpdatesCommand.ExecuteAsync(null));
+        Check(told.Count == 0 && mainVm is { IsUpdateAvailable: true, CanSelfUpdate: false } && mainVm.UpdateVersionText == "TransitLab v99.0.0 is available",
+              $"update: a release without this system's file is still shown ({string.Join(", ", told)})");
+        Finish(mainVm.DownloadUpdateCommand.ExecuteAsync(null));
+        Check(opened is ["https://github.com/ArtTrail/TransitLab/releases/tag/v99.0.0"] && !mainVm.IsUpdateAvailable, "update: Download Update opens the release page: " + string.Join(", ", opened));
+        new CannedWeb(_ => null).InPlaceOf(typeof(UpdateService), typeof(ExoticInstallService));
+        mainVm.IsUpdateAvailable = mainVm.IsUpdateDone = false;
+        Console.WriteLine("Update checks passed.");
+    }
+
     // Python & EXOTIC Setup leaves the installs alone while EXOTIC runs.
     var environment = Directory.CreateTempSubdirectory("tl-setup-test-").FullName;
     var running = true;

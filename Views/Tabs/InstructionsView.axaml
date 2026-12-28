@@ -381,7 +381,7 @@
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="User Guide  — opens this guide. Click any screenshot in it to see it full size."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Save User Guide as PDF  — saves this guide, with its screenshots, as a PDF file you can print or keep, and opens it. The Save as PDF button at the top of this window does the same."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Revision History  — shows what changed in each version."/>
-            <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Check for Updates  — checks for a newer version of TransitLab. If one is available, a banner appears at the top of the window with Download and Skip options. TransitLab also checks automatically once a day."/>
+            <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Check for Updates  — checks for a newer version of TransitLab. If one is available, a banner appears at the top of the window. Update Now downloads it, checks it against its signature, installs it and reopens TransitLab (Windows installer copies, macOS and Linux); Download saves it for you to install yourself; Skip hides that version. TransitLab also checks automatically once a day."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Previous Versions  — downloads an earlier release (section 15)."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,0" Text="Support  and  Submit Feedback  — how to get help, and how to report a bug or suggest a feature (section 16)."/>
             <TextBlock TextWrapping="Wrap" Margin="14,0,0,8" Text="About TransitLab  — version, author, acknowledgements, and release-of-liability notice."/>
@@ -546,10 +546,10 @@
             <TextBlock x:Name="Sec15" Classes="h2" Text="15.  Previous Versions  (Help → Previous Versions)" Margin="0,0,0,4"/>
             <Border Classes="shot"><Image Source="/Assets/Guide/dlg_previous_versions.png"/></Border>
             <TextBlock Classes="caption" Text="Help → Previous Versions on Windows."/>
-            <TextBlock TextWrapping="Wrap" Text="• Lists every TransitLab release on GitHub with its version number, release date, and the ZIP for your platform (win-x64, osx-arm64 or linux-x64)."/>
-            <TextBlock TextWrapping="Wrap" Text="• Select a release and click Download to save its ZIP to a folder of your choice. Extract the ZIP to replace your current installation."/>
-            <TextBlock TextWrapping="Wrap" Text="• Releases without a ZIP for your platform are listed, but can't be downloaded."/>
-            <TextBlock TextWrapping="Wrap" Text="• Your settings (config.json) and submission history (history.json) are stored in %AppData%\TransitLab\ on Windows or ~/.config/TransitLab/ on Mac and Linux, and are not affected by switching versions." Margin="0,0,0,8"/>
+            <TextBlock TextWrapping="Wrap" Text="• Lists every TransitLab release on GitHub with its version number, release date, and the file for your system: the Windows ZIP, the macOS DMG for your Mac's processor, or the Linux .tar.gz (a ZIP for releases before 3.0.0)."/>
+            <TextBlock TextWrapping="Wrap" Text="• Select a release and click Download to save its file to a folder of your choice, then install it in place of your current copy."/>
+            <TextBlock TextWrapping="Wrap" Text="• Releases without a file for your system are listed, but can't be downloaded."/>
+            <TextBlock TextWrapping="Wrap" Text="• Your settings (config.json) and submission history (history.json) are stored in %AppData%\TransitLab\ on Windows, ~/Library/Application Support/TransitLab/ on Mac or ~/.config/TransitLab/ on Linux, and are not affected by switching versions." Margin="0,0,0,8"/>
 
             <!-- ── 16. Support and Submit Feedback ───────────────────────────── -->
             <TextBlock x:Name="Sec16" Classes="h2" Text="16.  Support and Submit Feedback  (Help menu)" Margin="0,0,0,4"/>
