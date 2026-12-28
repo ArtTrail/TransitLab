@@ -47,8 +47,8 @@
 |---|---|
 | **Windows** | Windows 10 (64-bit) or later |
 | **macOS** | macOS 11 Big Sur or later, Apple Silicon (ARM64) or Intel (x64) |
-| **Linux** | Ubuntu 20.04 or later (x64) |
-| **Python** | 3.8 or later (3.10.x recommended) |
+| **Linux** | Ubuntu 20.04 or later (x64); on a minimal install, also `libicu` and `libssl` (e.g. `sudo apt-get install libicu-dev libssl-dev`) |
+| **Python** | 3.10–3.12 for stable EXOTIC (3.10.11 recommended); 3.12–3.14 for the EXOTIC pre-release |
 | **EXOTIC** | Installed via the built-in setup wizard |
 | **.NET** | Not required — runtime is bundled in the download |
 

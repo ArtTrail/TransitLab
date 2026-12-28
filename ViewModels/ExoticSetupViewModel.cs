@@ -37,6 +37,8 @@ public partial class ExoticSetupViewModel : ViewModelBase
     [ObservableProperty] private string _stableStatusIcon      = "·";
     [ObservableProperty] private string _stableStatusText      = "Not installed";
     [ObservableProperty] private bool   _stableCanInstall      = false;
+    // Check System found only a Python outside 3.10–3.12, which stable EXOTIC can't be installed on.
+    private bool _stablePythonOutOfRange;
     [ObservableProperty] private bool   _stableCanUninstall    = false;
     [ObservableProperty] private bool   _stableCanRemove       = false;
     [ObservableProperty] private bool   _stableHasVenv         = false;   // Delete Environment is shown only when a managed venv exists
@@ -384,7 +386,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
     public Func<string, string, Task<bool>>? ShowConfirmAsync { get; set; }  // (title, message) → proceed?
     public Action?                ConfigSaveCallback     { get; set; }
     public Func<bool>?            IsExoticRunningFunc    { get; set; }
-    // The search for the pre-release's base Python: (lowest, highest minor version). The tests put a stand-in here.
+    // The search for a base Python, Stable's or the pre-release's: (lowest, highest minor version). The tests put a stand-in here.
     public Func<int, int, CancellationToken, Task<PythonInfo?>> FindPythonFunc { get; set; } =
         (minMinor, maxMinor, ct) => ExoticInstallService.FindPythonAsync(ct, minMinor, maxMinor);
 
@@ -433,7 +435,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
         try
         {
             Log("Searching for Python (3.10–3.12 preferred)…");
-            var py = await ExoticInstallService.FindPythonAsync(cts.Token, minMinor: 10, maxMinor: 12);
+            var py = await FindPythonFunc(10, 12, cts.Token);
             if (py is null)
             {
                 PythonStatusIcon = "✗";
@@ -479,17 +481,29 @@ public partial class ExoticSetupViewModel : ViewModelBase
                 UpdateCanInstallBranch();
                 Log($"  Python {py.Version} verified.");
 
-                if (PythonInfo.IsOutOfSupportedRange(py.Version) && ShowWarningAsync is not null)
-                    await ShowWarningAsync(
-                        "EXOTIC requires Python 3.10–3.12. " +
-                        "The detected version is outside this range and may not work correctly. " +
-                        "Python 3.10.11 is recommended.");
+                // Stable EXOTIC can't be installed outside 3.10–3.12: on 3.13 pip ends in a long
+                // traceback (numba). Install Environment stays off for it; an environment built
+                // earlier is kept and still runs. The pre-release has its own Python (3.12–3.14).
+                bool stableOutOfRange = _stablePythonOutOfRange = PythonInfo.IsOutOfSupportedRange(py.Version);
+                if (stableOutOfRange)
+                {
+                    StableCanInstall = false;
+                    UpdateCanInstallBranch();
+                    Log($"  Python {py.Version} is outside 3.10–3.12, which stable EXOTIC needs: Install Environment is off for Stable.");
+                    if (ShowWarningAsync is not null)
+                        await ShowWarningAsync(
+                            $"Stable EXOTIC needs Python 3.10–3.12, and only Python {py.Version} was found, so the Stable environment can't be installed with it. " +
+                            (OperatingSystem.IsWindows() ? "Install Python 3.10.11 (Get Python), then click Check System. " : "Install Python 3.10–3.12, then click Check System. ") +
+                            "The pre-release environment runs on Python 3.12–3.14.");
+                }
 
                 Log("Checking installed Stable environment…");
                 await RefreshEnvironmentVersionAsync(isStable: true,  cts.Token);
                 ReclassifyMigratedDevBuildIfNeeded();
 
-                HeadlineText   = "Stable ready.  Install, reinstall, or manage it below.";
+                HeadlineText   = stableOutOfRange
+                    ? $"Python {py.Version} is too new for stable EXOTIC (3.10–3.12).  Install Python 3.10–3.12 for Stable, or use the pre-release."
+                    : "Stable ready.  Install, reinstall, or manage it below.";
                 GetPythonLabel = OperatingSystem.IsWindows() ? "Reinstall Python 3.10.11" : "Python Setup Help";
                 CanGetPython   = true;
             }
@@ -577,6 +591,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
                 PythonStatusIcon = "✓";
                 PythonStatus     = $"Python {ExoticInstallService.PyVersion}   {pythonExe}";
                 HeadlineText     = "Python installed.  Install an environment below to continue.";
+                _stablePythonOutOfRange = false;   // the Python just installed is 3.10.11
                 StableCanInstall     = true;
                 PrereleaseCanInstall = true;
                 UpdateCanInstallBranch();
@@ -809,6 +824,18 @@ public partial class ExoticSetupViewModel : ViewModelBase
     {
         if (BlockedByRun()) return;
         if (_pythonExe is null) { HeadlineText = "Python is not detected.  Run  Check System  first."; return; }
+
+        // The Python saved by an earlier Check System is used at the next launch without one, so
+        // its version is checked here too: stable EXOTIC can't be installed outside 3.10–3.12.
+        if (await ExoticInstallService.GetVersionAsync(_pythonExe, CancellationToken.None) is { } savedVersion
+            && PythonInfo.IsOutOfSupportedRange(savedVersion))
+        {
+            _stablePythonOutOfRange = true;
+            StableCanInstall = false;
+            HeadlineText = $"Python {savedVersion} is too new for stable EXOTIC (3.10–3.12).  Install Python 3.10–3.12 for Stable, then click Check System, or use the pre-release.";
+            Log($"Stable not installed: Python {savedVersion} at {_pythonExe} is outside 3.10–3.12.");
+            return;
+        }
 
         if (ShowConfirmAsync is not null)
         {
@@ -1099,7 +1126,7 @@ public partial class ExoticSetupViewModel : ViewModelBase
         CanCheck                = true;
         CanGetPython            = true;   // you can always (re)install Stable's Python when idle — mirror PrereleaseCanGetPython
         PrereleaseCanGetPython  = true;
-        StableCanInstall        = _pythonExe is not null;
+        StableCanInstall        = _pythonExe is not null && !_stablePythonOutOfRange;
         PrereleaseCanInstall    = _prereleasePythonBaseExe is not null;
         RefreshStableStatus();
         RefreshPrereleaseStatus();

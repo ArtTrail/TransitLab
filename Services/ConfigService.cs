@@ -16,7 +16,34 @@ public static class ConfigService
     internal static readonly string AppDataDir =
         Environment.GetEnvironmentVariable("TRANSITLAB_DATA_DIR") is { Length: > 0 } overrideDir
             ? overrideDir
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TransitLab");
+            : Path.Combine(ApplicationDataRoot(), "TransitLab");
+
+    // On Linux, ApplicationData is "" while ~/.config doesn't exist yet (a new or minimal account),
+    // and "TransitLab" alone is then a relative path: the app tried to make a folder with its own
+    // program's name and stopped at launch (#119). Create asks .NET to make the folder; $HOME/.config
+    // is the fallback, as for StarFix.
+    // Creating it can fail (an XDG_CONFIG_HOME that can't be written, a ~/.config that is a file):
+    // that falls back too, since this runs while the class loads and an exception stops the app.
+    // Without any home folder (a service account) the settings go to the temp folder, still absolute.
+    private static string ApplicationDataRoot()
+    {
+        string? Try(Func<string?> where)
+        {
+            try
+            {
+                var path = where();
+                if (string.IsNullOrEmpty(path) || !Path.IsPathRooted(path)) return null;
+                Directory.CreateDirectory(Path.Combine(path, "TransitLab"));   // the folder that is needed must be makeable
+                return path;
+            }
+            catch (Exception) { return null; }
+        }
+        static string? Home() => Environment.GetEnvironmentVariable("HOME") is { Length: > 0 } h ? h : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Try(() => Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create))
+            ?? Try(() => Home() is { Length: > 0 } h ? Path.Combine(h, ".config") : null)
+            ?? Try(() => Home() is { Length: > 0 } h ? Path.Combine(h, ".transitlab") : null)
+            ?? Path.GetTempPath();
+    }
 
     private static readonly string ConfigPath =
         Path.Combine(AppDataDir, "config.json");

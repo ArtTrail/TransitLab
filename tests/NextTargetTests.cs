@@ -63,7 +63,86 @@ static partial class PlateSolveTests
         await Run("Fetch Comps' status counts the stars that fell off the first frame (#121)", CompsOffTheFirstFrame);
         await Run("A filter EXOTIC knows shows EXOTIC's range, from saved settings and from a header (#122)", ExoticFilterRange);
         await Run("A finished run's light curve comes back after a restart and with Recent Sessions, and opens Field Scan (#123)", SavedResultsReturn);
+        await Run("AAVSO VSP comps that are saturated are dropped as too bright, not as undetected (#120)", SaturatedVspComps);
+        await Run("Stable EXOTIC isn't installed on a Python it can't run on (3.13 and later)", StableOnNewerPython);
     }
+
+    // A MicroObservatory-like frame (12-bit detector, sky 366) with stars at the chart's positions, as in #120:
+    // the chart's brightest stars clip at 4095.
+    private static Task SaturatedVspComps() => UiThread.Run(async () =>
+    {
+        async Task<AavsoCompService.CompResult> Fetch((double Peak, bool Clip)[] stars)
+        {
+            const int size = 160;
+            var cards = new List<(string, string)> { ("SIMPLE", "T"), ("BITPIX", "16"), ("NAXIS", "2"), ("NAXIS1", $"{size}"), ("NAXIS2", $"{size}"), ("BZERO", "32768"),
+                ("TELESCOP", "'Cecilia'"), ("CTYPE1", "'RA---TAN'"), ("CTYPE2", "'DEC--TAN'"), ("CRVAL1", "31.0"), ("CRVAL2", "46.7"),
+                ("CRPIX1", "80.5"), ("CRPIX2", "80.5"), ("CD1_1", "-0.0014"), ("CD1_2", "0"), ("CD2_1", "0"), ("CD2_2", "0.0014") };
+            var header = string.Concat(cards.Select(c => $"{c.Item1,-8}= {c.Item2,20}".PadRight(80))) + "END".PadRight(80);
+            header = header.PadRight((header.Length + 2879) / 2880 * 2880);
+            var image = new double[size, size];
+            var noise = new Random(120);
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) image[y, x] = 366 + noise.NextDouble() * 12 - 6;
+            var wcs = new WcsService.WcsInfo(80.5, 80.5, 31.0, 46.7, -0.0014, 0, 0, 0.0014, null);   // the cards above
+            var chart = new JsonArray();
+            for (int i = 0; i < stars.Length; i++)
+            {
+                double cx = 25 + i * 24, cy = 40 + (i % 2) * 70;   // well apart, away from the edges
+                for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+                {
+                    double v = image[y, x] + stars[i].Peak * Math.Exp(-((x + 1 - cx) * (x + 1 - cx) + (y + 1 - cy) * (y + 1 - cy)) / (2 * 1.3 * 1.3));
+                    image[y, x] = stars[i].Clip ? Math.Min(v, 4095) : v;
+                }
+                var (ra, dec) = WcsService.PixelToSky(wcs, cx, cy);
+                chart.Add(new JsonObject { ["auid"] = $"000-TST-{i:000}", ["ra"] = $"{ra:F6}", ["dec"] = $"{dec:F6}", ["bands"] = new JsonArray(new JsonObject { ["band"] = "V", ["mag"] = 9 + i }) });
+            }
+            var data = new byte[(size * size * 2 + 2879) / 2880 * 2880];
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+            {
+                short stored = (short)(Math.Round(image[y, x]) - 32768);
+                data[(y * size + x) * 2] = (byte)(stored >> 8); data[(y * size + x) * 2 + 1] = (byte)stored;
+            }
+            var frame = Path.Combine(NewFolder(), "f1.fits");
+            File.WriteAllBytes(frame, [.. Encoding.ASCII.GetBytes(header), .. data]);
+            new CannedWeb(url => url.Contains("/vsp/api/chart/") ? new JsonObject { ["photometry"] = chart }.ToJsonString() : null) { Halfway = null }.InPlaceOf(typeof(AavsoCompService));
+            return await AavsoCompService.FetchAsync(frame, 31.0, 46.7, "CV");
+        }
+
+        var r = await Fetch([(30000, true), (30000, true), (30000, true), (1500, false), (0, false)]);
+        Check(r.Pairs.Count == 1 && r.StatusMessage.EndsWith("⚠  4 candidates dropped: 3 too bright (saturated), 1 with no detectable signal"), $"three saturated, one blank: {r.Pairs.Count}, \"{r.StatusMessage}\"");
+        r = await Fetch([(30000, true), (30000, true)]);
+        Check(r.Pairs.Count == 0 && r.StatusMessage.Contains("All 2 AAVSO chart stars are saturated (too bright)") && !r.StatusMessage.Contains("too faint"), $"all saturated: \"{r.StatusMessage}\"");
+        r = await Fetch([(0, false), (0, false)]);
+        Check(r.Pairs.Count == 0 && r.StatusMessage.Contains("too faint"), $"all blank: \"{r.StatusMessage}\"");
+        r = await Fetch([(1500, false), (1800, false)]);
+        Check(r.Pairs.Count == 2 && !r.StatusMessage.Contains("dropped"), $"none dropped: \"{r.StatusMessage}\"");
+    });
+
+    // Check System finds only a Python 3.13: Stable's Install Environment stays off, also after the check ends.
+    private static Task StableOnNewerPython() => UiThread.Run(async () =>
+    {
+        using var programs = Programs((_, args) => args.Contains("import encodings") ? "ok" : null);
+        foreach (var (version, ok) in new[] { ("3.13.1", false), ("3.14.0", false), ("3.12.10", true), ("3.10.11", true) })
+        {
+            (int, int) asked = default;
+            string? warned = null;
+            var setup = new ExoticSetupViewModel { FindPythonFunc = (min, max, _) => { asked = (min, max); return Task.FromResult<PythonInfo?>(new(version, NewFile("python.exe"))); } };
+            setup.ShowWarningAsync = text => { warned = text; return Task.CompletedTask; };
+            await setup.CheckSystemCommand.ExecuteAsync(null);
+            Check(asked is (10, 12), $"Stable looks for {asked}");
+            Check(setup.StableCanInstall == ok && (warned is null) == ok && setup.HeadlineText.Contains("too new") != ok,
+                  $"Python {version}: Install Environment {setup.StableCanInstall}, warned \"{warned}\", \"{setup.HeadlineText}\"");
+        }
+
+        // The next launch: the Python 3.13 an earlier check saved is used without a new check.
+        var saved = NewFile("python.exe");
+        using var answers = Programs((exe, args) => exe == saved && args == "--version" ? "Python 3.13.1" : null);
+        var next = new ExoticSetupViewModel();
+        next.SeedPythonExe(saved);
+        bool confirmAsked = false;
+        next.ShowConfirmAsync = (_, _) => { confirmAsked = true; return Task.FromResult(false); };
+        await next.InstallStableCommand.ExecuteAsync(null);
+        Check(!confirmAsked && !next.StableCanInstall && next.HeadlineText.Contains("too new"), $"after a restart: asked {confirmAsked}, Install Environment {next.StableCanInstall}, \"{next.HeadlineText}\"");
+    });
 
     // Comps chosen on a clearer frame are mapped back to the first frame; two land outside it (#121).
     private static Task CompsOffTheFirstFrame() => UiThread.Run(() =>

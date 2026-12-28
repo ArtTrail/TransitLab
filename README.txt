@@ -37,7 +37,10 @@ SYSTEM REQUIREMENTS
 -------------------
 Windows  : Windows 10 (64-bit) or later; Windows 11 fully supported
 macOS    : macOS 11 (Big Sur) or later; Apple Silicon or Intel
-Linux    : Ubuntu 20.04 or later (x64)
+Linux    : Ubuntu 20.04 or later (x64). A minimal install (e.g. a bare
+           Debian) also needs libicu and libssl, or TransitLab stops
+           at launch:
+             sudo apt-get install libicu-dev libssl-dev
 
 .NET runtime : None required — TransitLab is self-contained and
                includes the .NET 8 runtime in this folder

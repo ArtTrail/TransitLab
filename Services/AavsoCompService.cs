@@ -164,6 +164,7 @@ public static class AavsoCompService
         var imageData = await Task.Run(() => PsfService.ReadFitsPixels(fitsPath), ct);
         var pairs      = new List<(int X, int Y)>();
         int droppedNoSignal = 0;
+        int droppedSaturated = 0;   // measured, but too bright: counted apart so the reason shown is right (#120)
 
         if (imageData is null)
         {
@@ -179,18 +180,27 @@ public static class AavsoCompService
                 var psf = PsfService.Measure(imageData, x, y, saturationAdu, gainEPerAdu);
                 if (psf.Success && !psf.Saturated && psf.Snr >= MinSnr)
                     pairs.Add((x, y));
+                else if (psf.Success && psf.Saturated)
+                    droppedSaturated++;
                 else
                     droppedNoSignal++;
                 if (pairs.Count == 10) break;
             }
         }
 
+        string Candidates(int n) => $"{n} candidate{(n == 1 ? "" : "s")}";
         if (pairs.Count == 0)
-            return new CompResult([],
-                $"⚠  {inFrame.Count} AAVSO candidate position{(inFrame.Count == 1 ? "" : "s")} found, but none showed a detectable star in this image — this field may be too faint for reliable photometry with this exposure. Try Stone or VSP + Stone instead.");
+            return new CompResult([], droppedSaturated == 0
+                ? $"⚠  {inFrame.Count} AAVSO candidate position{(inFrame.Count == 1 ? "" : "s")} found, but none showed a detectable star in this image — this field may be too faint for reliable photometry with this exposure. Try Stone or VSP + Stone instead."
+                : droppedNoSignal == 0
+                    ? $"⚠  All {droppedSaturated} AAVSO chart star{(droppedSaturated == 1 ? " is" : "s are")} saturated (too bright) in this image. Try Stone or VSP + Stone, which choose fainter stars."
+                    : $"⚠  No usable AAVSO chart star in this image: {Candidates(droppedSaturated)} saturated (too bright), {droppedNoSignal} with no detectable signal. Try Stone or VSP + Stone instead.");
 
-        string note = droppedNoSignal > 0
-            ? $"  ⚠  {droppedNoSignal} candidate{(droppedNoSignal == 1 ? "" : "s")} dropped (no detectable signal)"
+        var dropped = new List<string>();
+        if (droppedSaturated > 0) dropped.Add($"{droppedSaturated} too bright (saturated)");
+        if (droppedNoSignal  > 0) dropped.Add($"{droppedNoSignal} with no detectable signal");
+        string note = dropped.Count > 0
+            ? $"  ⚠  {Candidates(droppedSaturated + droppedNoSignal)} dropped: {string.Join(", ", dropped)}"
             : "";
         return new CompResult(pairs, $"✓  {pairs.Count} AAVSO comparison star{(pairs.Count == 1 ? "" : "s")} loaded ({vspBand} band){note}");
     }
