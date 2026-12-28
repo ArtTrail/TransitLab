@@ -64,7 +64,45 @@ static partial class PlateSolveTests
         await Run("A filter EXOTIC knows shows EXOTIC's range, from saved settings and from a header (#122)", ExoticFilterRange);
         await Run("A finished run's light curve comes back after a restart and with Recent Sessions, and opens Field Scan (#123)", SavedResultsReturn);
         await Run("AAVSO VSP comps that are saturated are dropped as too bright, not as undetected (#120)", SaturatedVspComps);
+        await Run("Comp Star Details names a VSP comp by its AUID, also when Gaia can't be reached (#127)", VspCompNames);
         await Run("Stable EXOTIC isn't installed on a Python it can't run on (3.13 and later)", StableOnNewerPython);
+    }
+
+    // A MicroObservatory-like frame (12-bit detector, sky 366) at RA 31.0, Dec 46.7, with a star at each
+    // position of its AAVSO VSP chart (AUIDs 000-TST-000, 000-TST-001, …); a clipped star stops at 4095.
+    private static (string Frame, JsonArray Chart) VspField((double Peak, bool Clip)[] stars)
+    {
+        const int size = 160;
+        var cards = new List<(string, string)> { ("SIMPLE", "T"), ("BITPIX", "16"), ("NAXIS", "2"), ("NAXIS1", $"{size}"), ("NAXIS2", $"{size}"), ("BZERO", "32768"),
+            ("TELESCOP", "'Cecilia'"), ("CTYPE1", "'RA---TAN'"), ("CTYPE2", "'DEC--TAN'"), ("CRVAL1", "31.0"), ("CRVAL2", "46.7"),
+            ("CRPIX1", "80.5"), ("CRPIX2", "80.5"), ("CD1_1", "-0.0014"), ("CD1_2", "0"), ("CD2_1", "0"), ("CD2_2", "0.0014") };
+        var header = string.Concat(cards.Select(c => $"{c.Item1,-8}= {c.Item2,20}".PadRight(80))) + "END".PadRight(80);
+        header = header.PadRight((header.Length + 2879) / 2880 * 2880);
+        var image = new double[size, size];
+        var noise = new Random(120);
+        for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) image[y, x] = 366 + noise.NextDouble() * 12 - 6;
+        var wcs = new WcsService.WcsInfo(80.5, 80.5, 31.0, 46.7, -0.0014, 0, 0, 0.0014, null);   // the cards above
+        var chart = new JsonArray();
+        for (int i = 0; i < stars.Length; i++)
+        {
+            double cx = 25 + i * 24, cy = 40 + (i % 2) * 70;   // well apart, away from the edges
+            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+            {
+                double v = image[y, x] + stars[i].Peak * Math.Exp(-((x + 1 - cx) * (x + 1 - cx) + (y + 1 - cy) * (y + 1 - cy)) / (2 * 1.3 * 1.3));
+                image[y, x] = stars[i].Clip ? Math.Min(v, 4095) : v;
+            }
+            var (ra, dec) = WcsService.PixelToSky(wcs, cx, cy);
+            chart.Add(new JsonObject { ["auid"] = $"000-TST-{i:000}", ["ra"] = $"{ra:F6}", ["dec"] = $"{dec:F6}", ["bands"] = new JsonArray(new JsonObject { ["band"] = "V", ["mag"] = 9 + i }) });
+        }
+        var data = new byte[(size * size * 2 + 2879) / 2880 * 2880];
+        for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
+        {
+            short stored = (short)(Math.Round(image[y, x]) - 32768);
+            data[(y * size + x) * 2] = (byte)(stored >> 8); data[(y * size + x) * 2 + 1] = (byte)stored;
+        }
+        var frame = Path.Combine(NewFolder(), "f1.fits");
+        File.WriteAllBytes(frame, [.. Encoding.ASCII.GetBytes(header), .. data]);
+        return (frame, chart);
     }
 
     // A MicroObservatory-like frame (12-bit detector, sky 366) with stars at the chart's positions, as in #120:
@@ -73,36 +111,7 @@ static partial class PlateSolveTests
     {
         async Task<AavsoCompService.CompResult> Fetch((double Peak, bool Clip)[] stars)
         {
-            const int size = 160;
-            var cards = new List<(string, string)> { ("SIMPLE", "T"), ("BITPIX", "16"), ("NAXIS", "2"), ("NAXIS1", $"{size}"), ("NAXIS2", $"{size}"), ("BZERO", "32768"),
-                ("TELESCOP", "'Cecilia'"), ("CTYPE1", "'RA---TAN'"), ("CTYPE2", "'DEC--TAN'"), ("CRVAL1", "31.0"), ("CRVAL2", "46.7"),
-                ("CRPIX1", "80.5"), ("CRPIX2", "80.5"), ("CD1_1", "-0.0014"), ("CD1_2", "0"), ("CD2_1", "0"), ("CD2_2", "0.0014") };
-            var header = string.Concat(cards.Select(c => $"{c.Item1,-8}= {c.Item2,20}".PadRight(80))) + "END".PadRight(80);
-            header = header.PadRight((header.Length + 2879) / 2880 * 2880);
-            var image = new double[size, size];
-            var noise = new Random(120);
-            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) image[y, x] = 366 + noise.NextDouble() * 12 - 6;
-            var wcs = new WcsService.WcsInfo(80.5, 80.5, 31.0, 46.7, -0.0014, 0, 0, 0.0014, null);   // the cards above
-            var chart = new JsonArray();
-            for (int i = 0; i < stars.Length; i++)
-            {
-                double cx = 25 + i * 24, cy = 40 + (i % 2) * 70;   // well apart, away from the edges
-                for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
-                {
-                    double v = image[y, x] + stars[i].Peak * Math.Exp(-((x + 1 - cx) * (x + 1 - cx) + (y + 1 - cy) * (y + 1 - cy)) / (2 * 1.3 * 1.3));
-                    image[y, x] = stars[i].Clip ? Math.Min(v, 4095) : v;
-                }
-                var (ra, dec) = WcsService.PixelToSky(wcs, cx, cy);
-                chart.Add(new JsonObject { ["auid"] = $"000-TST-{i:000}", ["ra"] = $"{ra:F6}", ["dec"] = $"{dec:F6}", ["bands"] = new JsonArray(new JsonObject { ["band"] = "V", ["mag"] = 9 + i }) });
-            }
-            var data = new byte[(size * size * 2 + 2879) / 2880 * 2880];
-            for (int y = 0; y < size; y++) for (int x = 0; x < size; x++)
-            {
-                short stored = (short)(Math.Round(image[y, x]) - 32768);
-                data[(y * size + x) * 2] = (byte)(stored >> 8); data[(y * size + x) * 2 + 1] = (byte)stored;
-            }
-            var frame = Path.Combine(NewFolder(), "f1.fits");
-            File.WriteAllBytes(frame, [.. Encoding.ASCII.GetBytes(header), .. data]);
+            var (frame, chart) = VspField(stars);
             new CannedWeb(url => url.Contains("/vsp/api/chart/") ? new JsonObject { ["photometry"] = chart }.ToJsonString() : null) { Halfway = null }.InPlaceOf(typeof(AavsoCompService));
             return await AavsoCompService.FetchAsync(frame, 31.0, 46.7, "CV");
         }
@@ -115,6 +124,35 @@ static partial class PlateSolveTests
         Check(r.Pairs.Count == 0 && r.StatusMessage.Contains("too faint"), $"all blank: \"{r.StatusMessage}\"");
         r = await Fetch([(1500, false), (1800, false)]);
         Check(r.Pairs.Count == 2 && !r.StatusMessage.Contains("dropped"), $"none dropped: \"{r.StatusMessage}\"");
+    });
+
+    // #127: the Stone method with Gaia down (both servers failed in the run reported) takes its comps from
+    // VSP alone. They have no Gaia ID and aren't in VSX, so Comp Star Details showed "—" for each.
+    private static Task VspCompNames() => UiThread.Run(async () =>
+    {
+        var (frame, chart) = VspField([(1500, false), (1500, false), (1500, false), (1500, false), (1500, false)]);
+        CannedWeb.NoNetwork();
+        new CannedWeb(url => url.Contains("/vsp/api/chart/") ? new JsonObject { ["photometry"] = chart }.ToJsonString() : null) { Halfway = null }.InPlaceOf(typeof(GaiaCompService));
+        var r = await GaiaCompService.FetchAsync(frame, 31.0, 46.7, "CV", aavsoCode: null, useVsp: true);
+        Check(r is { GaiaUsed: false, Stars.Count: > 0 } && r.Stars.All(s => s.CatalogSource == "VSP" && s.GaiaId is null && s.Auid is not null),
+              $"VSP comps without Gaia: {r.StatusMessage}, {r.Stars?.Count} stars");
+        var names = Names(r.Stars!);
+        Check(names.Count == r.Stars!.Count && names.Zip(r.Stars).All(p => p.First == p.Second.Auid) && names.All(n => n.StartsWith("000-TST-")),
+              $"the Name column reads {string.Join(", ", names)}");
+
+        // The order: a VSX name, then the AUID (also when Gaia matched the star), then the Gaia ID, then "—".
+        GaiaCompService.CompStarInfo Star(string? gaia, string? auid, string? vsx) =>
+            new(1, 1, 12, 0.01, "VSP", "CV", 2, 100, false, auid is null ? "Gaia" : "VSP", gaia, auid, vsx, 60, null, null);
+        names = Names([Star("123", "000-ABC-001", "V0123 Cen"), Star("123", "000-ABC-001", null), Star(null, "000-ABC-001", null),
+                       Star("123", null, null), Star(null, null, null), Star("123", " ", null)]);
+        Check(string.Join(" | ", names) == "V0123 Cen | 000-ABC-001 | 000-ABC-001 | Gaia 123 | — | Gaia 123", $"names in order: {string.Join(" | ", names)}");
+
+        static List<string> Names(List<GaiaCompService.CompStarInfo> stars)
+        {
+            var vm = Activator.CreateInstance(typeof(TransitLab.App).Assembly.GetType("TransitLab.Views.CompStarDetailsVm")!, [stars])!;
+            var rows = (System.Collections.IEnumerable)vm.GetType().GetProperty("Rows")!.GetValue(vm)!;
+            return [.. rows.Cast<object>().Select(row => (string)row.GetType().GetProperty("Name")!.GetValue(row)!)];
+        }
     });
 
     // Check System finds only a Python 3.13: Stable's Install Environment stays off, also after the check ends.

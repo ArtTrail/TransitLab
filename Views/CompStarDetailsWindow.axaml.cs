@@ -44,7 +44,7 @@ public partial class CompStarDetailsWindow : Window
         const string helpText =
             "# — Star index (1 = highest priority). In VSP + Stone mode, all VSP stars fill the lowest numbers before Stone stars.\n\n" +
 
-            "Name — the star's AAVSO VSX designation if its position matches a known VSX entry, otherwise its full Gaia DR3 source ID. '—' means neither was available.\n\n" +
+            "Name — the star's AAVSO VSX designation if its position matches a known VSX entry; for a star from AAVSO VSP, its AUID (e.g. 000-BBC-123); otherwise its full Gaia DR3 source ID. '—' means none was available.\n\n" +
 
             "Magnitude — calibrated brightness in your observation filter band, formatted as value ± uncertainty. '—' means no catalog match was found.\n\n" +
 
@@ -115,7 +115,7 @@ internal sealed class CompStarDetailsVm
 internal sealed class CompStarRowVm
 {
     public int    Num        { get; }
-    public string Name       { get; }   // VSX designation, else "Gaia <full DR3 source ID>", else "—"
+    public string Name       { get; }   // VSX designation, else the VSP AUID, else "Gaia <full DR3 source ID>", else "—"
     public string MagDisplay { get; }   // "14.23 ± 0.012"  or "—"
     public string Source     { get; }   // GSPC / APASS / G→V / VSP
     public string Fwhm       { get; }   // "3.2 px"  or "—"
@@ -128,11 +128,15 @@ internal sealed class CompStarRowVm
     {
         Num = num;
 
-        // Name: VSX designation takes priority (a human-readable catalog name), falling
+        // Name: VSX designation takes priority (a human-readable catalog name), then the AUID, falling
         // back to the full Gaia DR3 source ID (not truncated — the ID is only useful for
         // cross-referencing a star in Simbad/Aladin if it's shown in full).
+        // A VSP comp's AUID (issue #127) comes before its Gaia ID: it is the star's AAVSO name, the one
+        // the comp log uses, and a VSP comp has no Gaia ID at all when Gaia couldn't be reached.
         if (s.VsxName is not null)
             Name = s.VsxName;
+        else if (!string.IsNullOrWhiteSpace(s.Auid))
+            Name = s.Auid;
         else if (s.GaiaId is not null)
             Name = $"Gaia {s.GaiaId}";
         else
