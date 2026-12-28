@@ -1,6 +1,8 @@
 ﻿using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using System;
+using System.Linq;
 using System.Threading.Tasks;
 using TransitLab.ViewModels;
 
@@ -12,7 +14,21 @@ public partial class SetupView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => SubscribeViewModel();
+        // LayoutUpdated, not SizeChanged as on the Archive tab: the progress bar comes and goes without
+        // the panel's size changing.
+        RootPanel.LayoutUpdated += (_, _) => FitCards();
     }
+
+    /// <summary>Issue #81: the two cards get what the rest of the window leaves them, and scroll when
+    /// that isn't enough.</summary>
+    private void FitCards()
+    {
+        double others = RootPanel.Children.Where(c => c != CardsScroll)
+                                          .Sum(c => c == LogBox ? LogBox.MinHeight : c.DesiredSize.Height);
+        CardsScroll.MaxHeight = CardsHeight(RootPanel.Bounds.Height, others + CardsScroll.Margin.Bottom);
+    }
+
+    private static double CardsHeight(double panel, double others) => Math.Max(120, panel - others);
 
     private void SubscribeViewModel()
     {

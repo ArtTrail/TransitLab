@@ -115,6 +115,8 @@ public partial class MainWindow : Window
         Close();
     }
 
+    private const double FrameHeight = 40;
+
     /// <summary>Issue #81: on a small screen (e.g. 1366×768) the default size is larger than the
     /// usable area, so shrink the window to the screen's working area (taskbar excluded) and
     /// move it fully on screen. Larger screens keep the default size.</summary>
@@ -125,7 +127,7 @@ public partial class MainWindow : Window
         var scale = screen.Scaling > 0 ? screen.Scaling : 1.0;
         var wa = screen.WorkingArea;
         // Outer frame (title bar + borders) is outside Width/Height; leave room for it.
-        double frameW = 16, frameH = 40;
+        double frameW = 16, frameH = FrameHeight;
         double availW = wa.Width / scale - frameW, availH = wa.Height / scale - frameH;
         bool changed = false;
         if (Width  > availW) { Width  = Math.Max(MinWidth,  availW); changed = true; }
@@ -133,6 +135,17 @@ public partial class MainWindow : Window
         if (changed)
             Position = new Avalonia.PixelPoint(wa.X, wa.Y);
     }
+
+    /// <summary>Issue #81: this height, or what this screen has room for when that is less.</summary>
+    private double HeightThatFits(double height)
+    {
+        var screen = Screens?.ScreenFromWindow(this) ?? Screens?.Primary;
+        return screen is null ? height : HeightOn(screen.WorkingArea.Height, screen.Scaling, height);
+    }
+
+    // At least 300, the smallest height of Plate Solve Setup.
+    private static double HeightOn(double workingArea, double scaling, double height) =>
+        Math.Min(height, Math.Max(300, workingArea / (scaling > 0 ? scaling : 1.0) - FrameHeight));
 
     // ── Recent Sessions flyout ────────────────────────────────────────────────
 
@@ -164,9 +177,9 @@ public partial class MainWindow : Window
         {
             Title     = "Python & EXOTIC Setup",
             Width     = 900,
-            Height    = 700,
+            Height    = HeightThatFits(700),
             MinWidth  = 640,
-            MinHeight = 520,
+            MinHeight = HeightThatFits(520),
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new Tabs.SetupView { DataContext = vm.ExoticSetup },
         };
@@ -586,7 +599,8 @@ public partial class MainWindow : Window
         {
             Title                 = "Plate Solve Setup",
             Width                 = 680,
-            Height                = 560,   // shorter than its content: the settings scroll, Save/Close stay below
+            // shorter than its content: the settings scroll, Save/Close stay below
+            Height                = HeightThatFits(560),
             MinHeight             = 300,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content               = new PlateSolveSetupView { DataContext = setupVm },

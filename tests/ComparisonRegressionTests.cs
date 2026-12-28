@@ -2636,3 +2636,4 @@ await PlateSolveTests.RunAsync();
 ArchiveTests.Run();
 PixelPromptTests.Run();
 UserGuideTests.Run();
+SmallScreenTests.Run();
