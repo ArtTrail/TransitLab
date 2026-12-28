@@ -902,14 +902,19 @@ public partial class ObservationViewModel : ViewModelBase
                     filt.Equals("Clear", StringComparison.OrdinalIgnoreCase))
                     filt = "CV";
 
-                // Populate filter wavelength range from standard AAVSO filter definitions
-                var (fMin, fMax) = filt.ToUpperInvariant() switch
+                // Populate filter wavelength range. For a filter EXOTIC knows, EXOTIC uses its own
+                // range whatever the inits file says, so show that one; the list below covers the rest.
+                string code = filt.ToUpperInvariant().TrimEnd('\'');
+                var (fMin, fMax) = EquipmentTarget.TryGetExoticRange(code, out var exMin, out var exMax)
+                    ? (exMin.ToString("G"), exMax.ToString("G"))   // same form as choosing the filter by hand
+                    : filt.ToUpperInvariant() switch
                 {
                     "B"                    => ("380", "520"),
                     "V"                    => ("505", "695"),
                     "R"                    => ("560", "730"),
                     "I"                    => ("710", "920"),
-                    "CV" or "CG" or "CBB"  => ("350", "850"),
+                    "CV" or "CG"           => ("350", "850"),
+                    "CBB"                  => ("500", "1000"),
                     "G" or "LP400"         => ("400", "700"),
                     "SG" or "SG'"          => ("400", "550"),
                     "SR" or "SR'"          => ("559", "695"),

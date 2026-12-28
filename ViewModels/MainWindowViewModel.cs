@@ -441,6 +441,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
     partial void OnIsPrereleaseActiveChanged(bool value)
     {
+        EquipmentTarget.ExoticIsPrerelease = value;   // its CV and CBB ranges differ (#122)
         OnPropertyChanged(nameof(CanQuickLook));
         OnPropertyChanged(nameof(QuickLookTooltip));
     }
@@ -1023,8 +1024,7 @@ public partial class MainWindowViewModel : ViewModelBase
         EquipmentTarget.CameraType = cfg.LastUi.CameraType ?? "CCD";
         EquipmentTarget.Binning    = cfg.LastUi.Binning ?? "1x1";
         EquipmentTarget.Filter     = cfg.LastUi.Filter ?? "CV";
-        EquipmentTarget.FilterMin  = cfg.LastUi.FilterMin;
-        EquipmentTarget.FilterMax  = cfg.LastUi.FilterMax;
+        EquipmentTarget.SetFilter(EquipmentTarget.Filter, cfg.LastUi.FilterMin, cfg.LastUi.FilterMax);
         EquipmentTarget.PixelScale        = cfg.LastUi.PixelScale;
         EquipmentTarget.Notes             = cfg.LastUi.Notes;
         // "Stone + VSP" was renamed to "VSP + Stone" (v2.8.0) to reflect that VSP stars
@@ -1058,8 +1058,33 @@ public partial class MainWindowViewModel : ViewModelBase
 
         // Restore output file paths from the last session's SaveDir so the
         // Upload button is available without needing to re-run EXOTIC.
+        // The light curve comes back too: Field Scan opens once there is one (#123).
         if (!string.IsNullOrEmpty(cfg.LastUi.SaveDir) && Directory.Exists(cfg.LastUi.SaveDir))
-            Results.ScanOutputFiles(ResultsViewModel.LatestReportRun(cfg.LastUi.SaveDir), false, cfg.LastUi.SaveDir);
+            ShowSavedResults(ResultsViewModel.LatestReportRun(cfg.LastUi.SaveDir), cfg.LastUi.SaveDir);
+    }
+
+    /// <summary>Shows a finished run's light curve and files after a restart or on reopening a
+    /// session, as at the end of the run itself.</summary>
+    private void ShowSavedResults(string runDir, string? aidDir = null)
+    {
+        bool svo = RunWasStellarVariabilityOnly(runDir);
+        Results.ClearOutputImages();
+        Results.LoadOutputImages(runDir, svo);
+        Results.ScanOutputFiles(runDir, svo, aidDir);
+    }
+
+    /// <summary>Whether the run in this folder was stellar-variability-only, from the inits file it
+    /// was started with; its plots are found differently.</summary>
+    private static bool RunWasStellarVariabilityOnly(string runDir)
+    {
+        try
+        {
+            var inits = Directory.GetFiles(runDir, "inits_*.json").OrderByDescending(File.GetLastWriteTime).FirstOrDefault();
+            if (inits is null) return false;
+            var op = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(inits))?["optional_info"]?["stellar_variability_only"];
+            return op is not null && (op.ToString().Trim().ToLowerInvariant() is "true" or "y" or "yes" or "1");
+        }
+        catch (Exception) { return false; }
     }
 
     public void SaveOnExit()
@@ -2121,7 +2146,13 @@ public partial class MainWindowViewModel : ViewModelBase
     [RelayCommand]
     private async Task LoadRecentSession(SessionRecord? record)
     {
-        if (record is not null) await LoadInitsFileAsync(record.Path);
+        if (record is null || !await LoadInitsFileAsync(record.Path)) return;
+        // The session's own run: the inits file a run was started with sits in that run's folder.
+        // Only that run is shown, not a later run inside it nor another target's; an inits file
+        // kept anywhere else leaves the Results tab as it is (#123).
+        var dir = Path.GetDirectoryName(Path.GetFullPath(record.Path));
+        if (IsExoticRunning || dir is null || !ResultsViewModel.IsRunFolder(dir)) return;
+        ShowSavedResults(dir);
     }
 
     private async Task<bool> LoadInitsFileAsync(string path)

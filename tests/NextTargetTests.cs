@@ -60,7 +60,99 @@ static partial class PlateSolveTests
         await Run("Stars picked by hand stay with their folder", NextFolderInAnalysis);
         await Run("Use This Data asks first when it would stop Fetch Comps or a plate solve (#116)", UseDataWhileBusy);
         await Run("Fetch Comps solves its clearest frame with the active EXOTIC environment, also when the frames had a WCS", CompSolveInActiveEnvironment);
+        await Run("Fetch Comps' status counts the stars that fell off the first frame (#121)", CompsOffTheFirstFrame);
+        await Run("A filter EXOTIC knows shows EXOTIC's range, from saved settings and from a header (#122)", ExoticFilterRange);
+        await Run("A finished run's light curve comes back after a restart and with Recent Sessions, and opens Field Scan (#123)", SavedResultsReturn);
     }
+
+    // Comps chosen on a clearer frame are mapped back to the first frame; two land outside it (#121).
+    private static Task CompsOffTheFirstFrame() => UiThread.Run(() =>
+    {
+        var frames = Frames("clear", "first");
+        foreach (var f in frames) SetCards(f, Solution(154.908));
+        var map = typeof(EquipmentTargetViewModel).GetMethod("MapCompsToFrame", BindingFlags.NonPublic | BindingFlags.Static)!;
+        GaiaCompService.CompResult Map(List<(int X, int Y)> pairs, string status) =>
+            (GaiaCompService.CompResult)map.Invoke(null, [new GaiaCompService.CompResult(pairs, status), frames[0], frames[1]])!;
+        var some = Map([(20, 20), (5, 20), (20, 36)], "✓  3 comp stars — VSP + Stone (1 VSP, 2 Stone) | mags: GSPC:3");
+        Check(some.Pairs.Count == 1 && some.StatusMessage == "✓  3 selected, 1 on the first frame — VSP + Stone (1 VSP, 2 Stone) | mags: GSPC:3", $"{some.Pairs.Count}: \"{some.StatusMessage}\"");
+        var all = Map([(20, 20), (22, 18)], "✓  2 comp stars — Stone (2 Stone)");
+        Check(all.Pairs.Count == 2 && all.StatusMessage == "✓  2 comp stars — Stone (2 Stone)", $"nothing dropped: {all.Pairs.Count}: \"{all.StatusMessage}\"");
+        return Task.CompletedTask;
+    });
+
+    // EXOTIC replaces the range of a filter it knows with its own. The pre-release does so for CV
+    // (350–1000 nm) and CBB as well; the stable version uses the range it is sent for those (#122).
+    private static Task ExoticFilterRange() => UiThread.Run(async () =>
+    {
+        static double N(string v) => double.Parse(v.Replace(',', '.'), System.Globalization.CultureInfo.InvariantCulture);
+        string Range(App a) => $"{N(a.Target.FilterMin)}-{N(a.Target.FilterMax)}";
+        var config = new AppConfig();
+        config.LastUi.Filter = "CV"; config.LastUi.FilterMin = "350"; config.LastUi.FilterMax = "850";   // saved by an earlier version
+        var app = new App(config);
+        Check(Range(app) == "350-850", $"saved CV, stable EXOTIC: {Range(app)}");
+        typeof(EquipmentTargetViewModel).GetField("_filter", Private)!.SetValue(app.Target, "CV");   // as restored; the test's App clears it
+        app.Main.IsPrereleaseActive = true;
+        Check(Range(app) == "350-1000", $"saved CV once the pre-release is found active: {Range(app)}");
+        app.Main.IsPrereleaseActive = false;
+        Check(Range(app) == "350-850", $"CV back on the stable version: {Range(app)}");
+        foreach (var (filter, saved, shown) in new[] { ("N/A", ("400", "800"), "400-800"), ("L", ("410", "690"), "410-690"), ("R", ("570", "700"), "561.7-719.7"), ("L", ("", ""), "430-700") })
+        {
+            config.LastUi.Filter = filter; (config.LastUi.FilterMin, config.LastUi.FilterMax) = saved;
+            app = new App(config);
+            Check(Range(app) == shown, $"saved {filter} {saved}: {Range(app)}");
+        }
+
+        foreach (var prerelease in new[] { false, true })
+            foreach (var (card, stable, pre) in new[] { ("CV", "350-850", "350-1000"), ("C", "350-850", "350-1000"), ("CBB", "500-1000", "500-1000"), ("B", "391.6-480.6", "391.6-480.6"), ("SG'", "402.5-551.5", "402.5-551.5"), ("CG", "350-850", "350-850") })
+            {
+                app = new App();
+                app.Main.IsPrereleaseActive = prerelease;
+                var folder = Folder("WASP-43");
+                SetCards(Path.Combine(folder, "f1.fits"), ("FILTER", $"'{card}'"));
+                await app.Read(folder);
+                Check(Range(app) == (prerelease ? pre : stable), $"FILTER='{card}', {(prerelease ? "pre-release" : "stable")}: {app.Target.Filter} {Range(app)}");
+            }
+    });
+
+    // A run folder as EXOTIC leaves it; TransitLab is closed and opened again (#123).
+    private static Task SavedResultsReturn() => UiThread.Run(async () =>
+    {
+        Avalonia.Skia.SkiaPlatform.Initialize();   // reads the picture; nothing is drawn
+        var dot = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        var plots = NewFolder();
+        var run = Directory.CreateDirectory(Path.Combine(plots, "HAT-P-32 b_15-DEC-2026_Results2_4.3.2")).FullName;
+        File.WriteAllBytes(Path.Combine(run, "FinalLightCurve_HAT-P-32b_15-DEC-2026.png"), dot);
+        Directory.CreateDirectory(Path.Combine(run, "AAVSO_Files"));
+        File.WriteAllText(Path.Combine(run, "AAVSO_Files", "AAVSO_HAT-P-32b_15-DEC-2026.txt"), "#TYPE=EXOPLANET\n");
+
+        var config = new AppConfig();
+        config.LastUi.SaveDir = plots;
+        var app = new App(config);
+        Check(app.Main.Results.HasLightCurve && app.Main.FieldScan.CanStart, $"after a restart: light curve {app.Main.Results.HasLightCurve}, Field Scan \"{app.Main.FieldScan.GateText}\"");
+
+        // The session's own inits file, in its run folder, from a TransitLab with nothing shown.
+        app = await App.WithTarget("WASP-43 b");
+        app.Target.Filter = "V"; app.Target.PixelScale = "5.04"; app.Observation.SaveDir = NewFolder();
+        var inits = Path.Combine(run, "inits_20261227_193815.json");
+        app.Main.SaveFilePickerFunc = (_, _) => Task.FromResult<string?>(inits);
+        await app.Main.SaveInitsOnlyCommand.ExecuteAsync(null);
+        app = new App();
+        Check(!app.Main.Results.HasLightCurve && !app.Main.FieldScan.CanStart, "a new session shows a light curve before one is opened");
+        // A later run started from its settings lies inside its folder: the session still shows its own.
+        var later = Directory.CreateDirectory(Path.Combine(run, "HAT-P-32 b_15-DEC-2026_Results3_4.3.2", "AAVSO_Files")).FullName;
+        File.WriteAllText(Path.Combine(later, "AAVSO_HAT-P-32b_15-DEC-2026.txt"), "#TYPE=EXOPLANET\n");
+        File.WriteAllBytes(Path.Combine(later, "..", "FinalLightCurve_HAT-P-32b_15-DEC-2026.png"), dot);
+        await app.Main.LoadRecentSessionCommand.ExecuteAsync(new SessionRecord { Path = inits });
+        Check(app.Main.Results.HasLightCurve && app.Main.FieldScan.CanStart && app.Main.Results.ReportFile.Contains("AAVSO_HAT-P-32b") && !app.Main.Results.ReportFile.Contains("Results3"),
+              $"Recent Sessions: light curve {app.Main.Results.HasLightCurve}, \"{app.Main.Results.ReportFile}\", Field Scan \"{app.Main.FieldScan.GateText}\"");
+
+        // An inits file kept outside a run folder shows no run: the newest one may be another target's.
+        var elsewhere = Path.Combine(plots, "next_night.json");
+        File.Copy(inits, elsewhere);
+        app = new App();
+        await app.Main.LoadRecentSessionCommand.ExecuteAsync(new SessionRecord { Path = elsewhere });
+        Check(!app.Main.Results.HasLightCurve && !app.Main.FieldScan.CanStart, $"an inits file outside its run shows {app.Main.Results.ReportFile}");
+    });
 
     private static Task NextFolder() => UiThread.Run(async () =>
     {

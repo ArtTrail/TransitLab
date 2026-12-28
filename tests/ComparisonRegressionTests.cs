@@ -455,7 +455,8 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
     Check(et.OrbitalPeriod.Length == 0 && et.Eccentricity == "0.01", "An unreadable period leaves the next values to load");
     Check(et is { PixelScale: "0.63", RpRs: "0.15", RpRsUnc: "0.01", ARs: "4.86", ARsUnc: "0.02", InclinationUnc: "0.3" },
           "Pixel scale, radius ratios and inclination uncertainty under their short names");
-    Check(et.FilterMin == "570" && et.FilterMax == "700", $"The file's own R range: {et.FilterMin}-{et.FilterMax}");
+    // EXOTIC uses its own range for a filter it knows, whatever the file says (#122).
+    Check(et.FilterMin == "561.7" && et.FilterMax == "719.7", $"EXOTIC's R range, not the file's: {et.FilterMin}-{et.FilterMax}");
     Load("""{"user_info": {"Filter Name (aavso.org/filters)": "Unknown"}, "planetary_parameters": {"a/R* Uncertainty": 0.04}}""");
     Check(et.FilterMin.Length == 0 && et.FilterMax.Length == 0, "An unknown filter doesn't keep the last range");
     Check(et.ARsUnc == "0.04", "a/R* Uncertainty on its own");

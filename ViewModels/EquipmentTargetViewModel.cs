@@ -57,25 +57,63 @@ public partial class EquipmentTargetViewModel : ViewModelBase
         ["TB"]   = (400.0,  500.0),  ["TG"]   = (490.0,  580.0),  ["TR"]   = (580.0,  700.0),
     };
 
+    // The codes above whose range EXOTIC replaces with its own (exotic/api/filters.py), in both
+    // the stable version (4.3.1) and the pre-release. EXOTIC keeps the user's range for L, N/A and
+    // the DSLR channels TB/TG/TR: TransitLab's are estimates there.
+    private static readonly HashSet<string> ExoticOwnRange =
+    [
+        "U", "B", "V", "RJ", "IJ", "R", "I", "J", "H", "K", "SU", "SG", "SR", "SI", "SZ", "Y",
+        "STB", "STY", "STU", "STV", "STHBW", "STHBN", "MA", "MB", "MI",
+    ];
+
+    /// <summary>True when the active EXOTIC is the 4.3.2 pre-release. Only it replaces the range of
+    /// CV (with 350–1000 nm) and CBB; the stable version uses the range TransitLab sends for those,
+    /// and its own CV is 350–850 nm. Set by the main window when the environment is known.</summary>
+    [ObservableProperty] private bool _exoticIsPrerelease;
+
+    partial void OnExoticIsPrereleaseChanged(bool value)
+    {
+        if (Filter == "CV" && (value || FilterMax == "1000")) { var (lo, hi) = DefaultRange("CV"); FilterMin = lo.ToString("G"); FilterMax = hi.ToString("G"); }
+        else if (Filter == "CBB" && value && TryGetExoticRange("CBB", out var bLo, out var bHi)) { FilterMin = bLo.ToString("G"); FilterMax = bHi.ToString("G"); }
+    }
+
+    private (double Min, double Max) DefaultRange(string code) =>
+        code == "CV" && ExoticIsPrerelease ? (350.0, 1000.0) : FilterFwhm[code];
+
+    /// <summary>The wavelength range the active EXOTIC uses for a filter code whatever the inits
+    /// file says, so TransitLab shows the same one; false when EXOTIC uses the file's range.</summary>
+    public bool TryGetExoticRange(string code, out double min, out double max)
+    {
+        min = max = 0;
+        if (string.IsNullOrEmpty(code) || !FilterFwhm.ContainsKey(code)) return false;
+        if (!ExoticOwnRange.Contains(code) && !(ExoticIsPrerelease && code is "CV" or "CBB")) return false;
+        (min, max) = DefaultRange(code);
+        return true;
+    }
+
     partial void OnFilterChanged(string value)
     {
         // value can be null here: a non-editable ComboBox's SelectedItem two-way binding
         // resolves to null (and writes back to this property) if the bound value isn't
         // present in FilterCodes — e.g. a corrupted or stale saved config. Dictionary
         // lookups throw on a null key, so guard before ever reaching FilterFwhm.
-        if (!string.IsNullOrEmpty(value) && FilterFwhm.TryGetValue(value, out var fwhm))
-        { FilterMin = fwhm.Min.ToString("G"); FilterMax = fwhm.Max.ToString("G"); }
+        if (!string.IsNullOrEmpty(value) && FilterFwhm.ContainsKey(value))
+        { var (lo, hi) = DefaultRange(value); FilterMin = lo.ToString("G"); FilterMax = hi.ToString("G"); }
         DebounceLog("Filter", value);
     }
 
-    /// <summary>Sets a loaded file's filter with the file's own wavelength range, or, where the
-    /// file leaves that out, with the filter's usual one.</summary>
+    /// <summary>Sets a loaded file's filter. Where the active EXOTIC uses its own range whatever the
+    /// file says, that range is shown; otherwise the file's own, or the filter's usual one where the
+    /// file leaves it out.</summary>
     public void SetFilter(string filter, string min, string max)
     {
         Filter = filter;
-        bool known = FilterFwhm.TryGetValue(filter, out var fwhm);
-        FilterMin = !string.IsNullOrEmpty(min) ? min : known ? fwhm.Min.ToString("G") : "";
-        FilterMax = !string.IsNullOrEmpty(max) ? max : known ? fwhm.Max.ToString("G") : "";
+        if (TryGetExoticRange(filter, out var lo, out var hi))
+        { FilterMin = lo.ToString("G"); FilterMax = hi.ToString("G"); return; }
+        bool known = !string.IsNullOrEmpty(filter) && FilterFwhm.ContainsKey(filter);
+        var (dLo, dHi) = known ? DefaultRange(filter) : (0, 0);
+        FilterMin = !string.IsNullOrEmpty(min) ? min : known ? dLo.ToString("G") : "";
+        FilterMax = !string.IsNullOrEmpty(max) ? max : known ? dHi.ToString("G") : "";
     }
 
     partial void OnCameraTypeChanged(string value)  => DebounceLog("Camera type",   value);
@@ -610,7 +648,17 @@ public partial class EquipmentTargetViewModel : ViewModelBase
                 foreach (var s in r.Stars)
                     if (Map(s.X, s.Y) is { } m) stars.Add(s with { X = m.X, Y = m.Y });
             }
-            return r with { Pairs = pairs, Stars = stars };
+            // The status was written before this step: give both counts when some stars fell off
+            // the first frame, so it agrees with Comp Details and with what EXOTIC receives.
+            string status = r.StatusMessage;
+            if (pairs.Count < r.Pairs.Count)
+            {
+                string was = $"{r.Pairs.Count} comp star{(r.Pairs.Count == 1 ? "" : "s")} — ";
+                int at = status.IndexOf(was, StringComparison.Ordinal);
+                if (at >= 0)
+                    status = status[..at] + $"{r.Pairs.Count} selected, {pairs.Count} on the first frame — " + status[(at + was.Length)..];
+            }
+            return r with { Pairs = pairs, Stars = stars, StatusMessage = status };
         }
         catch (Exception ex)
         {

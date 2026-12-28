@@ -276,7 +276,7 @@ public partial class ResultsViewModel : ViewModelBase
     /// <summary>The folders TransitLab makes for a run, "…_Results1_4.3.2", and for a report's re-fit,
     /// "pre_import_20261226_093000". (A settings file in a folder says nothing: Save inits.json Only
     /// puts one into the Save Plots folder.)</summary>
-    private static bool IsRunFolder(string dir) => RunFolderName.IsMatch(Path.GetFileName(dir));
+    public static bool IsRunFolder(string dir) => RunFolderName.IsMatch(Path.GetFileName(dir));
     private static readonly Regex RunFolderName = new(@"_Results\d+|pre_import_", RegexOptions.Compiled);
 
     /// <summary>The folder of the run that wrote this file: the innermost run folder it lies in, no
