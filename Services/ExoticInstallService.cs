@@ -30,6 +30,13 @@ public record PythonInfo(string Version, string ExePath)
         if (!int.TryParse(parts[0], out var maj) || !int.TryParse(parts[1], out var min)) return false;
         return maj != 3 || min < 10 || min > 12;
     }
+
+    /// <summary>The Python versions the EXOTIC pre-release installs on. Two of its requirements,
+    /// colour-demosaicing 0.2.7 and colour-science 0.4.7, don't allow 3.15 yet. When newer releases of
+    /// both do, the upper end has to follow.</summary>
+    public const int PrereleaseMinMinor = 12, PrereleaseMaxMinor = 14;
+    public static bool SupportsPrerelease(string? version) =>
+        version is not null && IsCompatible(version, PrereleaseMinMinor, PrereleaseMaxMinor);
 }
 
 public static class ExoticInstallService
@@ -70,9 +77,9 @@ public static class ExoticInstallService
 
     /// <param name="maxMinor">
     /// Upper bound on Python's minor version. When set (Stable passes 12, EXOTIC 4.3.1's
-    /// supported ceiling), an in-range interpreter is preferred; only if NONE exists does the
-    /// search fall back to a newer one so Check System can still detect it and warn. Pre-release
-    /// and the generic callers leave this unbounded, so their behavior is unchanged.
+    /// supported ceiling; Pre-release passes 14), an in-range interpreter is preferred; only if
+    /// NONE exists does the search fall back to a newer one so Check System can still detect it
+    /// and warn. The generic callers leave this unbounded.
     /// </param>
     public static async Task<PythonInfo?> FindPythonAsync(
         CancellationToken ct = default, int minMinor = 10, int maxMinor = int.MaxValue)
@@ -153,20 +160,46 @@ public static class ExoticInstallService
             }
         }
 
-        return null;
+        // 5. python3.13 and python3.14 by name, then the py launcher's lines that step 1 doesn't read. Last,
+        //    so that a Python found without them stays the choice: it may be the one that has EXOTIC.
+        foreach (var cmd in NewerPythonCommands(OperatingSystem.IsMacOS()))
+        {
+            var p = await ProbeExeAsync(cmd, ct, minMinor, maxMinor);
+            if (p != null) return p;
+        }
+        return await FindViaPyLauncherAsync(ct, minMinor, maxMinor, PyLauncherLine64);
     }
 
-    private static async Task<PythonInfo?> FindViaPyLauncherAsync(CancellationToken ct, int minMinor, int maxMinor = int.MaxValue)
+    // On a Mac also by absolute path (see step 2).
+    private static IEnumerable<string> NewerPythonCommands(bool mac)
+    {
+        string[] commands = ["python3.13", "python3.14"];
+        string[] macPaths =
+        [
+            "/Library/Frameworks/Python.framework/Versions/3.13/bin/python3.13",
+            "/usr/local/bin/python3.13",
+            "/opt/homebrew/bin/python3.13",
+            "/Library/Frameworks/Python.framework/Versions/3.14/bin/python3.14",
+            "/usr/local/bin/python3.14",
+            "/opt/homebrew/bin/python3.14",
+        ];
+        return mac ? commands.Concat(macPaths) : commands;
+    }
+
+    // Each line of "py -0p": " -V:3.11 *        C:\...\Python311\python.exe"
+    private const string PyLauncherLine = @"-V:(\d+\.\d+)\s+\*?\s+(.+python\.exe)";
+    // Launchers before Python 3.11 write " -3.10-64 *", the Python Install Manager " -V:3.14[-64] *".
+    private const string PyLauncherLine64 = @"^-(?:V:)?(\d+\.\d+)(?:-64|\[-64\])\s+\*?\s*(\S.*python\.exe)";
+
+    private static async Task<PythonInfo?> FindViaPyLauncherAsync(CancellationToken ct, int minMinor, int maxMinor = int.MaxValue, string pattern = PyLauncherLine)
     {
         if (!OperatingSystem.IsWindows()) return null;
         try
         {
             var output = await RunCaptureAsync("py", "-0p", ct);
-            // Each line: " -V:3.11 *        C:\...\Python311\python.exe"
             foreach (var line in output.Split('\n'))
             {
-                var m = Regex.Match(line.Trim(),
-                    @"-V:(\d+\.\d+)\s+\*?\s+(.+python\.exe)", RegexOptions.IgnoreCase);
+                var m = Regex.Match(line.Trim(), pattern, RegexOptions.IgnoreCase);
                 if (!m.Success) continue;
                 var verShort = m.Groups[1].Value;
                 var path     = m.Groups[2].Value.Trim();
@@ -1271,7 +1304,10 @@ public static class ExoticInstallService
         catch (OperationCanceledException) { }
     }
 
-    private static async Task<string> RunCaptureAsync(string exe, string args, CancellationToken ct)
+    // Runs a program and returns its stdout. The tests put a stand-in here, so that they start no Python.
+    private static Func<string, string, CancellationToken, Task<string>> RunCaptureAsync = StartAndReadAsync;
+
+    private static async Task<string> StartAndReadAsync(string exe, string args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(exe, args)
         {
@@ -1279,7 +1315,10 @@ public static class ExoticInstallService
             UseShellExecute = false,       CreateNoWindow        = true,
         };
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException($"Cannot start {exe}.");
+        // Read both: a program waits forever once the pipe that nobody reads is full.
+        var stderr = proc.StandardError.ReadToEndAsync(ct);
         var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+        await stderr;
         await proc.WaitForExitAsync(ct);
         return stdout;
     }

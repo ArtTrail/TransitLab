@@ -26,6 +26,7 @@ static partial class PlateSolveTests
     private static readonly List<string> SessionLog = [];
     private static readonly List<string> Failures = [];
     private static readonly List<string> NextTargetFailures = [];
+    private static readonly List<string> SetupFailures = [];
     private static readonly List<StandIn> StandIns = [];
     private static string Exe => OperatingSystem.IsWindows() ? ".exe" : "";
 
@@ -95,6 +96,7 @@ static partial class PlateSolveTests
         await Run("Solve All with StarFix doesn't warn about a slow online solver", SolveAllWarning);
         await Run("FITS files are found in any letter case, once each and in the same order", ListFitsAnyCase);
         await NextTargetAsync();
+        await SetupAsync();
         await Task.WhenAll(beside);
         await Run("No temporary file is left behind", () => { Check(!Directory.EnumerateFileSystemEntries(Temp).Any(), string.Join(", ", Directory.EnumerateFileSystemEntries(Temp))); return Task.CompletedTask; });
         await Run("Without room for a temporary copy the message names the folder", () => NoTemporaryCopy(tempVariable));
@@ -110,6 +112,8 @@ static partial class PlateSolveTests
         else Console.WriteLine("Plate-solver checks passed.");
         if (NextTargetFailures.Count > 0) failed.Add($"{NextTargetFailures.Count} next-target checks failed:\n" + string.Join("\n", NextTargetFailures));
         else Console.WriteLine("Next-target checks passed.");
+        if (SetupFailures.Count > 0) failed.Add($"{SetupFailures.Count} setup checks failed:\n" + string.Join("\n", SetupFailures));
+        else Console.WriteLine("Setup checks passed.");
         if (failed.Count > 0) throw new Exception(string.Join("\n", failed));
     }
 
@@ -756,10 +760,13 @@ static partial class PlateSolveTests
 
     private static async Task SaveFolderInAnyScript()
     {
-        var frame = Frames("f1")[0];
         var saveDir = Directory.CreateDirectory(Path.Combine(Work, "Дмитрий 観測")).FullName;
-        var result = await Solve(frame, Config("AstrometryNet", all: false), new StandIn("python", "*=solve"), saveDir);
-        Check(result.Success && SolvedBy(frame) == OnlineRa, $"the result is \"{result.Message}\"");
+        foreach (var solver in new[] { "AstrometryNet", "NextAstro" })
+        {
+            var frame = Frames("f1")[0];
+            var result = await Solve(frame, Config(solver, all: false), new StandIn("python", "*=solve"), saveDir);
+            Check(result.Success && SolvedBy(frame) == OnlineRa, $"{solver}: the result is \"{result.Message}\"");
+        }
     }
 
     // ── The windows' view models ──────────────────────────────────────────────

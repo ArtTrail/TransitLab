@@ -69,6 +69,16 @@ try:
     Path(save_dir, "working_artifacts").mkdir(parents=True, exist_ok=True)
     if solver_name == "nextastro":
         from exotic.api.plate_solution import NextAstroPlateSolution
+        # NextAstro's reply names the image size after WCSAXES. EXOTIC passes the reply on as it came,
+        # and astropy refuses to save that order. The image brings its own size, so leave it out.
+        import exotic.api.plate_solution as solver_module
+        make_header = getattr(solver_module, "Header", None)
+        def header_without_image_size(*args, **kwargs):
+            header = make_header(*args, **kwargs)
+            for keyword in ("NAXIS1", "NAXIS2"):
+                header.remove(keyword, ignore_missing=True)
+            return header
+        solver_module.Header = header_without_image_size
         ps = NextAstroPlateSolution(
             file=fits_path, directory=save_dir,
             ra=float(ra) if ra else None,
@@ -99,7 +109,12 @@ sys.stdout = _real_stdout
 if wcs_file and Path(str(wcs_file)).exists():
     print(str(wcs_file))
 else:
-    print("FAILED: plate solver returned no file")
+    # EXOTIC 4.3.2 notes the step that failed; 4.3.1 doesn't.
+    step = " ".join(str(getattr(ps, "last_error_type", None) or "").split())
+    if step.startswith("Source extraction"):
+        print("FAILED: no stars were found in this frame. If it is overexposed or empty, exclude it in Image Analysis and solve again")
+    else:
+        print("FAILED: plate solver returned no file" + (f" ({step})" if step else ""))
 """;
 
     // One solve at a time, so that two solves never write into the same frame.
@@ -174,12 +189,13 @@ else:
 
         // Python is needed only for the online solvers (Astrometry.net, NextAstro), which run
         // through EXOTIC. Derive python.exe from exotic.exe's location (conda: <env>\Scripts\
-        // exotic.exe → <env>\python.exe), falling back to FindPythonAsync for --user pip installs.
+        // exotic.exe → <env>\python.exe; venv: both in Scripts), falling back to FindPythonAsync
+        // for --user pip installs.
         string? pythonExe = null;
         if (IsOnlineSolver(config.Solver))
         {
             pythonExe = NormalizePythonExe(pythonExePath)
-                     ?? DerivePythonExe(exoticExePath)
+                     ?? ExoticRuntimeService.DerivePythonExe(exoticExePath)
                      ?? (await ExoticInstallService.FindPythonAsync(ct))?.ExePath;
         }
 
@@ -1100,23 +1116,6 @@ else:
         }
         catch { /* best-effort */ }
         return 0;
-    }
-
-    private static string? DerivePythonExe(string exoticExePath)
-    {
-        if (string.IsNullOrEmpty(exoticExePath)) return null;
-
-        var directPython = NormalizePythonExe(exoticExePath);
-        if (directPython is not null) return directPython;
-
-        // exotic.exe is in <env>\Scripts\  →  python.exe is in <env>\
-        var scriptsDir = Path.GetDirectoryName(exoticExePath);
-        if (scriptsDir is null) return null;
-        var envDir = Path.GetDirectoryName(scriptsDir);
-        if (envDir is null) return null;
-
-        var python = Path.Combine(envDir, "python.exe");
-        return File.Exists(python) ? python : null;
     }
 
     private static string? NormalizePythonExe(string pythonExePath)
