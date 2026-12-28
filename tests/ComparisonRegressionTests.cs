@@ -81,6 +81,7 @@ static void PlayExotic(string inits)
                 else if (step.StartsWith("fits ")) WriteFits(step[5..]);
                 else if (step.StartsWith("list ")) Print($"In the folder: {string.Join(", ", Directory.GetFiles(step[5..]).Select(Path.GetFileName))}.\r\n");
                 else if (step == "wait") Ask("Waiting for Cancel: ");
+                else if (step.StartsWith("ask ")) Print($"Answer: {Ask(step[4..])}\r\n");
                 else if (step.StartsWith("exit ")) Environment.Exit(int.Parse(step[5..]));
                 else Print(step + "\r\n");
             break;
@@ -1357,6 +1358,61 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         log = Run("manual", AnswerYes);
         Check(log.Contains("Answer: y\n"), "Manual prompts: the pixel question is the user's, also with the positions close together:\n" + log);
 
+        // #124: while EXOTIC runs, the form can get the next target (Read FITS Header for another folder). The run
+        // keeps the values it started with, and puts EXOTIC's target position on the form only while it holds the run's target.
+        {
+            var rt = mainVm.EquipmentTarget; var ro = mainVm.Observation;
+            void RunTarget() { rt.PlanetName = "WASP-43 b"; rt.PmRa = "3000"; rt.PmDec = "0"; rt.PixelScale = "1"; ro.SecondaryCode = "RUN1"; rt.TargetXY = "[445, 232]"; }
+            void NextTarget() { rt.PlanetName = "Next b"; rt.PmRa = "0"; ro.SecondaryCode = "NEXT"; rt.TargetXY = "[10, 20]"; }
+            Action<ResultsViewModel> Once(Action a) { var done = false; return _ => { if (!done) { done = true; a(); } }; }
+            Action<ResultsViewModel> NextThenGoOn = view =>
+            {
+                if (!view.IsPromptActive) return;
+                NextTarget();
+                view.PromptInput = "";
+                view.SendPromptCommand.Execute(null);
+            };
+            Action<ResultsViewModel> GoOn = view =>
+            {
+                if (!view.IsPromptActive) return;
+                view.PromptInput = "";
+                view.SendPromptCommand.Execute(null);
+            };
+            string[] moved = ["wait", "The pixel position of your target is [300, 200]"];
+
+            RunTarget();
+            Run("steps", GoOn, steps: moved);
+            Check(rt.TargetXY == "[300, 200]", "The form still holds the run's target: EXOTIC's position goes onto it: " + rt.TargetXY);
+
+            RunTarget();
+            Run("steps", NextThenGoOn, steps: moved);
+            Check(rt.TargetXY == "[10, 20]" && SessionLogService.ReadAll().Contains("EXOTIC's target position [300, 200] is not put on the form"),
+                  "Another target was loaded: its Target X,Y stays: " + rt.TargetXY);
+
+            // The FITS folder is being typed in: a blank or half-typed path is another folder, not a crash.
+            foreach (var typed in new[] { " ", "C:\\a\0b" })
+            {
+                RunTarget();
+                ro.FitsDir = Dir("run frames");
+                Run("steps", view => { if (view.IsPromptActive) { ro.FitsDir = typed; GoOn(view); } }, steps: moved);
+                Check(rt.TargetXY == "[445, 232]", $"FITS folder \"{typed}\" during the run: the form's Target X,Y stays: {rt.TargetXY}");
+            }
+            ro.FitsDir = "";
+
+            // EXOTIC's two positions are 67 px apart, which the run's star's proper motion explains, and the next one's doesn't.
+            RunTarget();
+            Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_RUN", "apart");
+            try { log = Run("moved-apart", Once(NextTarget), exotic: "4.3.1"); }
+            finally { Environment.SetEnvironmentVariable("TL_TEST_EXOTIC_RUN", null); }
+            Check(log.Contains("Answer: n\n"), "The pixel question is decided with the run's proper motion:\n" + log);
+
+            RunTarget();
+            log = Run("steps", Once(NextTarget), steps: ["ask Please enter the Secondary Observer Codes: "]);
+            Check(log.Contains("Answer: RUN1\n"), "The run's secondary observer code is sent:\n" + log);
+            RunTarget();
+            rt.PlanetName = ""; rt.PmRa = ""; rt.PixelScale = ""; ro.SecondaryCode = ""; rt.TargetXY = "[445, 232]";
+        }
+
         foreach (var (what, cause) in new[] { ("pool", "concurrent.futures.process.BrokenProcessPool: A process ended abruptly"), ("memory", "MemoryError"),
                                               ("stop", "Error: every comparison star was rejected.") })
         {
@@ -1480,6 +1536,16 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
         Mirrors();
         Run("twice");
         Check(File.ReadAllText(Path.Combine(work, "twice", "twice.json.tries")) == "xx", "One retry even if the mirror fails again");
+
+        // #124: a 6000 K star was loaded while EXOTIC ran. The models are the run's 4400 K star's.
+        NoLdtkFiles();
+        Mirrors();
+        var swapped = false;
+        log = Run("no-ftp", _ => { if (!swapped) { swapped = true; mainVm.EquipmentTarget.Teff = "6000"; } });
+        mainVm.EquipmentTarget.Teff = "4400";
+        var fetched = Models().Select(Path.GetFileName).ToArray();
+        Check(log.Contains("Limb darkening done\n") && fetched.Length > 0 && fetched.All(f => f!.StartsWith("lte04")),
+              $"The retry fetches the models of the run's star: {string.Join(", ", fetched.Take(3))}\n{log}");
 
         // A different version on a second probe must not replace the runtime that started the run.
         NoLdtkFiles();
@@ -1748,6 +1814,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
             asked.Clear(); dialogs.Clear();
             mainVm.ShowErrorFunc = (title, text) => { dialogs.Add($"{title}: {text}"); return Task.CompletedTask; };
             bool blocked = true;
+            et.StellarVariabilityOnly = true;   // the run's; the next target loaded meanwhile has it off (#124)
             var run = command.ExecuteAsync(null);
             Check(!mainVm.IsExoticRunning, $"{what}: EXOTIC isn't running yet");
             Finish(mainVm.ClearLdtkCacheCommand.ExecuteAsync(null));
@@ -1757,7 +1824,7 @@ Console.WriteLine("Stable/pre-release compatibility checks passed.");
                 if (worker != 0 || System.Text.RegularExpressions.Regex.Match(view.GetLogText(), @"worker (\d+)") is not { Success: true } m) return;
                 worker = int.Parse(m.Groups[1].Value);
                 during = $"{Path.GetDirectoryName(ob.SaveDir)}, {File.Exists(excluded)}";
-                et.StellarVariabilityOnly = true;
+                et.StellarVariabilityOnly = false;
                 File.WriteAllText(Path.Combine(ob.SaveDir, "Stellar_Variability_DifferentialMagnitude.png"), "");
                 if (what == "Save & Run")
                 {

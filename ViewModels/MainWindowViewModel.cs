@@ -585,6 +585,38 @@ public partial class MainWindowViewModel : ViewModelBase
     private string[]?                 _runFolders;
     // the user's Save Plots folder and the run's own, which ob.SaveDir holds for now
     private (string Own, string Run)? _saveDirs;
+    // the form's values the run started with (#124)
+    private RunValues? _run;
+
+    /// <summary>The form's values when a run starts. EXOTIC reads only its inits file, but TransitLab
+    /// answers its questions and fetches files for it while the form may already hold the next target.</summary>
+    private sealed record RunValues(string FitsDir, string DarksDir, string FlatsDir, string BiasDir, string PlanetName,
+        string SecondaryCode, string PmRa, string PmDec, string PixelScale,
+        string Teff, string TeffPlus, string TeffMinus, string Logg, string LoggPlus, string LoggMinus,
+        string Metallicity, string MetallicityPlus, string MetallicityMinus);
+
+    private RunValues FormValues()
+    {
+        var (ob, et) = (Observation, EquipmentTarget);
+        return new(ob.FitsDir ?? "", ob.DarksDir ?? "", ob.FlatsDir ?? "", ob.BiasDir ?? "", et.PlanetName ?? "",
+            ob.SecondaryCode ?? "", et.PmRa, et.PmDec, et.PixelScale,
+            et.Teff, et.TeffPlus, et.TeffMinus, et.Logg, et.LoggPlus, et.LoggMinus,
+            et.Metallicity, et.MetallicityPlus, et.MetallicityMinus);
+    }
+
+    /// <summary>True while the form still holds the run's target and frames.</summary>
+    private bool FormHoldsRun(RunValues run)
+    {
+        static bool Same(string a, string b)
+        {
+            (a, b) = (a.Trim(), b.Trim());
+            if (a.Length == 0 || b.Length == 0) return a.Length == b.Length;
+            try { return ArchiveService.SamePlace(ArchiveService.FullPath(a), ArchiveService.FullPath(b)); }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException) { return false; }   // a path typed half-way
+        }
+        return string.Equals((EquipmentTarget.PlanetName ?? "").Trim(), run.PlanetName.Trim(), StringComparison.OrdinalIgnoreCase)
+            && Same(Observation.FitsDir ?? "", run.FitsDir);
+    }
 
     private AppConfig _cfg;
     private string?   _detectedExoticVersion;
@@ -1891,6 +1923,7 @@ public partial class MainWindowViewModel : ViewModelBase
         }
 
         Results.IsQuickLookRun = mode == "-ql";
+        var svOnly = et.StellarVariabilityOnly;   // the run's, for its results
 
         try
         {
@@ -1910,8 +1943,8 @@ public partial class MainWindowViewModel : ViewModelBase
 
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
-                    Results.LoadOutputImages(saveDir, EquipmentTarget.StellarVariabilityOnly);
-                    Results.ScanOutputFiles(saveDir, EquipmentTarget.StellarVariabilityOnly);
+                    Results.LoadOutputImages(saveDir, svOnly);
+                    Results.ScanOutputFiles(saveDir, svOnly);
                 });
             }
         }
@@ -2275,9 +2308,14 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         _exoticCts = new CancellationTokenSource();
 
+        // Taken before anything is awaited: the inits file was written from these values just now. The second
+        // try keeps them, as the form may hold another target by then.
+        if (!isRetry || _run is null) _run = FormValues();
+        var run = _run;
+
         // Keep EXOTIC-written calibration masters from being re-read as science frames (see helper).
         // A re-fit of a report reads no frames and writes no masters.
-        var fitsDir = mode == "-pre" ? "" : Observation.FitsDir;
+        var fitsDir = mode == "-pre" ? "" : run.FitsDir;
         QuarantineCalibrationMasters(fitsDir, keep: false);
 
         // If the caller already resolved the runtime (e.g. SaveAndRunAsync, so the EXOTIC
@@ -2385,7 +2423,7 @@ public partial class MainWindowViewModel : ViewModelBase
 
         AppendLog($"▶  {runtime.PythonExePath} -u -m exotic.exotic {mode} \"{initsPath}\"\n\n");
         if (mode != "-pre")
-            foreach (var (kind, dir) in new[] { ("darks", Observation.DarksDir), ("flats", Observation.FlatsDir), ("bias frames", Observation.BiasDir) })
+            foreach (var (kind, dir) in new[] { ("darks", run.DarksDir), ("flats", run.FlatsDir), ("bias frames", run.BiasDir) })
                 if (!string.IsNullOrWhiteSpace(dir) && !DebayerService.HasCalibrationFrames(dir, prerelease))
                     AppendLog($"⚠  This run uses no {kind}: {(!prerelease && File.Exists(dir) ? "EXOTIC 4.3.1 takes a folder, not the file" : "there are no FITS files in")} {dir}\n\n");
 
@@ -2522,7 +2560,7 @@ public partial class MainWindowViewModel : ViewModelBase
         if (secondTry)
         {
             ExoticStatusText = Results.ExoticStatusText = "Fetching limb-darkening data…";
-            if (await TryFetchLdtkFallbackForCurrentTargetAsync(runtime.PythonExePath, _exoticCts.Token))
+            if (await TryFetchLdtkFallbackForRunAsync(run, runtime.PythonExePath, _exoticCts.Token))
             {
                 AppendLog("\n🔁  Retrying EXOTIC now that the required limb-darkening data has been fetched via HTTPS…\n");
                 await LaunchExoticAsync(initsPath, isRetry: true, mode: mode, preResolvedRuntime: runtime);
@@ -2538,24 +2576,24 @@ public partial class MainWindowViewModel : ViewModelBase
     }
 
     /// <summary>
-    /// Fetches just the ldtk grid files the current target needs (via the HTTPS PHOENIX
+    /// Fetches just the ldtk grid files the run's target needs (via the HTTPS PHOENIX
     /// mirrors) when EXOTIC's FTP connection to the limb-darkening server fails outright
     /// — e.g. a firewall blocking passive-mode FTP data connections. Used to automatically
     /// recover from that failure and retry the run once, without a full ~2 GB download.
     /// </summary>
-    private async Task<bool> TryFetchLdtkFallbackForCurrentTargetAsync(string pythonExe, CancellationToken ct)
+    private async Task<bool> TryFetchLdtkFallbackForRunAsync(RunValues run, string pythonExe, CancellationToken ct)
     {
         try
         {
-            NumericParseService.TryParse(EquipmentTarget.Teff, out var teff);
-            NumericParseService.TryParse(EquipmentTarget.TeffPlus, out var teffPlus);
-            NumericParseService.TryParse(EquipmentTarget.TeffMinus, out var teffMinus);
-            NumericParseService.TryParse(EquipmentTarget.Logg, out var logg);
-            NumericParseService.TryParse(EquipmentTarget.LoggPlus, out var loggPlus);
-            NumericParseService.TryParse(EquipmentTarget.LoggMinus, out var loggMinus);
-            NumericParseService.TryParse(EquipmentTarget.Metallicity, out var z);
-            NumericParseService.TryParse(EquipmentTarget.MetallicityPlus, out var zPlus);
-            NumericParseService.TryParse(EquipmentTarget.MetallicityMinus, out var zMinus);
+            NumericParseService.TryParse(run.Teff, out var teff);
+            NumericParseService.TryParse(run.TeffPlus, out var teffPlus);
+            NumericParseService.TryParse(run.TeffMinus, out var teffMinus);
+            NumericParseService.TryParse(run.Logg, out var logg);
+            NumericParseService.TryParse(run.LoggPlus, out var loggPlus);
+            NumericParseService.TryParse(run.LoggMinus, out var loggMinus);
+            NumericParseService.TryParse(run.Metallicity, out var z);
+            NumericParseService.TryParse(run.MetallicityPlus, out var zPlus);
+            NumericParseService.TryParse(run.MetallicityMinus, out var zMinus);
 
             if (teff <= 0)
             {
@@ -2673,8 +2711,8 @@ public partial class MainWindowViewModel : ViewModelBase
                         var stripped = Regex.Replace(text, @"\x1B\[[^m]*m", "");
                         if (stripped.Contains("Secondary Observer"))
                         {
-                            // Always auto-send secondary codes (value already in the launcher form)
-                            response = Observation.SecondaryCode ?? "";
+                            // Always auto-send secondary codes: the run's, which the form may no longer hold
+                            response = _run?.SecondaryCode ?? Observation.SecondaryCode ?? "";
                         }
                         else if (Results.AutoAnswerPrompts && stripped.Contains("Enter 1 or 2"))
                         {
@@ -2763,8 +2801,9 @@ public partial class MainWindowViewModel : ViewModelBase
     {
         ReadExoticPixelPositions(promptText);
         if (_exoticInputXY is not { } a || _exoticCalculatedXY is not { } b) return false;
-        var et = EquipmentTarget;
-        var allowed = AllowedPixelShift(et.PmRa, et.PmDec, et.PixelScale, DateTime.UtcNow.Year);
+        var (pmRa, pmDec, scale) = _run is { } run ? (run.PmRa, run.PmDec, run.PixelScale)
+                                                   : (EquipmentTarget.PmRa, EquipmentTarget.PmDec, EquipmentTarget.PixelScale);
+        var allowed = AllowedPixelShift(pmRa, pmDec, scale, DateTime.UtcNow.Year);
         var shift   = Math.Sqrt(Math.Pow(a.X - b.X, 2) + Math.Pow(a.Y - b.Y, 2));
         var large   = shift > allowed;
         SessionLogService.Write($"[EXOTIC] Pixel check: input [{a.X}, {a.Y}], EXOTIC's [{b.X}, {b.Y}], {shift:F1} px apart " +
@@ -2816,8 +2855,13 @@ public partial class MainWindowViewModel : ViewModelBase
             int.TryParse(m.Groups[1].Value, out var nx) &&
             int.TryParse(m.Groups[2].Value, out var ny))
         {
+            // Onto the form only while it holds this run's target: another one may have been loaded since.
+            var run = _run;
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                EquipmentTarget.TargetXY = $"[{nx}, {ny}]");
+            {
+                if (run is null || FormHoldsRun(run)) EquipmentTarget.TargetXY = $"[{nx}, {ny}]";
+                else SessionLogService.Write($"[Run] EXOTIC's target position [{nx}, {ny}] is not put on the form: it holds another target now.");
+            });
         }
     }
 
@@ -3008,6 +3052,7 @@ public partial class MainWindowViewModel : ViewModelBase
         SessionLogService.Write($"[Run] Import AAVSO Report — starting EXOTIC -pre — planet: \"{et.PlanetName}\", source: {path}, output: {reimportDir}");
 
         Results.IsQuickLookRun = false;
+        var svOnly = et.StellarVariabilityOnly;   // the run's, for its results
 
         try
         {
@@ -3019,8 +3064,8 @@ public partial class MainWindowViewModel : ViewModelBase
             CreateWebObsCompatibleAidFile(reimportDir);
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                Results.LoadOutputImages(reimportDir, EquipmentTarget.StellarVariabilityOnly);
-                Results.ScanOutputFiles(reimportDir, EquipmentTarget.StellarVariabilityOnly);
+                Results.LoadOutputImages(reimportDir, svOnly);
+                Results.ScanOutputFiles(reimportDir, svOnly);
             });
         }
     }
