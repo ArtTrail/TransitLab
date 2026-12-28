@@ -74,6 +74,8 @@ public partial class MainWindow : Window
             // Signing out, shutting down and an installer close the app as well, and a question would hold
             // them up. A Mac's Quit comes in the same way.
             bool mustClose = e.CloseReason == WindowCloseReason.OSShutdown || e.CloseReason == WindowCloseReason.ApplicationShutdown && !OperatingSystem.IsMacOS();
+            // Update Now downloading or unpacking: it stops and cleans up first, then closes the window (#125).
+            if (!mustClose && vm.StopUpdateBeforeClosing()) { e.Cancel = true; return; }
             if ((vm.Archive.IsRunning || vm.IsRunActive && !_closeDuringRun) && !mustClose)
             {
                 e.Cancel = true;

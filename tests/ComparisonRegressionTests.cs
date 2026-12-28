@@ -2444,6 +2444,27 @@ finally
         }
         Check(Leftovers() == before, "update: a refused download is deleted");
 
+        // Closing the window while Update Now downloads stops it: the download is deleted, then the window closes.
+        Check(!mainVm.StopUpdateBeforeClosing(), "update: closing with no update under way closes at once");
+        list = List("TransitLab-Setup-v99.0.0.exe", "TransitLab-Setup-v99.0.0.exe.sig");
+        var closes = 0; bool? heldOpen = null, secondHeld = null;
+        mainVm.RequestAppExitAction = () => closes++;
+        web.Binary = url => { if (url.EndsWith(".sig")) { heldOpen = mainVm.StopUpdateBeforeClosing(); secondHeld = mainVm.StopUpdateBeforeClosing(); } return url.EndsWith(".sig") ? signature : null; };
+        var closeCheck = UpdateService.CheckInstallerAsync("3.0.0");
+        Finish(closeCheck);
+        Set("_pendingInstallerUpdate", closeCheck.Result);
+        mainVm.IsUpdateAvailable = true; mainVm.IsUpdateDone = false;
+        Finish(mainVm.SelfUpdateNowCommand.ExecuteAsync(null));
+        Check(heldOpen == true && closes == 1 && Leftovers() == before && !mainVm.StopUpdateBeforeClosing(),
+              $"update: closing during Update Now stops it, cleans up and closes (held open {heldOpen}, closed {closes}, leftovers {Leftovers() - before})");
+        Check(secondHeld == false, "update: a second close while the update stops goes ahead");
+        // If that close is then cancelled (a run's question answered Cancel), the update banner is back as it was.
+        Check(mainVm is { IsUpdateAvailable: true, IsUpdateDownloading: false, UpdateStatusText: "" },
+              $"update: the banner is back after a stopped update (available {mainVm.IsUpdateAvailable}, downloading {mainVm.IsUpdateDownloading}, '{mainVm.UpdateStatusText}')");
+        mainVm.RequestAppExitAction = null;
+        Set("_closeAfterUpdate", false);
+        web.Binary = url => url.EndsWith(".sig") ? sig : null;
+
         // A newer release with no file for this system is shown, not "up to date"; Download Update opens its page.
         list = List("TransitLab-v99.0.0-linux-x64.zip");
         Set("<Version>k__BackingField", TransitLab.AppInfo.Version);   // this view model was made without its constructor

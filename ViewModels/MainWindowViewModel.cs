@@ -252,6 +252,26 @@ public partial class MainWindowViewModel : ViewModelBase
         CanSelfUpdate = true;
     }
 
+    // Set while Update Now downloads and unpacks (UpdateInstaller.PrepareAsync), which runs off the UI thread, so
+    // the window can be closed meanwhile. Closing then stops the update first (StopUpdateBeforeClosing).
+    private CancellationTokenSource? _updateCts;
+    private bool _closeAfterUpdate;
+
+    /// <summary>For the window's Closing: while Update Now is downloading or unpacking, stop it and return true (the
+    /// window stays open until the update has cleaned up: the download deleted, a mounted DMG detached; then it
+    /// closes). Else false.</summary>
+    public bool StopUpdateBeforeClosing()
+    {
+        // A second close while it stops goes ahead: unpacking (hdiutil, ditto, tar) can't be stopped part way, and
+        // if it hangs the window must still close.
+        if (_updateCts is null || _closeAfterUpdate) return false;
+        _closeAfterUpdate = true;
+        SessionLogService.Write("[Update] Window closed during Update Now: stopping the update first");
+        UpdateStatusText = "Stopping the update — TransitLab closes when it has cleaned up…";
+        _updateCts.Cancel();
+        return true;
+    }
+
     [RelayCommand]
     private async Task SelfUpdateNowAsync()
     {
@@ -276,8 +296,24 @@ public partial class MainWindowViewModel : ViewModelBase
         // tampered or replaced release file can't be installed.
         UpdateOutcome outcome;
         // Off the UI thread: checking the folder, hashing the download and unpacking it (hdiutil, ditto, tar) block.
-        try { outcome = await Task.Run(() => UpdateInstaller.PrepareAsync(update, progress)); }
+        _updateCts = new CancellationTokenSource();
+        var ct = _updateCts.Token;
+        try { outcome = await Task.Run(() => UpdateInstaller.PrepareAsync(update, progress, ct: ct)); }
         catch (Exception ex) { outcome = new UpdateOutcome(false, ex.Message); }
+        finally { _updateCts.Dispose(); _updateCts = null; }
+        if (_closeAfterUpdate)
+        {
+            UpdateInstaller.Discard(outcome);   // a refused one has already been removed
+            SessionLogService.Write("[Update] Update stopped; closing");
+            // The update banner is back as it was, in case the close is cancelled after all (a question about a
+            // run in progress, answered Cancel).
+            _closeAfterUpdate   = false;
+            IsUpdateDownloading = false;
+            IsUpdateAvailable   = true;
+            UpdateStatusText    = "";
+            RequestAppExitAction?.Invoke();
+            return;
+        }
         if (!outcome.Ok)
         {
             SessionLogService.Write($"[Update] {update.AssetName} not installed: {outcome.Reason}");
