@@ -248,7 +248,7 @@
             <!-- MicroObservatory's clear-sky rating has been stuck since 21 Oct 2026, a known problem
                  on their side with no fix date. Remove this note once the figure moves again. -->
             <TextBlock Classes="hint" Margin="4,6,4,0" TextWrapping="Wrap"
-                       Text="Note: MicroObservatory's &quot;% Clear&quot; weather figure hasn't changed since 21 October 2026, also on cloudy nights (a known problem on their side). Check the frames themselves before choosing a night by it."/>
+                       Text="Note: MicroObservatory's weather data is currently inaccurate. Best practice is to check each frame using Image Analysis."/>
 
 
         </StackPanel>
