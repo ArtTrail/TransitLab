@@ -65,7 +65,7 @@ static partial class PlateSolveTests
         await Run("A finished run's light curve comes back after a restart and with Recent Sessions, and opens Field Scan (#123)", SavedResultsReturn);
         await Run("AAVSO VSP comps that are saturated are dropped as too bright, not as undetected (#120)", SaturatedVspComps);
         await Run("Comp Star Details names a VSP comp by its AUID, also when Gaia can't be reached (#127)", VspCompNames);
-        await Run("GSPC magnitudes come from the Gaia mirror when ESA's server fails, read whole or in parts (#129)", GspcFromMirror);
+        await Run("GSPC magnitudes come from the Gaia mirror first, DR4 then DR3, with ESA as the backup (#129, #130)", GspcFromMirror);
         await Run("Stable EXOTIC isn't installed on a Python it can't run on (3.13 and later)", StableOnNewerPython);
     }
 
@@ -127,57 +127,66 @@ static partial class PlateSolveTests
         Check(r.Pairs.Count == 2 && !r.StatusMessage.Contains("dropped"), $"none dropped: \"{r.StatusMessage}\"");
     });
 
-    // #129: GSPC magnitudes, which only ESA's TAP server has, come from the Gaia mirror when ESA fails. The comp
-    // stars are found as in a real run: a frame, ESA's Gaia field answer, then the GSPC query, which ESA fails.
+    // #129/#130: GSPC magnitudes come from the Gaia mirror first, DR4 then DR3 for the stars DR4 lacks; ESA's TAP
+    // server is the backup for each release. The comp stars are found as in a real run: a frame, ESA's Gaia field
+    // answer, then the GSPC lookups.
     private static Task GspcFromMirror() => UiThread.Run(async () =>
     {
         var (frame, chart) = VspField([(1500, false), (1500, false), (1500, false), (1500, false), (1500, false), (1500, false), (1500, false)]);
         const int pixel = 562;
-        // Stars 0-4 are in one mirror file, 0-3 in its row group 2 and 4 past its last row. Star 5 is in another
-        // file (pixel 563), which arrives damaged when there is one. Star 6's pixel (564) has no file: no star there
-        // has GSPC.
+        // Stars 0-4 are in one mirror file per release, 0-3 at rows 301,000-301,003 and 4 past its last row. Star 5
+        // is in another file (pixel 563, DR4 only), which arrives damaged when there is one. Star 6's pixel (564) has
+        // no file: no star there has GSPC.
         long Id(int i) => i == 6 ? (564L << 49) + 6 : i == 5 ? (563L << 49) + 5 : ((long)pixel << 49) + (i < 4 ? 301_000 + i : 900_000);
         var field = new StringBuilder("source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch,ipd_frac_multi_peak,ipd_gof_harmonic_amplitude,non_single_star,duplicated_source\n");
         for (int i = 0; i < chart.Count; i++)
             field.Append(FormattableString.Invariant($"{Id(i)},{chart[i]!["ra"]},{chart[i]!["dec"]},{10.5 + i * 0.2},0.8,1.0,2000,NOT_AVAILABLE,0,0,2016.0,0,0.01,0,False\n"));
 
-        // The mirror's file: 4 row groups of 150,000 rows (about 60 MB, so the file is read in parts), sorted by
-        // source_id. Stars 0-2 have V; star 3's V is empty; star 4 has no row.
-        var v = new Dictionary<long, float?> { [Id(0)] = 10.912345f, [Id(1)] = 11.1f, [Id(2)] = 11.333333f, [Id(3)] = null };
+        // DR4: stars 0-1 have V, 2-3 have a row with V empty. DR3: star 0 has another V (DR4's must win), star 2 has V,
+        // star 3's is empty. So 0-1 take DR4, 2 takes DR3, and 3 has no GSPC.
+        var v4 = new Dictionary<long, float?> { [Id(0)] = 10.912345f, [Id(1)] = 11.1f, [Id(2)] = null, [Id(3)] = null };
+        var v3 = new Dictionary<long, float?> { [Id(0)] = 10.95f, [Id(1)] = null, [Id(2)] = 11.333333f, [Id(3)] = null };
         var bands = new[] { "b_jkc", "v_jkc", "r_jkc", "i_jkc", "g_sdss", "r_sdss", "i_sdss", "z_sdss" };
-        var fields = new List<Parquet.Schema.Field> { new Parquet.Schema.DataField<long?>("source_id") };
-        foreach (var band in bands)
-            fields.AddRange([new Parquet.Schema.DataField<float?>($"{band}_mag"), new Parquet.Schema.DataField<float?>($"{band}_flux"),
-                             new Parquet.Schema.DataField<float?>($"{band}_flux_error"), new Parquet.Schema.DataField<sbyte?>($"{band}_flag")]);
-        var schema = new Parquet.Schema.ParquetSchema(fields);
-        var file = new MemoryStream();
-        await using (var writer = await Parquet.ParquetWriter.CreateAsync(schema, file))
+        // A mirror file as the build writes it: sorted by source_id, in row groups (DR4: 4 of 150,000 rows, about
+        // 60 MB, so it is read in parts when large files are; DR3: one group).
+        async Task<byte[]> MirrorFile(int groups, int n, Dictionary<long, float?> v)
         {
-            var noise = new Random(129);
-            for (int g = 0; g < 4; g++)
+            var fields = new List<Parquet.Schema.Field> { new Parquet.Schema.DataField<long?>("source_id") };
+            foreach (var band in bands)
+                fields.AddRange([new Parquet.Schema.DataField<float?>($"{band}_mag"), new Parquet.Schema.DataField<float?>($"{band}_flux"),
+                                 new Parquet.Schema.DataField<float?>($"{band}_flux_error"), new Parquet.Schema.DataField<sbyte?>($"{band}_flag")]);
+            var schema = new Parquet.Schema.ParquetSchema(fields);
+            var file = new MemoryStream();
+            await using (var writer = await Parquet.ParquetWriter.CreateAsync(schema, file))
             {
-                const int n = 150_000;
-                var ids = new long?[n];
-                for (int k = 0; k < n; k++) ids[k] = ((long)pixel << 49) + (long)g * n + k;   // group 2 holds Id(0)…Id(3)
-                using var rg = writer.CreateRowGroup();
-                var dataFields = schema.GetDataFields();
-                await rg.WriteAsync<long>(dataFields[0], ids.AsMemory());
-                foreach (var f in dataFields.Skip(1))
+                var noise = new Random(129);
+                for (int g = 0; g < groups; g++)
                 {
-                    if (f.ClrType == typeof(sbyte)) { await rg.WriteAsync<sbyte>(f, new sbyte?[n].AsMemory()); continue; }
-                    var col = new float?[n];
-                    for (int k = 0; k < n; k++) col[k] = (float)(10 + noise.NextDouble() * 8);
-                    if (f.Name == "v_jkc_mag")
-                        for (int k = 0; k < n; k++) if (v.TryGetValue(ids[k]!.Value, out var mag)) col[k] = mag;
-                    if (f.Name == "v_jkc_flux_error")
-                        for (int k = 0; k < n; k++) if (v.ContainsKey(ids[k]!.Value)) col[k] = 0.002f * col[k];   // σ 0.002 mag: floored to 0.005
-                    await rg.WriteAsync<float>(f, col.AsMemory());
+                    var ids = new long?[n];
+                    for (int k = 0; k < n; k++) ids[k] = ((long)pixel << 49) + (long)g * n + k;
+                    using var rg = writer.CreateRowGroup();
+                    var dataFields = schema.GetDataFields();
+                    await rg.WriteAsync<long>(dataFields[0], ids.AsMemory());
+                    foreach (var f in dataFields.Skip(1))
+                    {
+                        if (f.ClrType == typeof(sbyte)) { await rg.WriteAsync<sbyte>(f, new sbyte?[n].AsMemory()); continue; }
+                        var col = new float?[n];
+                        for (int k = 0; k < n; k++) col[k] = (float)(10 + noise.NextDouble() * 8);
+                        if (f.Name == "v_jkc_mag")
+                            for (int k = 0; k < n; k++) if (v.TryGetValue(ids[k]!.Value, out var mag)) col[k] = mag;
+                        if (f.Name == "v_jkc_flux_error")
+                            for (int k = 0; k < n; k++) if (v.ContainsKey(ids[k]!.Value)) col[k] = 0.002f * col[k];   // σ 0.002 mag: floored to 0.005
+                        await rg.WriteAsync<float>(f, col.AsMemory());
+                    }
                 }
             }
+            return file.ToArray();
         }
-        var parquet = file.ToArray();
-        string Manifest(bool with563) => $"{{\"files\":{{\"{pixel}\":{{\"rows\":600000,\"bytes\":{parquet.Length}}}" +
+        var dr4File = await MirrorFile(4, 150_000, v4);
+        var dr3File = await MirrorFile(1, 310_000, v3);
+        string Manifest(byte[] parquet, bool with563) => $"{{\"files\":{{\"{pixel}\":{{\"rows\":600000,\"bytes\":{parquet.Length}}}" +
             (with563 ? ",\"563\":{\"rows\":10,\"bytes\":5000}" : "") + "}}";
+        string dr4Url = GspcMirrorService.TableUrl("dr4"), dr3Url = GspcMirrorService.TableUrl("dr3");
 
         // Gaia answers are saved in a folder of the test's own, so none is reused from another test or run.
         var cacheField = typeof(GaiaTapService).GetField("_cacheDir", BindingFlags.NonPublic | BindingFlags.Static)!;
@@ -186,142 +195,199 @@ static partial class PlateSolveTests
         try
         {
             CannedWeb.NoNetwork();
-            string? esaGspc = null;   // ESA's GSPC answer: none means it can't be reached
-            int esaBusy = 0;          // ESA's next GSPC answers that are "busy" (503); -1: all of them
-            int esaAsked = 0;         // GSPC queries ESA got
-            var esa = new CannedWeb(_ => null)
+            // ESA's GSPC answers (none: it can't be reached): DR4 has every star but 2, DR3 has star 2.
+            string esaDr4Answer = "source_id,v_jkc_mag,v_jkc_flux,v_jkc_flux_error\n" + string.Concat(new[] { 0, 1, 3, 4, 5, 6 }.Select(i => $"{Id(i)},12.5,1000,10\n"));
+            string esaDr3Answer = $"source_id,v_jkc_mag,v_jkc_flux,v_jkc_flux_error\n{Id(2)},12.75,1000,10\n";
+            string? esaDr4 = null, esaDr3 = null;
+            var gspcAsked = new List<string>();   // the GSPC queries sent to a TAP server: "host table"
+            new CannedWeb(_ => null)
             {
                 Halfway = null,
-                Busy = (_, body) => body.Contains("synthetic_photometry_gspc") && ++esaAsked > 0 && esaBusy != 0 && (esaBusy < 0 || esaBusy-- > 0),
-                Posted = (_, body) => body.Contains("gaiadr3.gaia_source") ? field.ToString() : body.Contains("synthetic_photometry_gspc") ? esaGspc : null,
+                Posted = (url, body) =>
+                {
+                    if (body.Contains("gaiadr3.gaia_source")) return field.ToString();
+                    var table = System.Text.RegularExpressions.Regex.Match(body, @"gaiadr\d\.synthetic_photometry_gspc").Value;
+                    if (table == "") return null;
+                    lock (gspcAsked) gspcAsked.Add($"{new Uri(url).Host} {table}");
+                    return table.StartsWith("gaiadr4") ? esaDr4 : esaDr3;
+                },
             }.InPlaceOf(typeof(GaiaTapService));
             var mirrorType = typeof(GspcMirrorService);
+            void SetMirror(string name, object? value) => mirrorType.GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, value);
             // A new session of the app: nothing of the mirror kept, and no Gaia answer saved by the one before.
             void NewSession(long wholeFileBytes)
             {
                 cacheField.SetValue(null, NewFolder());
-                mirrorType.GetField("_sizes", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, null);
+                ((System.Collections.IDictionary)mirrorType.GetField("_sizes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
                 ((System.Collections.IDictionary)mirrorType.GetField("Files", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
-                mirrorType.GetField("_filesBytes", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, 0L);
-                mirrorType.GetField("WholeFileBytes", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, wholeFileBytes);
-                mirrorType.GetField("LookupDeadline", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, TimeSpan.FromSeconds(60));
+                SetMirror("_filesBytes", 0L);
+                SetMirror("WholeFileBytes", wholeFileBytes);
+                SetMirror("LookupDeadline", TimeSpan.FromSeconds(30));
+                SetMirror("ManifestDeadline", TimeSpan.FromSeconds(10));
+                typeof(GaiaCompService).GetField("_mirrorDownUntil", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, DateTime.MinValue);
+                esaDr4 = esaDr4Answer; esaDr3 = esaDr3Answer;
+                lock (gspcAsked) gspcAsked.Clear();
             }
             // The mirror's replies come late, from another thread, as over a network: reading must not block on them.
-            // With563: the mirror has a file for pixel 563, which arrives shorter than the manifest says; damaged:
-            // pixel 562's file does too. A hanging mirror answers nothing, or no range request.
-            CannedWeb Mirror(bool up, bool rangesHang = false, bool damaged = false, bool with563 = false, bool hangs = false, bool hangs563 = false) => new CannedWeb(_ => null)
+            // With563: the DR4 table has a file for pixel 563, which arrives shorter than the manifest says; damaged4:
+            // DR4's pixel-562 file does too. A hanging mirror answers nothing, or no range request.
+            // missing4: DR4's pixel-562 file is in its manifest but can't be fetched (an HTTP error).
+            CannedWeb Mirror(bool up, bool rangesHang = false, bool damaged4 = false, bool with563 = false, bool hangs = false, bool hangs563 = false, bool missing4 = false) => new CannedWeb(_ => null)
             {
                 Halfway = null,
                 Late = true,
                 Hang = req => hangs || rangesHang && req.Headers.Range is not null || hangs563 && req.RequestUri!.ToString().EndsWith("00563.parquet"),
-                Binary = url => !up ? null : url == GspcMirrorService.BaseUrl + "manifest.json" ? Encoding.UTF8.GetBytes(Manifest(with563))
-                              : url == GspcMirrorService.BaseUrl + "00/00562.parquet" ? (damaged ? parquet[..1000] : parquet)
-                              : url == GspcMirrorService.BaseUrl + "00/00563.parquet" ? new byte[100] : null,
+                Binary = url => !up ? null
+                              : url == dr4Url + "manifest.json" ? Encoding.UTF8.GetBytes(Manifest(dr4File, with563))
+                              : url == dr4Url + "00/00562.parquet" ? (missing4 ? null : damaged4 ? dr4File[..1000] : dr4File)
+                              : url == dr4Url + "00/00563.parquet" ? new byte[100]
+                              : url == dr3Url + "manifest.json" ? Encoding.UTF8.GetBytes(Manifest(dr3File, false))
+                              : url == dr3Url + "00/00562.parquet" ? dr3File : null,
             }.InPlaceOf(mirrorType);
             async Task<(GaiaCompService.CompResult R, List<string> Log)> Fetch(double atMostSeconds = 8, CancellationToken ct = default)
             {
                 var log = new List<string>();
                 var watch = System.Diagnostics.Stopwatch.StartNew();
                 var r = await GaiaCompService.FetchAsync(frame, 31.0, 46.7, "CV", aavsoCode: null, useVsp: false, logProgress: new Lines(log), ct: ct);
-                Check(watch.Elapsed.TotalSeconds < atMostSeconds, $"Fetch Comps took {watch.Elapsed.TotalSeconds:F0} s: it waited on a busy server");
+                Check(watch.Elapsed.TotalSeconds < atMostSeconds, $"Fetch Comps took {watch.Elapsed.TotalSeconds:F0} s");
                 return (r, log);
             }
             GaiaCompService.CompStarInfo? Star(GaiaCompService.CompResult r, int i) => r.Stars?.FirstOrDefault(s => s.GaiaId == Id(i).ToString());
-            bool NotGspc(GaiaCompService.CompResult r, params int[] stars) => stars.All(i => Star(r, i)?.MagSource is not null and not "GSPC");
-            string Sources(GaiaCompService.CompResult r) => string.Join(", ", Enumerable.Range(0, 7).Select(i => $"{i}:{Star(r, i)?.MagSource}={Star(r, i)?.Mag}"));
-            string Gspc(List<string> log) => string.Join(" / ", log.Where(l => l.Contains("GSPC")));
+            bool Gspc(GaiaCompService.CompResult r, int i, double mag, string release) =>
+                Star(r, i) is { MagSource: "GSPC" } s && s.Mag == mag && s.GspcRelease == release;
+            bool NotGspc(GaiaCompService.CompResult r, params int[] stars) => stars.All(i => Star(r, i)?.MagSource is not null and not "GSPC" && Star(r, i)!.GspcRelease is null);
+            string Sources(GaiaCompService.CompResult r) => string.Join(", ", Enumerable.Range(0, 7).Select(i => $"{i}:{Star(r, i)?.MagSource} {Star(r, i)?.GspcRelease}={Star(r, i)?.Mag}"));
+            string GspcLog(List<string> log) => string.Join(" / ", log.Where(l => l.Contains("GSPC")));
+            string Asked() { lock (gspcAsked) return string.Join(", ", gspcAsked); }
+            const string esaHost = "gea.esac.esa.int";
+            // From the mirror: 0-1 DR4, 2 DR3 (DR4's row has no V), 3 none (neither has V), 4-6 none (no row, no file).
+            bool MirrorAnswer(GaiaCompService.CompResult r) =>
+                Gspc(r, 0, (double)v4[Id(0)]!.Value, "DR4") && Gspc(r, 1, (double)v4[Id(1)]!.Value, "DR4") && Gspc(r, 2, (double)v3[Id(2)]!.Value, "DR3")
+                && NotGspc(r, 3, 4, 5, 6) && Enumerable.Range(0, 3).All(i => Star(r, i)!.MagErr == 0.005);
+            // From ESA: all but 2 DR4, 2 DR3.
+            bool EsaAnswer(GaiaCompService.CompResult r) =>
+                new[] { 0, 1, 3, 4, 5, 6 }.All(i => Gspc(r, i, 12.5, "DR4")) && Gspc(r, 2, 12.75, "DR3");
 
-            // ESA can't be reached, nor can the mirror: the magnitudes fall down the chain as before, and ESA isn't
-            // asked again (it wasn't busy).
-            NewSession(8_000_000);
-            Mirror(up: false);
-            var (r, log) = await Fetch();
-            Check(r.Stars is { Count: 7 } && NotGspc(r, 0, 1, 2, 3, 4, 5, 6), $"mirror down too: {r.StatusMessage} | {Sources(r)}");
-            Check(log.Any(l => l.Contains("GSPC matched: 0/7")) && !log.Any(l => l.Contains("from the Gaia mirror")), $"mirror down, log: {Gspc(log)}");
-            Check(esaAsked == 1, $"ESA down, mirror down: ESA was asked for GSPC {esaAsked} times");
-
-            // ESA can't be reached and none of the mirror's files can be read: nothing came from the mirror.
-            NewSession(long.MaxValue);
-            Mirror(up: true, damaged: true, with563: true);
-            (r, log) = await Fetch();
-            Check(NotGspc(r, 0, 1, 2, 3, 4, 5, 6) && log.Any(l => l.EndsWith("GSPC matched: 0/7")), $"mirror files damaged, log: {Gspc(log)}");
-
-            // ESA is busy once and the mirror can't be reached, or can but none of its files can be read: ESA is
-            // asked again, as before #129.
-            esaGspc = "source_id,v_jkc_mag,v_jkc_flux,v_jkc_flux_error\n" + string.Concat(Enumerable.Range(0, 7).Select(i => $"{Id(i)},12.5,1000,10\n"));
-            foreach (var mirrorUp in new[] { false, true })
-            {
-                NewSession(long.MaxValue);
-                Mirror(up: mirrorUp, damaged: true, with563: true);
-                esaBusy = 1;
-                esaAsked = 0;
-                (r, log) = await Fetch(atMostSeconds: 20);
-                Check(esaAsked == 2 && Enumerable.Range(0, 7).All(i => Star(r, i) is { MagSource: "GSPC", Mag: 12.5 }),
-                      $"ESA busy once, mirror {(mirrorUp ? "files damaged" : "down")}: ESA asked {esaAsked} times; {Sources(r)} | {Gspc(log)}");
-            }
-
-            // ESA is busy and the mirror answers at once, its file read whole, then (another session) in parts.
-            esaBusy = -1;
+            // The mirror answers, its files read whole, then (another session) in parts: ESA isn't asked, DR4 wins
+            // where both have V, and DR3 fills the star DR4 has no V for.
             foreach (var whole in new[] { true, false })
             {
                 NewSession(whole ? long.MaxValue : 8_000_000);
                 var mirror = Mirror(up: true);
-                (r, log) = await Fetch();
+                var (r, log) = await Fetch();
                 string how = whole ? "whole" : "in parts";
-                Check(Enumerable.Range(0, 3).All(i => Star(r, i) is { MagSource: "GSPC", MagErr: 0.005 } s && s.Mag == (double)v[Id(i)]!.Value)
-                      && NotGspc(r, 3, 4, 5, 6), $"read {how}: {Sources(r)}");
-                Check(log.Any(l => l.EndsWith("GSPC matched: 3/7  (from the Gaia mirror: ESA's server failed)")), $"read {how}, log: {Gspc(log)}");
-                var fromFile = mirror.BytesSent - Encoding.UTF8.GetByteCount(Manifest(false));
-                // In parts: the footer, and 4 of the 33 columns of the one row group (of 4) that holds the stars.
-                Check(whole ? fromFile == parquet.Length : fromFile < parquet.Length / 8,
-                      $"read {how}: {fromFile} of the file's {parquet.Length} bytes were fetched");
+                Check(MirrorAnswer(r), $"read {how}: {Sources(r)}");
+                Check(Asked() == "", $"read {how}: ESA was asked: {Asked()}");
+                Check(log.Any(l => l.EndsWith("GSPC matched: 3/7 (DR4 2, DR3 1)")), $"read {how}, log: {GspcLog(log)}");
+                long manifests = Encoding.UTF8.GetByteCount(Manifest(dr4File, false)) + Encoding.UTF8.GetByteCount(Manifest(dr3File, false));
+                long fromFiles = mirror.BytesSent - manifests;
+                // In parts: the footer and 4 of the 33 columns of the one row group that holds the stars, per file.
+                Check(whole ? fromFiles == dr4File.Length + dr3File.Length : fromFiles < (dr4File.Length + dr3File.Length) / 4,
+                      $"read {how}: {fromFiles} of the files' {dr4File.Length + dr3File.Length} bytes were fetched");
             }
 
-            // ESA is busy once and one of the mirror's two files can't be read: ESA, asked again, gives the whole field.
-            // If it can't be reached the second time, the mirror's part stands, and the log says what is missing.
-            foreach (var esaAgain in new[] { true, false })
+            // The mirror can't be reached: ESA gives DR4, then DR3 for the star DR4 lacks. The mirror isn't asked
+            // again for DR3, and IRSA (no GSPC table) isn't asked at all.
+            NewSession(8_000_000);
+            var down = Mirror(up: false);
+            {
+                var (r, log) = await Fetch();
+                Check(EsaAnswer(r), $"mirror down: {Sources(r)}");
+                Check(Asked() == $"{esaHost} gaiadr4.synthetic_photometry_gspc, {esaHost} gaiadr3.synthetic_photometry_gspc", $"mirror down, asked: {Asked()}");
+                Check(down.Requests == 1, $"mirror down: asked {down.Requests} times");
+                Check(log.Any(l => l.EndsWith("GSPC matched: 7/7 (DR4 6, DR3 1)  (DR4 from ESA: the Gaia mirror failed; DR3 from ESA: the Gaia mirror failed)")),
+                      $"mirror down, log: {GspcLog(log)}");
+            }
+
+            // Neither the mirror nor ESA can be reached: the magnitudes fall down the chain as before. ESA failed
+            // at once for DR4 (not busy, not slow), so it is still asked for DR3.
+            NewSession(8_000_000);
+            Mirror(up: false);
+            esaDr4 = esaDr3 = null;
+            {
+                var (r, log) = await Fetch();
+                Check(r.Stars is { Count: 7 } && NotGspc(r, 0, 1, 2, 3, 4, 5, 6), $"all down: {r.StatusMessage} | {Sources(r)}");
+                Check(Asked() == $"{esaHost} gaiadr4.synthetic_photometry_gspc, {esaHost} gaiadr3.synthetic_photometry_gspc", $"all down, asked: {Asked()}");
+                Check(log.Any(l => l.EndsWith("GSPC matched: 0/7 (DR4 0, DR3 0)  (no DR4: the Gaia mirror and ESA both failed; no DR3: the Gaia mirror and ESA both failed)")),
+                      $"all down, log: {GspcLog(log)}");
+            }
+
+            // Its DR4 query fails at ESA, but DR3 doesn't: DR3 still comes from ESA.
+            NewSession(8_000_000);
+            Mirror(up: false);
+            esaDr4 = null;
+            {
+                var (r, log) = await Fetch();
+                Check(Gspc(r, 2, 12.75, "DR3") && NotGspc(r, 0, 1, 3, 4, 5, 6), $"ESA fails DR4 only: {Sources(r)} | {GspcLog(log)}");
+            }
+
+            // A mirror found down isn't asked again for the next target meanwhile: ESA answers at once.
+            {
+                var again = Mirror(up: true);
+                esaDr4 = esaDr4Answer;
+                var (r, _) = await Fetch();
+                Check(again.Requests == 0 && EsaAnswer(r), $"mirror down before: asked {again.Requests} times; {Sources(r)}");
+            }
+
+            // DR4's file can't be fetched (an HTTP error), though the mirror is up: ESA gives DR4, and the mirror DR3.
+            NewSession(long.MaxValue);
+            Mirror(up: true, missing4: true);
+            {
+                var (r, log) = await Fetch();
+                Check(new[] { 0, 1, 3, 4, 5, 6 }.All(i => Gspc(r, i, 12.5, "DR4")) && Gspc(r, 2, (double)v3[Id(2)]!.Value, "DR3"), $"DR4 file missing: {Sources(r)}");
+                Check(Asked() == $"{esaHost} gaiadr4.synthetic_photometry_gspc", $"DR4 file missing, asked: {Asked()}");
+            }
+
+            // The mirror's DR4 file is damaged: ESA gives DR4, and the mirror, still up, gives DR3.
+            NewSession(long.MaxValue);
+            Mirror(up: true, damaged4: true);
+            {
+                var (r, log) = await Fetch();
+                Check(new[] { 0, 1, 3, 4, 5, 6 }.All(i => Gspc(r, i, 12.5, "DR4")) && Gspc(r, 2, (double)v3[Id(2)]!.Value, "DR3"), $"DR4 file damaged: {Sources(r)}");
+                Check(Asked() == $"{esaHost} gaiadr4.synthetic_photometry_gspc", $"DR4 file damaged, asked: {Asked()}");
+                Check(log.Any(l => l.EndsWith("GSPC matched: 7/7 (DR4 6, DR3 1)  (DR4 from ESA: the Gaia mirror failed)")), $"DR4 file damaged, log: {GspcLog(log)}");
+            }
+
+            // One of the mirror's two DR4 files can't be read: ESA gives the whole DR4 field. If ESA can't be reached,
+            // the mirror's part stands, and the log says what is missing; DR3 still comes from the mirror.
+            foreach (var esaUp in new[] { true, false })
             {
                 NewSession(long.MaxValue);
                 Mirror(up: true, with563: true);
-                esaBusy = 1;
-                esaAsked = 0;
-                var answer = esaGspc;
-                if (!esaAgain) esaGspc = null;
-                (r, log) = await Fetch(atMostSeconds: 20);
-                esaGspc = answer;
-                Check(esaAsked == 2 && (esaAgain
-                        ? Enumerable.Range(0, 7).All(i => Star(r, i) is { MagSource: "GSPC", Mag: 12.5 })
-                        : Enumerable.Range(0, 3).All(i => Star(r, i) is { MagSource: "GSPC" } s && s.Mag == (double)v[Id(i)]!.Value) && NotGspc(r, 3, 4, 5, 6)),
-                      $"part of the mirror, ESA {(esaAgain ? "answers" : "can't be reached")} the second time: ESA asked {esaAsked} times; {Sources(r)}");
-                Check(esaAgain || log.Any(l => l.EndsWith("GSPC matched: 3/7  (from the Gaia mirror: ESA's server failed; 1 mirror file could not be read, their stars have no GSPC)")),
-                      $"part of the mirror, log: {Gspc(log)}");
+                if (!esaUp) esaDr4 = esaDr3 = null;
+                var (r, log) = await Fetch();
+                Check(esaUp ? new[] { 0, 1, 3, 4, 5, 6 }.All(i => Gspc(r, i, 12.5, "DR4")) && Gspc(r, 2, (double)v3[Id(2)]!.Value, "DR3") : MirrorAnswer(r),
+                      $"part of the DR4 mirror, ESA {(esaUp ? "up" : "down")}: {Sources(r)}");
+                Check(Asked() == $"{esaHost} gaiadr4.synthetic_photometry_gspc", $"part of the DR4 mirror, asked: {Asked()}");
+                Check(log.Any(l => l.EndsWith(esaUp
+                          ? "GSPC matched: 7/7 (DR4 6, DR3 1)  (DR4 from ESA: 1 Gaia mirror file could not be read)"
+                          : "GSPC matched: 3/7 (DR4 2, DR3 1)  (1 DR4 mirror file could not be read and ESA failed, their stars have no DR4 GSPC)")),
+                      $"part of the DR4 mirror, log: {GspcLog(log)}");
             }
 
-            // ESA can't be reached and the mirror never answers: after the mirror's time limit, Fetch Comps goes on.
+            // The mirror never answers: after its manifest's time limit ESA is asked, for both releases, without
+            // waiting on the mirror again.
             NewSession(8_000_000);
             Mirror(up: true, hangs: true);
-            mirrorType.GetField("LookupDeadline", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, TimeSpan.FromSeconds(2));
-            esaBusy = 0;
-            var saved = esaGspc;
-            esaGspc = null;
-            (r, log) = await Fetch();
-            esaGspc = saved;
-            Check(r.Stars is { Count: 7 } && NotGspc(r, 0, 1, 2, 3, 4, 5, 6) && log.Any(l => l.Contains("GSPC matched: 0/7")), $"mirror hangs: {Sources(r)} | {Gspc(log)}");
+            SetMirror("ManifestDeadline", TimeSpan.FromSeconds(2));
+            {
+                var (r, log) = await Fetch();
+                Check(EsaAnswer(r), $"mirror hangs: {Sources(r)} | {GspcLog(log)}");
+            }
 
-            // The time limit runs out on the second file: the first file's stars still have theirs.
+            // The time limit runs out on DR4's second file and ESA can't be reached: the first file's stars keep theirs.
             NewSession(long.MaxValue);
             Mirror(up: true, with563: true, hangs563: true);
-            mirrorType.GetField("LookupDeadline", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, TimeSpan.FromSeconds(2));
-            esaGspc = null;
-            (r, log) = await Fetch();
-            esaGspc = saved;
-            Check(Enumerable.Range(0, 3).All(i => Star(r, i) is { MagSource: "GSPC" } s && s.Mag == (double)v[Id(i)]!.Value) && NotGspc(r, 3, 4, 5, 6)
-                  && log.Any(l => l.EndsWith("GSPC matched: 3/7  (from the Gaia mirror: ESA's server failed; 1 mirror file could not be read, their stars have no GSPC)")),
-                  $"out of time on the second file: {Sources(r)} | {Gspc(log)}");
+            SetMirror("LookupDeadline", TimeSpan.FromSeconds(2));
+            esaDr4 = esaDr3 = null;
+            {
+                var (r, log) = await Fetch();
+                Check(MirrorAnswer(r) && log.Any(l => l.EndsWith("GSPC matched: 3/7 (DR4 2, DR3 1)  (1 DR4 mirror file could not be read and ESA failed, their stars have no DR4 GSPC)")),
+                      $"out of time on the second file: {Sources(r)} | {GspcLog(log)}");
+            }
 
             // Cancel while the mirror's file is read in parts and a part is on its way: the search ends at once.
             NewSession(8_000_000);
-            esaBusy = -1;
             Mirror(up: true, rangesHang: true);
             using (var cancel = new CancellationTokenSource())
             {
@@ -333,13 +399,6 @@ static partial class PlateSolveTests
                 try { await search.WaitAsync(TimeSpan.FromSeconds(10)); } catch (Exception ex) { ended = ex; }
                 Check(ended is OperationCanceledException, $"cancelled during a part: {ended?.GetType().Name ?? "it finished"} after {watch.Elapsed.TotalSeconds:F0} s");
             }
-
-            // ESA answers: the mirror isn't asked.
-            NewSession(8_000_000);
-            esaBusy = 0;
-            var unused = Mirror(up: true);
-            (r, _) = await Fetch();
-            Check(unused.Requests == 0 && Enumerable.Range(0, 7).All(i => Star(r, i) is { MagSource: "GSPC", Mag: 12.5 }), $"ESA up: mirror asked {unused.Requests} times; {Sources(r)}");
             NewSession(8_000_000);
         }
         finally { cacheField.SetValue(null, savedCache); }

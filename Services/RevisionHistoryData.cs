@@ -95,6 +95,7 @@ public static class RevisionHistoryData
             "• Fix (issue #127): in Comp Star Details, a comparison star from AAVSO VSP now shows its AUID (e.g. 000-BBC-123) in the Name column. It showed \"—\" when Gaia couldn't be reached, and otherwise its Gaia DR3 source ID. A star that matches a VSX entry still shows its VSX name.",
             "• Change (issue #128): the Image Analysis tab keeps its playback Speed from one session to the next.",
             "• New (issue #129): when ESA's Gaia archive is busy or down, the Stone method's GSPC magnitudes now come from a mirror of the Gaia DR3 GSPC table, instead of dropping to APASS or the G→V estimate. Its values are the same as ESA's. ESA is still asked first, and the Fetch Comps log says when the mirror answered.",
+            "• Change (issue #130): the Stone method's GSPC magnitudes now come from Gaia DR4 first, and from DR3 for the stars DR4 has none for. The two releases cover different stars, so together they give more comps a GSPC magnitude (92% of candidates over 8 test fields, against about 80% for either alone). The Gaia mirror is now asked first, with ESA as the backup; the Fetch Comps log shows how many magnitudes came from each release, and Comp Star Details shows GSPC DR4 or GSPC DR3 per star.",
         ]),
         new("2.10.4", "2026-12-13",
         [

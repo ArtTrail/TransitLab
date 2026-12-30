@@ -14,52 +14,64 @@ using Parquet.Schema;
 namespace TransitLab.Services;
 
 /// <summary>
-/// Issue #129: Gaia DR3 GSPC synthetic photometry from the ArtTrail Gaia mirror, used only when
-/// ESA's TAP server (the only TAP server with gaiadr3.synthetic_photometry_gspc) fails.
+/// Gaia GSPC synthetic photometry (DR4 and DR3) from the ArtTrail Gaia mirror. Issue #129 added it
+/// as ESA's backup; since #130 it is asked first, and ESA's TAP server (the only TAP server with the
+/// synthetic_photometry_gspc tables) is the backup.
 ///
-/// The mirror holds the whole table as Parquet files, one per HEALPix order-5 pixel
+/// The mirror holds each release's whole table as Parquet files, one per HEALPix order-5 pixel
 /// (pixel = source_id &gt;&gt; 49), rows sorted by source_id, with ESA's column names:
-/// <c>dr3/gspc/{pixel/1024:00}/{pixel:00000}.parquet</c>, plus <c>dr3/gspc/manifest.json</c>
-/// giving each file's size. It was checked value for value against ESA's own bulk files.
+/// <c>{release}/gspc/{pixel/1024:00}/{pixel:00000}.parquet</c>, plus <c>{release}/gspc/manifest.json</c>
+/// giving each file's size (release "dr4" or "dr3"). Both were checked value for value against ESA's
+/// own bulk files.
 ///
 /// A file of up to <see cref="WholeFileBytes"/> (nearly all of them; most are under 1 MB) is
-/// downloaded whole and kept for the session. The few larger ones (galactic plane, up to 76 MB)
+/// downloaded whole and kept for the session. The larger ones (galactic plane; DR3 up to 76 MB, DR4 36 MB)
 /// are read in parts with HTTP range requests: only the footer and the needed columns of the
 /// row groups whose source_id range holds a wanted star.
 /// </summary>
 public static class GspcMirrorService
 {
-    public const string BaseUrl = "https://gaia-mirror.mobs-sync-trigger.workers.dev/dr3/gspc/";
+    public const string Root = "https://gaia-mirror.mobs-sync-trigger.workers.dev/";
+    /// <summary>The folder of a release's GSPC table: <paramref name="release"/> is "dr4" or "dr3".</summary>
+    public static string TableUrl(string release) => $"{Root}{release}/gspc/";
     private static long WholeFileBytes = 8_000_000;   // not const: a test lowers it to read a small file in parts
-    // A mirror that doesn't answer counts as failed after this, so Fetch Comps goes on without it. The
-    // largest file read in parts took 3-4 s; a whole file (8 MB at most) about 3 s at 25 Mbit/s.
-    private static TimeSpan LookupDeadline = TimeSpan.FromSeconds(60);   // not readonly: a test shortens it
+    // The mirror is asked before ESA, so one that doesn't answer counts as failed after this and ESA is
+    // asked instead. Measured through the Worker 2026-12-30: a 10.5 MB file 3.5 s uncached, 0.3 s cached;
+    // the largest DR3 file read in parts 3-4 s.
+    private static TimeSpan LookupDeadline = TimeSpan.FromSeconds(30);   // not readonly: a test shortens it
+    // The manifest (about 0.5 MB, cached by the Worker) took 0.8-1.0 s uncached: a mirror that can't send
+    // it in this time is taken as down, so ESA is asked without waiting out LookupDeadline.
+    private static TimeSpan ManifestDeadline = TimeSpan.FromSeconds(10);
 
     private static readonly HttpClient Http = CreateHttp();
     private static HttpClient CreateHttp()
     {
-        var h = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
+        var h = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
         h.DefaultRequestHeaders.UserAgent.ParseAdd($"TransitLab/{AppInfo.Version}");
         return h;
     }
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
-    private static Dictionary<int, long>? _sizes;              // pixel → file bytes, from the manifest
-    private static readonly Dictionary<int, byte[]> Files = []; // whole files already downloaded
+    private static readonly Dictionary<string, Dictionary<int, long>> _sizes = [];  // release → (pixel → file bytes), from its manifest
+    private static readonly Dictionary<string, byte[]> Files = [];  // file URL → whole file already downloaded
     private static long _filesBytes;
     private const long MaxKeptBytes = 64_000_000;
+
+    /// <summary>The mirror can't be used at all: its file list didn't come. A single file that can't be
+    /// read is not this; LookupAsync skips it, or throws that file's own error when no file could be read.</summary>
+    public sealed class UnreachableException(string message, Exception? inner) : Exception(message, inner);
 
     public static string PixelPath(int pixel) => $"{pixel / 1024:00}/{pixel:00000}.parquet";
     public static int PixelOf(long sourceId) => (int)(sourceId >> 49);
 
-    /// <summary>For each wanted source_id that has a row, its magnitude, flux and flux error in
-    /// the given band (column names as ESA's, e.g. v_jkc_mag, v_jkc_flux, v_jkc_flux_error);
+    /// <summary>For each wanted source_id that has a row in the release's table ("dr4" or "dr3"), its
+    /// magnitude, flux and flux error in the given band (column names as ESA's, e.g. v_jkc_mag, v_jkc_flux, v_jkc_flux_error);
     /// null where the mirror's value is empty. A star with no GSPC row is left out, as in ESA's
     /// answer. A file that can't be read is logged, skipped and counted in FailedFiles, so the other
     /// files' stars still count; throws when the mirror can't be reached or none of the needed files
     /// could be read.</summary>
     public static async Task<(Dictionary<string, (double? Mag, double? Flux, double? FluxErr)> Rows, int FailedFiles)> LookupAsync(
-        IEnumerable<string> sourceIds, string magCol, string fluxCol, string fluxErrCol, CancellationToken ct)
+        string release, IEnumerable<string> sourceIds, string magCol, string fluxCol, string fluxErrCol, CancellationToken ct)
     {
         var result = new Dictionary<string, (double?, double?, double?)>();
         var wanted = sourceIds.Select(s => long.TryParse(s, out var l) ? l : -1).Where(l => l >= 0).Distinct()
@@ -75,10 +87,18 @@ public static class GspcMirrorService
         try
         {
             Dictionary<int, long> sizes;
-            try { sizes = await SizesAsync(ct); }
-            catch (OperationCanceledException) when (!userCt.IsCancellationRequested && ct.IsCancellationRequested)
+            using (var manifestDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                throw new TimeoutException($"The Gaia mirror didn't answer within {LookupDeadline.TotalSeconds:F0} s.");
+                manifestDeadline.CancelAfter(ManifestDeadline);
+                try { sizes = await SizesAsync(release, manifestDeadline.Token); }
+                catch (OperationCanceledException) when (!userCt.IsCancellationRequested)
+                {
+                    throw new UnreachableException($"The Gaia mirror didn't send its {release.ToUpperInvariant()} file list within {ManifestDeadline.TotalSeconds:F0} s.", null);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new UnreachableException($"The Gaia mirror's {release.ToUpperInvariant()} file list could not be read: {ex.Message}", ex);
+                }
             }
             Exception? failed = null;
             int read = 0;
@@ -86,7 +106,7 @@ public static class GspcMirrorService
             for (int f = 0; f < files.Count; f++)
             {
                 var group = files[f];
-                try { await ReadPixelAsync(group.Key, sizes[group.Key], group.OrderBy(x => x).ToArray(), magCol, fluxCol, fluxErrCol, result, ct); read++; }
+                try { await ReadPixelAsync(release, group.Key, sizes[group.Key], group.OrderBy(x => x).ToArray(), magCol, fluxCol, fluxErrCol, result, ct); read++; }
                 catch (OperationCanceledException) when (userCt.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -100,7 +120,7 @@ public static class GspcMirrorService
                 {
                     failed = ex;
                     failedFiles++;
-                    SessionLogService.Write($"[GaiaComp] Gaia mirror: {PixelPath(group.Key)} could not be read: {ex.Message}");
+                    SessionLogService.Write($"[GaiaComp] Gaia mirror: {release}/gspc/{PixelPath(group.Key)} could not be read: {ex.Message}");
                 }
             }
             if (read == 0 && failed is not null) throw failed;
@@ -109,14 +129,14 @@ public static class GspcMirrorService
         return (result, failedFiles);
     }
 
-    private static async Task ReadPixelAsync(int pixel, long size, long[] ids, string magCol, string fluxCol, string fluxErrCol,
+    private static async Task ReadPixelAsync(string release, int pixel, long size, long[] ids, string magCol, string fluxCol, string fluxErrCol,
         Dictionary<string, (double?, double?, double?)> result, CancellationToken ct)
     {
-        await using var stream = await OpenAsync(pixel, size, ct);
+        await using var stream = await OpenAsync(TableUrl(release) + PixelPath(pixel), size, ct);
         await using var reader = await ParquetReader.CreateAsync(stream, cancellationToken: ct);
         var fields = reader.Schema.GetDataFields();
         DataField Field(string name) => fields.FirstOrDefault(f => f.Name == name)
-            ?? throw new InvalidDataException($"The mirror's file {PixelPath(pixel)} has no column {name}.");
+            ?? throw new InvalidDataException($"The mirror's file {release}/gspc/{PixelPath(pixel)} has no column {name}.");
         var sidF = Field("source_id");
         var magF = Field(magCol); var fluxF = Field(fluxCol); var errF = Field(fluxErrCol);
 
@@ -160,28 +180,28 @@ public static class GspcMirrorService
         return -1;
     }
 
-    private static async Task<Dictionary<int, long>> SizesAsync(CancellationToken ct)
+    private static async Task<Dictionary<int, long>> SizesAsync(string release, CancellationToken ct)
     {
-        if (_sizes is not null) return _sizes;
-        var json = await Http.GetStringAsync(BaseUrl + "manifest.json", ct);
+        if (_sizes.TryGetValue(release, out var kept)) return kept;
+        var json = await Http.GetStringAsync(TableUrl(release) + "manifest.json", ct);
         using var doc = JsonDocument.Parse(json);
         var sizes = new Dictionary<int, long>();
         foreach (var f in doc.RootElement.GetProperty("files").EnumerateObject())
             if (int.TryParse(f.Name, out var pixel)) sizes[pixel] = f.Value.GetProperty("bytes").GetInt64();
         if (sizes.Count == 0) throw new InvalidDataException("The mirror's manifest lists no files.");
-        return _sizes = sizes;
+        return _sizes[release] = sizes;
     }
 
-    private static async Task<Stream> OpenAsync(int pixel, long size, CancellationToken ct)
+    private static async Task<Stream> OpenAsync(string url, long size, CancellationToken ct)
     {
-        if (size > WholeFileBytes) return new RangeStream(BaseUrl + PixelPath(pixel), size, ct);
-        if (!Files.TryGetValue(pixel, out var bytes))
+        if (size > WholeFileBytes) return new RangeStream(url, size, ct);
+        if (!Files.TryGetValue(url, out var bytes))
         {
-            bytes = await Http.GetByteArrayAsync(BaseUrl + PixelPath(pixel), ct);
+            bytes = await Http.GetByteArrayAsync(url, ct);
             if (bytes.Length != size)
-                throw new InvalidDataException($"The mirror's file {PixelPath(pixel)} is {bytes.Length} bytes, not {size}.");
+                throw new InvalidDataException($"The mirror's file {url[Root.Length..]} is {bytes.Length} bytes, not {size}.");
             if (_filesBytes + bytes.Length > MaxKeptBytes) { Files.Clear(); _filesBytes = 0; }
-            Files[pixel] = bytes; _filesBytes += bytes.Length;
+            Files[url] = bytes; _filesBytes += bytes.Length;
         }
         return new MemoryStream(bytes, writable: false);
     }

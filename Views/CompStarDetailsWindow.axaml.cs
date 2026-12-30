@@ -49,7 +49,7 @@ public partial class CompStarDetailsWindow : Window
             "Magnitude — calibrated brightness in your observation filter band, formatted as value ± uncertainty. '—' means no catalog match was found.\n\n" +
 
             "Source — where the magnitude came from:\n" +
-            "  • GSPC — Gaia synthetic photometry (~0.01 mag accuracy)\n" +
+            "  • GSPC — Gaia synthetic photometry (~0.01 mag accuracy); DR4, or DR3 for stars DR4 lacks\n" +
             "  • APASS — APASS DR9 catalog (~0.03 mag accuracy)\n" +
             "  • G→V — Gaia G-band → V polynomial, Evans et al. 2018\n" +
             "  • VSP — AAVSO Variable Star Plotter catalog magnitude\n\n" +
@@ -153,7 +153,7 @@ internal sealed class CompStarRowVm
             MagDisplay = "—";
         }
 
-        Source  = s.MagSource  ?? "—";
+        Source  = s.MagSource == "GSPC" && s.GspcRelease is not null ? $"GSPC {s.GspcRelease}" : s.MagSource ?? "—";
         Fwhm    = s.FwhmPx.HasValue ? $"{s.FwhmPx.Value:F1} px" : "—";
         Snr     = s.Snr.HasValue    ? s.Snr.Value.ToString("F0") : "—";
         Sep     = $"{s.SepArcsec:F0} ″";

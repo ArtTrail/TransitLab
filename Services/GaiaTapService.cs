@@ -35,18 +35,18 @@ public static class GaiaTapService
     //
     // NASA/IPAC IRSA (added 2026-12-03) is the backup for gaia_source queries (Comp Stars). It
     // serves the full DR3 gaia_source under the name gaia_dr3_source, with ESA's column names,
-    // but has NO synthetic_photometry_gspc table. When ESA fails, GSPC magnitudes come from the
-    // Gaia mirror instead (GspcMirrorService, issue #129).
+    // but has NO synthetic_photometry_gspc table. GSPC magnitudes (DR4 and DR3) come from the Gaia
+    // mirror first, with ESA as the backup (GspcMirrorService, issues #129 and #130).
     public sealed record Endpoint(string Url, IReadOnlyDictionary<string, string> Tables)
     {
         public string Host => new Uri(Url).Host;
 
         /// <summary>The query rewritten for this server's table names, or null when the query
-        /// uses a gaiadr3.* table this server doesn't carry.</summary>
+        /// uses a gaiadr3.* or gaiadr4.* table this server doesn't carry.</summary>
         public string? Adapt(string adql)
         {
             foreach (System.Text.RegularExpressions.Match m in
-                     System.Text.RegularExpressions.Regex.Matches(adql, @"gaiadr3\.\w+", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                     System.Text.RegularExpressions.Regex.Matches(adql, @"gaiadr[34]\.\w+", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 if (!Tables.ContainsKey(m.Value.ToLowerInvariant())) return null;
             foreach (var (from, to) in Tables)
                 adql = System.Text.RegularExpressions.Regex.Replace(adql, System.Text.RegularExpressions.Regex.Escape(from), to,
@@ -62,6 +62,7 @@ public static class GaiaTapService
             ["gaiadr3.gaia_source"] = "gaiadr3.gaia_source",
             ["gaiadr3.synthetic_photometry_gspc"] = "gaiadr3.synthetic_photometry_gspc",
             ["gaiadr3.astrophysical_parameters"] = "gaiadr3.astrophysical_parameters",
+            ["gaiadr4.synthetic_photometry_gspc"] = "gaiadr4.synthetic_photometry_gspc",   // #130
         }),
         new("https://irsa.ipac.caltech.edu/TAP/sync", new Dictionary<string, string>
         {

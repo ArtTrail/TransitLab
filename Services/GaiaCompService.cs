@@ -116,7 +116,8 @@ public static class GaiaCompService
         double  SepArcsec,
         double? BpRp,
         double? Ruwe,
-        double  SnrBar = 75);   // the SNR this frame's comps had to reach
+        double  SnrBar = 75,    // the SNR this frame's comps had to reach
+        string? GspcRelease = null);   // "DR4" | "DR3" when MagSource is "GSPC" (#130)
 
     /// <summary>Image quality metrics derived from the comp star selection pass.</summary>
     public record ImageQualityInfo(
@@ -180,6 +181,7 @@ public static class GaiaCompService
         // GSPC synthetic photometry (set by QueryGspcAsync + AssignMagnitudes)
         public double? GspcMag          { get; set; }
         public double? GspcMagErr       { get; set; }
+        public string? GspcRelease      { get; set; }  // "DR4" | "DR3" (#130)
 
         // Final assigned magnitude (set by AssignMagnitudes)
         public double? FinalMag         { get; set; }
@@ -780,14 +782,15 @@ public static class GaiaCompService
             .Distinct()
             .ToList();
 
-        Dictionary<string, (double Mag, double Err)> gspcMags = [];
+        Dictionary<string, (double Mag, double Err, string Release)> gspcMags = [];
         if (sourceIds.Count > 0)
         {
             Log($"[Stone]   Querying {filterCode}-band GSPC for {sourceIds.Count} source IDs", logProgress);
             try
             {
                 (gspcMags, string? note) = await QueryGspcAsync(sourceIds, filterCode, ct);
-                Log($"[Stone]   GSPC matched: {gspcMags.Count}/{sourceIds.Count}{(note is null ? "" : $"  ({note})")}", logProgress);
+                int nDr4 = gspcMags.Values.Count(m => m.Release == "DR4");
+                Log($"[Stone]   GSPC matched: {gspcMags.Count}/{sourceIds.Count} (DR4 {nDr4}, DR3 {gspcMags.Count - nDr4}){(note is null ? "" : $"  ({note})")}", logProgress);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -1099,7 +1102,8 @@ public static class GaiaCompService
                 SepArcsec:     c.SeparationArcsec,
                 BpRp:          c.BpRp,
                 Ruwe:          c.Ruwe,
-                SnrBar:        snrBar));
+                SnrBar:        snrBar,
+                GspcRelease:   c.FinalMagSource == "GSPC" ? c.GspcRelease : null));
         }
 
         if (pairs.Count == 0)
@@ -1209,11 +1213,12 @@ public static class GaiaCompService
 
     // ── Gaia GSPC synthetic photometry query ──────────────────────────────────
 
-    /// <summary>The GSPC magnitudes, and a note for the Fetch Comps log when they came from the Gaia mirror.</summary>
-    private static async Task<(Dictionary<string, (double Mag, double Err)> Mags, string? Note)> QueryGspcAsync(
+    /// <summary>The GSPC magnitudes, each with its release ("DR4" or "DR3"), and a note for the Fetch Comps
+    /// log when not all of them came from the Gaia mirror (null when they did).</summary>
+    private static async Task<(Dictionary<string, (double Mag, double Err, string Release)> Mags, string? Note)> QueryGspcAsync(
         List<string> sourceIds, string filterCode, CancellationToken ct)
     {
-        var result = new Dictionary<string, (double, double)>();
+        var result = new Dictionary<string, (double, double, string)>();
 
         if (!GspcMagColMap.TryGetValue(filterCode, out var magCol) || sourceIds.Count == 0)
             return (result, null);
@@ -1224,71 +1229,113 @@ public static class GaiaCompService
         string fluxCol     = $"{baseCol}_flux";
         string fluxErrCol  = $"{baseCol}_flux_error";
 
-        string idList = string.Join(",", sourceIds.Select(s =>
+        // Issue #130: DR4 first, then DR3 for the stars with no DR4 magnitude in this band. DR4 is not a
+        // superset of DR3 (stars keep their source_id, but some have no DR4 GSPC): over 8 MicroObservatory
+        // fields DR4 alone covered 79% of comp candidates, DR3 alone 80%, the two together 92%. Where both
+        // have a star, V differs by 0.000-0.004 mag (median), well inside GSPC's own error.
+        var state = new GspcFetchState();
+        foreach (var release in new[] { "dr4", "dr3" })
         {
-            if (long.TryParse(s, out var l)) return l.ToString();
-            return s;
-        }));
-
-        string adql = $"""
-            SELECT source_id, {magCol}, {fluxCol}, {fluxErrCol}
-            FROM gaiadr3.synthetic_photometry_gspc
-            WHERE source_id IN ({idList})
-            """;
-
-        string? csv = null;
-        bool esaBusy = false;
-        try
-        {
-            // Of the TAP servers only ESA has synthetic_photometry_gspc (IRSA has none). The Gaia
-            // mirror below is its backup, so a busy ESA is left at once rather than waited on.
-            csv = await GaiaTapService.QueryAsync(adql, sourceIds.Count + 10, "GSPC", ct, backupFollows: true);
+            var wanted = sourceIds.Where(id => !result.ContainsKey(id)).ToList();
+            if (wanted.Count == 0) break;
+            var mags = await QueryGspcReleaseAsync(release, wanted, magCol, fluxCol, fluxErrCol, state, ct);
+            foreach (var (sid, m) in mags) result[sid] = (m.Mag, m.Err, release.ToUpperInvariant());
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (Exception ex)
-        {
-            esaBusy = ex is GaiaTapService.BusyException;
-            SessionLogService.Write($"[GaiaComp] GSPC query failed: {ex.Message}");
-        }
+        return (result, state.Notes.Count == 0 ? null : string.Join("; ", state.Notes));
+    }
 
-        string? mirrorNote = null;
-        if (csv is null)
+    /// <summary>What went wrong so far in one GSPC lookup: a mirror or ESA that failed for DR4 isn't asked again for DR3.</summary>
+    private sealed class GspcFetchState
+    {
+        public bool MirrorDown = DateTime.UtcNow < _mirrorDownUntil, EsaDown;
+        public readonly List<string> Notes = [];
+    }
+
+    // A mirror found unreachable isn't asked again for this long, so a batch of targets doesn't wait out its
+    // file-list deadline for each one; ESA answers meanwhile. Not readonly: a test clears it.
+    private static DateTime _mirrorDownUntil = DateTime.MinValue;
+    private static readonly TimeSpan MirrorDownFor = TimeSpan.FromMinutes(5);
+
+    /// <summary>One release's GSPC magnitudes for the wanted stars: from the Gaia mirror, or from ESA when
+    /// the mirror fails (#130; until then ESA came first and the mirror was its backup, #129).</summary>
+    private static async Task<Dictionary<string, (double Mag, double Err)>> QueryGspcReleaseAsync(
+        string release, List<string> wanted, string magCol, string fluxCol, string fluxErrCol,
+        GspcFetchState state, CancellationToken ct)
+    {
+        string rel = release.ToUpperInvariant();
+        Dictionary<string, (double, double)>? mirrorPart = null;
+        int failedFiles = 0;
+        if (!state.MirrorDown)
         {
-            // Issue #129: ESA failed, so the same columns come from the Gaia mirror. If the mirror
-            // fails too, a busy ESA is asked again (below), then the magnitudes fall down the preference
-            // chain (APASS → G→V → VSP) as before.
             try
             {
                 // Off the UI thread: Parquet.Net reads a large file's parts synchronously, blocking its thread.
-                var (rows, failedFiles) = await Task.Run(() => GspcMirrorService.LookupAsync(sourceIds, magCol, fluxCol, fluxErrCol, ct), ct);
+                var (rows, failed) = await Task.Run(() => GspcMirrorService.LookupAsync(release, wanted, magCol, fluxCol, fluxErrCol, ct), ct);
+                var mags = new Dictionary<string, (double, double)>();
                 foreach (var (sid, row) in rows)
-                    if (row.Mag is double mag) result[sid] = (mag, GspcMagErr(row.Flux, row.FluxErr));
-                SessionLogService.Write($"[GaiaComp] GSPC: answered by the Gaia mirror {new Uri(GspcMirrorService.BaseUrl).Host} (ESA failed): {result.Count}/{sourceIds.Count} stars");
-                mirrorNote = "from the Gaia mirror: ESA's server failed" +
-                    (failedFiles == 0 ? "" : $"; {failedFiles} mirror file{(failedFiles == 1 ? "" : "s")} could not be read, their stars have no GSPC");
-                // Only part of the field came: a busy ESA may still give all of it (below).
-                if (failedFiles == 0 || !esaBusy) return (result, mirrorNote);
+                    if (row.Mag is double mag) mags[sid] = (mag, GspcMagErr(row.Flux, row.FluxErr));
+                SessionLogService.Write($"[GaiaComp] GSPC {rel}: answered by the Gaia mirror {new Uri(GspcMirrorService.Root).Host}: {mags.Count}/{wanted.Count} stars" +
+                    (failed == 0 ? "" : $", {failed} file(s) could not be read"));
+                if (failed == 0) return mags;
+                // Only part of the field came: ESA may give all of it (below).
+                mirrorPart = mags;
+                failedFiles = failed;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
             {
-                SessionLogService.Write($"[GaiaComp] GSPC from the Gaia mirror failed too: {ex.Message}");
+                // A mirror that can't be reached (no file list) or runs out of time isn't asked again for the next
+                // release, nor for MirrorDownFor; one whose files couldn't be read (damaged, or an HTTP error for
+                // one file) still is.
+                state.MirrorDown = ex is GspcMirrorService.UnreachableException or TimeoutException;
+                if (state.MirrorDown) _mirrorDownUntil = DateTime.UtcNow + MirrorDownFor;
+                SessionLogService.Write($"[GaiaComp] GSPC {rel} from the Gaia mirror failed: {ex.Message}");
             }
-            // The mirror failed, or gave only part of the field. If ESA was only busy, ask it once more,
-            // now with its waits (10, 20, 40 s); if it still fails, what the mirror gave stands.
-            if (!esaBusy) return (result, mirrorNote);
-            try { csv = await GaiaTapService.QueryAsync(adql, sourceIds.Count + 10, "GSPC", ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception ex)
-            {
-                SessionLogService.Write($"[GaiaComp] GSPC query failed again: {ex.Message}");
-                return (result, mirrorNote);
-            }
-            result.Clear();   // ESA's answer covers the whole field
         }
 
+        // ESA is the backup, and the last server for GSPC (IRSA has no GSPC table), so a busy ESA is waited
+        // on (10, 20, 40 s) before it counts as failed.
+        if (!state.EsaDown)
+        {
+            string idList = string.Join(",", wanted.Select(s => long.TryParse(s, out var l) ? l.ToString() : s));
+            string adql = $"""
+                SELECT source_id, {magCol}, {fluxCol}, {fluxErrCol}
+                FROM gaia{release}.synthetic_photometry_gspc
+                WHERE source_id IN ({idList})
+                """;
+            var asked = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                var csv = await GaiaTapService.QueryAsync(adql, wanted.Count + 10, $"GSPC {rel}", ct);
+                state.Notes.Add(mirrorPart is null
+                    ? $"{rel} from ESA: the Gaia mirror failed"
+                    : $"{rel} from ESA: {failedFiles} Gaia mirror file{(failedFiles == 1 ? "" : "s")} could not be read");
+                return ParseGspcCsv(csv, magCol, fluxCol, fluxErrCol);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                // Still busy after its waits, or slow to fail (no answer): not asked again for DR3. A quick
+                // failure (e.g. an error for this table's query) leaves it to be tried for DR3.
+                state.EsaDown = ex is GaiaTapService.BusyException || asked.Elapsed > TimeSpan.FromSeconds(30);
+                SessionLogService.Write($"[GaiaComp] GSPC {rel} query failed: {ex.Message}");
+            }
+        }
+
+        if (mirrorPart is not null)
+        {
+            state.Notes.Add($"{failedFiles} {rel} mirror file{(failedFiles == 1 ? "" : "s")} could not be read and ESA failed, their stars have no {rel} GSPC");
+            return mirrorPart;
+        }
+        state.Notes.Add($"no {rel}: the Gaia mirror and ESA both failed");
+        return [];
+    }
+
+    private static Dictionary<string, (double Mag, double Err)> ParseGspcCsv(string csv, string magCol, string fluxCol, string fluxErrCol)
+    {
+        var result = new Dictionary<string, (double, double)>();
         var lines   = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length < 2) return (result, null);
+        if (lines.Length < 2) return result;
 
         var headers = SplitCsv(lines[0]);
         int iSid  = ColIdx(headers, "source_id");
@@ -1307,8 +1354,7 @@ public static class GaiaCompService
 
             result[sid] = (mag.Value, GspcMagErr(ParseD(cols, iFlux), ParseD(cols, iFErr)));
         }
-
-        return (result, null);
+        return result;
     }
 
     /// <summary>σ_mag = 1.0857 × σ_flux / flux (floor 0.005); 0.015 when either is missing.</summary>
@@ -1583,7 +1629,7 @@ public static class GaiaCompService
     private static void AssignMagnitudes(
         IEnumerable<GaiaCandidate>                 candidates,
         string                                     filterCode,
-        Dictionary<string, (double Mag, double Err)> gspcMags,
+        Dictionary<string, (double Mag, double Err, string Release)> gspcMags,
         List<ApassStar>                            apassStars)
     {
         foreach (var c in candidates)
@@ -1593,6 +1639,7 @@ public static class GaiaCompService
             {
                 c.GspcMag        = gspc.Mag;
                 c.GspcMagErr     = gspc.Err;
+                c.GspcRelease    = gspc.Release;
                 c.FinalMag       = gspc.Mag;
                 c.FinalMagErr    = gspc.Err;
                 c.FinalMagSource = "GSPC";
