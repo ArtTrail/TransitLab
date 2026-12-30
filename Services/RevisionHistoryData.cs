@@ -94,6 +94,7 @@ public static class RevisionHistoryData
             "• Fix (issue #81): on a small screen, Python & EXOTIC Setup and Plate Solve Setup open no taller than the area above the taskbar, and the two cards in Python & EXOTIC Setup scroll instead of disappearing behind the log. At the smallest window size, the Visualizer tab's Parameters button and the Archive tab's Remove buttons are no longer cut off.",
             "• Fix (issue #127): in Comp Star Details, a comparison star from AAVSO VSP now shows its AUID (e.g. 000-BBC-123) in the Name column. It showed \"—\" when Gaia couldn't be reached, and otherwise its Gaia DR3 source ID. A star that matches a VSX entry still shows its VSX name.",
             "• Change (issue #128): the Image Analysis tab keeps its playback Speed from one session to the next.",
+            "• New (issue #129): when ESA's Gaia archive is busy or down, the Stone method's GSPC magnitudes now come from a mirror of the Gaia DR3 GSPC table, instead of dropping to APASS or the G→V estimate. Its values are the same as ESA's. ESA is still asked first, and the Fetch Comps log says when the mirror answered.",
         ]),
         new("2.10.4", "2026-12-13",
         [

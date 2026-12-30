@@ -35,7 +35,8 @@ public static class GaiaTapService
     //
     // NASA/IPAC IRSA (added 2026-12-03) is the backup for gaia_source queries (Comp Stars). It
     // serves the full DR3 gaia_source under the name gaia_dr3_source, with ESA's column names,
-    // but has NO synthetic_photometry_gspc table — so GSPC magnitudes stay ESA-only.
+    // but has NO synthetic_photometry_gspc table. When ESA fails, GSPC magnitudes come from the
+    // Gaia mirror instead (GspcMirrorService, issue #129).
     public sealed record Endpoint(string Url, IReadOnlyDictionary<string, string> Tables)
     {
         public string Host => new Uri(Url).Host;
@@ -68,6 +69,9 @@ public static class GaiaTapService
         }),
     ];
 
+    /// <summary>Every server failed, and the last one's answer was "busy" (HTTP 429 or 503).</summary>
+    public sealed class BusyException(string message) : InvalidOperationException(message);
+
     private static readonly HttpClient Http = CreateHttp();
     private static HttpClient CreateHttp()
     {
@@ -92,9 +96,11 @@ public static class GaiaTapService
 
     /// <summary>Runs an ADQL query; returns the CSV text (header row starts with
     /// <paramref name="firstColumn"/>). Uses a saved copy of the identical query if there is
-    /// one. Throws if every server fails.</summary>
+    /// one. Throws if every server fails. <paramref name="backupFollows"/>: the caller has a backup
+    /// of its own when every server fails (the Gaia mirror for GSPC), so no busy server is waited on.</summary>
     public static async Task<string> QueryAsync(string adql, int maxRec, string label,
-        CancellationToken ct, IProgress<string>? progress = null, string firstColumn = "source_id")
+        CancellationToken ct, IProgress<string>? progress = null, string firstColumn = "source_id",
+        bool backupFollows = false)
     {
         string key = Hash($"{maxRec}\n{Normalize(adql)}");
         string file = Path.Combine(CacheDir, $"q_{key}.csv");
@@ -105,7 +111,7 @@ public static class GaiaTapService
             Touch(file);
             return saved;
         }
-        var csv = await FetchAsync(adql, maxRec, label, ct, progress, firstColumn);
+        var csv = await FetchAsync(adql, maxRec, label, ct, progress, firstColumn, backupFollows);
         Save(file, csv);
         Prune();
         return csv;
@@ -144,9 +150,10 @@ public static class GaiaTapService
     // ── Network with rate-limit back-off ──────────────────────────────────────
 
     private static async Task<string> FetchAsync(string adql, int maxRec, string label,
-        CancellationToken ct, IProgress<string>? progress, string firstColumn)
+        CancellationToken ct, IProgress<string>? progress, string firstColumn, bool backupFollows = false)
     {
         string lastErr = "no response";
+        bool lastBusy = false;
         // Servers that carry every table this query uses, each with the query in its own table names.
         var usable = Endpoints.Select(ep => (Ep: ep, Q: ep.Adapt(adql)))
                               .Where(x => x.Q is not null).ToList();
@@ -156,8 +163,9 @@ public static class GaiaTapService
             var query    = usable[e].Q!;
             var host     = usable[e].Ep.Host;
             // With a backup server still to try, a busy server is left at once rather than waited
-            // on (ESA's DR4-release rush lasted days); the last usable server gets the waits.
-            int maxWaits = e < usable.Count - 1 ? 0 : BusyWaitSeconds.Length;
+            // on (ESA's DR4-release rush lasted days); the last usable server gets the waits, unless
+            // the caller has a backup after it.
+            int maxWaits = e < usable.Count - 1 || backupFollows ? 0 : BusyWaitSeconds.Length;
             for (int attempt = 0; ; attempt++)
             {
                 ct.ThrowIfCancellationRequested();
@@ -201,6 +209,7 @@ public static class GaiaTapService
                         return body;
                     }
 
+                    lastBusy = resp.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable;
                     bool isHtml = body.TrimStart().StartsWith("<", StringComparison.Ordinal);
                     lastErr = $"{host}: HTTP {code} {resp.ReasonPhrase}" +
                               (resp.IsSuccessStatusCode ? (isHtml ? " (a web page, not data — archive likely down for maintenance)" : " (unexpected response)") : "");
@@ -211,6 +220,7 @@ public static class GaiaTapService
                 catch (Exception ex)
                 {
                     lastErr = $"{host}: {ex.Message}";
+                    lastBusy = false;
                     SessionLogService.Write($"[GaiaTap] {label}: {host} failed: {ex.Message}");
                     break;
                 }
@@ -218,7 +228,8 @@ public static class GaiaTapService
             if (e < usable.Count - 1)
                 progress?.Report($"⟳  Gaia server {host} did not answer — trying backup {usable[e + 1].Ep.Host}");
         }
-        throw new InvalidOperationException($"All Gaia servers failed ({lastErr}).");
+        var message = $"All Gaia servers failed ({lastErr}).";
+        throw lastBusy ? new BusyException(message) : new InvalidOperationException(message);
     }
 
     // ── Saved copies ──────────────────────────────────────────────────────────

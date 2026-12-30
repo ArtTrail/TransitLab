@@ -786,8 +786,8 @@ public static class GaiaCompService
             Log($"[Stone]   Querying {filterCode}-band GSPC for {sourceIds.Count} source IDs", logProgress);
             try
             {
-                gspcMags = await QueryGspcAsync(sourceIds, filterCode, ct);
-                Log($"[Stone]   GSPC matched: {gspcMags.Count}/{sourceIds.Count}", logProgress);
+                (gspcMags, string? note) = await QueryGspcAsync(sourceIds, filterCode, ct);
+                Log($"[Stone]   GSPC matched: {gspcMags.Count}/{sourceIds.Count}{(note is null ? "" : $"  ({note})")}", logProgress);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -1209,13 +1209,14 @@ public static class GaiaCompService
 
     // ── Gaia GSPC synthetic photometry query ──────────────────────────────────
 
-    private static async Task<Dictionary<string, (double Mag, double Err)>> QueryGspcAsync(
+    /// <summary>The GSPC magnitudes, and a note for the Fetch Comps log when they came from the Gaia mirror.</summary>
+    private static async Task<(Dictionary<string, (double Mag, double Err)> Mags, string? Note)> QueryGspcAsync(
         List<string> sourceIds, string filterCode, CancellationToken ct)
     {
         var result = new Dictionary<string, (double, double)>();
 
         if (!GspcMagColMap.TryGetValue(filterCode, out var magCol) || sourceIds.Count == 0)
-            return result;
+            return (result, null);
 
         // Derive flux column names: v_jkc_mag → v_jkc_flux, v_jkc_flux_error
         string baseCol     = magCol.EndsWith("_mag", StringComparison.Ordinal)
@@ -1236,22 +1237,58 @@ public static class GaiaCompService
             """;
 
         string? csv = null;
+        bool esaBusy = false;
         try
         {
-            // GSPC is ESA-only (IRSA has no synthetic_photometry_gspc table); on failure the
-            // magnitudes fall back down the preference chain (APASS → G→V → VSP) as before.
-            csv = await GaiaTapService.QueryAsync(adql, sourceIds.Count + 10, "GSPC", ct);
+            // Of the TAP servers only ESA has synthetic_photometry_gspc (IRSA has none). The Gaia
+            // mirror below is its backup, so a busy ESA is left at once rather than waited on.
+            csv = await GaiaTapService.QueryAsync(adql, sourceIds.Count + 10, "GSPC", ct, backupFollows: true);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
+            esaBusy = ex is GaiaTapService.BusyException;
             SessionLogService.Write($"[GaiaComp] GSPC query failed: {ex.Message}");
         }
 
-        if (csv is null) return result;
+        string? mirrorNote = null;
+        if (csv is null)
+        {
+            // Issue #129: ESA failed, so the same columns come from the Gaia mirror. If the mirror
+            // fails too, a busy ESA is asked again (below), then the magnitudes fall down the preference
+            // chain (APASS → G→V → VSP) as before.
+            try
+            {
+                // Off the UI thread: Parquet.Net reads a large file's parts synchronously, blocking its thread.
+                var (rows, failedFiles) = await Task.Run(() => GspcMirrorService.LookupAsync(sourceIds, magCol, fluxCol, fluxErrCol, ct), ct);
+                foreach (var (sid, row) in rows)
+                    if (row.Mag is double mag) result[sid] = (mag, GspcMagErr(row.Flux, row.FluxErr));
+                SessionLogService.Write($"[GaiaComp] GSPC: answered by the Gaia mirror {new Uri(GspcMirrorService.BaseUrl).Host} (ESA failed): {result.Count}/{sourceIds.Count} stars");
+                mirrorNote = "from the Gaia mirror: ESA's server failed" +
+                    (failedFiles == 0 ? "" : $"; {failedFiles} mirror file{(failedFiles == 1 ? "" : "s")} could not be read, their stars have no GSPC");
+                // Only part of the field came: a busy ESA may still give all of it (below).
+                if (failedFiles == 0 || !esaBusy) return (result, mirrorNote);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                SessionLogService.Write($"[GaiaComp] GSPC from the Gaia mirror failed too: {ex.Message}");
+            }
+            // The mirror failed, or gave only part of the field. If ESA was only busy, ask it once more,
+            // now with its waits (10, 20, 40 s); if it still fails, what the mirror gave stands.
+            if (!esaBusy) return (result, mirrorNote);
+            try { csv = await GaiaTapService.QueryAsync(adql, sourceIds.Count + 10, "GSPC", ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                SessionLogService.Write($"[GaiaComp] GSPC query failed again: {ex.Message}");
+                return (result, mirrorNote);
+            }
+            result.Clear();   // ESA's answer covers the whole field
+        }
 
         var lines   = csv.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        if (lines.Length < 2) return result;
+        if (lines.Length < 2) return (result, null);
 
         var headers = SplitCsv(lines[0]);
         int iSid  = ColIdx(headers, "source_id");
@@ -1268,21 +1305,15 @@ public static class GaiaCompService
             var mag = ParseD(cols, iMag);
             if (string.IsNullOrEmpty(sid) || mag is null) continue;
 
-            // σ_mag = 1.0857 × σ_flux / flux  (floor 0.005)
-            double err = 0.015;
-            var flux  = ParseD(cols, iFlux);
-            var fErr  = ParseD(cols, iFErr);
-            if (flux is > 0 && fErr is > 0)
-            {
-                double sigma = 1.0857 * fErr.Value / flux.Value;
-                err = Math.Max(sigma, 0.005);
-            }
-
-            result[sid] = (mag.Value, err);
+            result[sid] = (mag.Value, GspcMagErr(ParseD(cols, iFlux), ParseD(cols, iFErr)));
         }
 
-        return result;
+        return (result, null);
     }
+
+    /// <summary>σ_mag = 1.0857 × σ_flux / flux (floor 0.005); 0.015 when either is missing.</summary>
+    private static double GspcMagErr(double? flux, double? fluxErr) =>
+        flux is > 0 && fluxErr is > 0 ? Math.Max(1.0857 * fluxErr.Value / flux.Value, 0.005) : 0.015;
 
     // ── APASS DR9 VizieR query ────────────────────────────────────────────────
 
