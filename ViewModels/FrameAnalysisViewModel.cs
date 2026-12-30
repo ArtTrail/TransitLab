@@ -99,6 +99,22 @@ public partial class FrameAnalysisViewModel : ViewModelBase
     public string PlayButtonText => IsPlaying ? "Pause" : "Play";
     public string PlaySpeedText  => $"{PlaySpeed:0.#} frames/s";
 
+    // Issue #128: the Speed is kept in the settings. Init is called once with the main window's config.
+    private AppConfig? _cfg;
+    public void Init(AppConfig cfg)
+    {
+        // The slider's range and steps (0.5 to 5 by 0.5); a hand-edited or damaged value falls back to 2.
+        double saved = cfg.ImageAnalysisPlaySpeed;
+        PlaySpeed = double.IsFinite(saved) ? Math.Clamp(Math.Round(saved * 2) / 2, 0.5, 5) : 2.0;
+        _cfg = cfg;
+    }
+    partial void OnPlaySpeedChanged(double value)
+    {
+        if (_cfg is null || _cfg.ImageAnalysisPlaySpeed == value) return;
+        _cfg.ImageAnalysisPlaySpeed = value;
+        ConfigService.Save(_cfg);
+    }
+
     // ── FOV display ───────────────────────────────────────────────────────────
     [ObservableProperty] private string _fovText = "";
 

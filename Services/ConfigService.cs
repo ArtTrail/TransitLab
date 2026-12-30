@@ -266,6 +266,8 @@ public class AppConfig
     public string ArchivePattern { get; set; } = "{Target}_{Date}";
     // the archive folder chosen last: a new or emptied row starts with it, even after every row was removed
     public string ArchiveLastFolder { get; set; } = "";
+    // Issue #128: the Image Analysis tab's playback Speed (frames per second), kept between sessions.
+    public double ImageAnalysisPlaySpeed { get; set; } = 2.0;
 }
 
 public class ArchiveRowConfig

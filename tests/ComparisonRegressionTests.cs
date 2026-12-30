@@ -2637,3 +2637,4 @@ ArchiveTests.Run();
 PixelPromptTests.Run();
 UserGuideTests.Run();
 SmallScreenTests.Run();
+PlaySpeedTests.Run();

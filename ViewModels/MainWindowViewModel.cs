@@ -699,6 +699,7 @@ public partial class MainWindowViewModel : ViewModelBase
         Observation.IsReadByRunFunc = folder => IsExoticRunning && (_runFolders ?? []).Any(d => !string.IsNullOrWhiteSpace(d)
             && ArchiveService.SamePlace(ArchiveService.FullPath(folder), ArchiveService.FullPath(d), orIn: true));
         Archive.Init(_cfg);
+        FrameAnalysis.Init(_cfg);
         Observation.EquipmentTarget    = EquipmentTarget;
         Observation.ConfigSaveCallback = SaveObservationLists;
         ExoticSetup.ConfigSaveCallback = SaveExoticSetupLists;
