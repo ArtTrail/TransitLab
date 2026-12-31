@@ -32,18 +32,27 @@ namespace TransitLab.Services;
 /// </summary>
 public static class GaiaCompService
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(60) };
+    // A server that doesn't accept the connection is given up after 5 s (#132), not the system's own connect
+    // timeout (about 21 s on Windows). This client asks APASS (VizieR), AAVSO VSP and VSX.
+    private static readonly HttpClient Http = new(new SocketsHttpHandler { ConnectTimeout = TimeSpan.FromSeconds(5) })
+        { Timeout = TimeSpan.FromSeconds(60) };
 
     // Gaia DR3 TAP access (servers, busy back-off, saved copies) lives in GaiaTapService (#83):
     // ESA first, NASA/IPAC IRSA as backup for gaia_source. Heidelberg was dropped — since the
     // Gaia DR4 release it serves gaiadr4.* only.
 
-    // VizieR TAP sync endpoints for APASS DR9
+    // VizieR TAP sync endpoint for APASS DR9: CDS's current name (#132). tapvizier.u-strasbg.fr is another name
+    // for the same server (same address), so it is no backup; tapvizier.cfa.harvard.edu no longer exists.
     private static readonly string[] VizierEndpoints =
     [
-        "https://tapvizier.u-strasbg.fr/TAPVizieR/tap/sync",
-        "https://tapvizier.cfa.harvard.edu/TAPVizieR/tap/sync",
+        "https://tapvizier.cds.unistra.fr/TAPVizieR/tap/sync",
     ];
+
+    // #132: the whole APASS step (connect and answer) ends after ApassDeadline; after a failure APASS is skipped
+    // for ApassDownFor, so a Fetch Comps soon after doesn't wait for it again.
+    internal static TimeSpan ApassDeadline = TimeSpan.FromSeconds(20);
+    internal static readonly TimeSpan ApassDownFor = TimeSpan.FromMinutes(5);
+    private static DateTime _apassDownUntil = DateTime.MinValue;
 
     // AAVSO filter code → VSP band name. Internal (not private) so AavsoCompService can
     // reuse the same mapping for its own VSP query, keeping both band-aware in lockstep.
@@ -1390,7 +1399,14 @@ public static class GaiaCompService
             ) = 1
             """);
 
+        if (DateTime.UtcNow < _apassDownUntil)
+            return ([], $"APASS skipped: it failed less than {ApassDownFor.TotalMinutes:0} minutes ago (asked again after {_apassDownUntil.ToLocalTime():HH:mm})");
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(ApassDeadline);
         string? csv = null;
+        string? timedOut = null;
+        bool unreachable = false;   // no connection or no answer: only then is APASS skipped for a while
         foreach (var endpoint in VizierEndpoints)
         {
             try
@@ -1403,13 +1419,13 @@ public static class GaiaCompService
                     ["MAXREC"]  = "2000",
                     ["QUERY"]   = adql,
                 });
-                using var resp = await Http.PostAsync(endpoint, form, ct);
+                using var resp = await Http.PostAsync(endpoint, form, deadline.Token);
                 if (!resp.IsSuccessStatusCode)
                 {
                     SessionLogService.Write($"[GaiaComp] APASS {endpoint}: HTTP {(int)resp.StatusCode} {resp.ReasonPhrase}");
                     continue;
                 }
-                var body = await resp.Content.ReadAsStringAsync(ct);
+                var body = await resp.Content.ReadAsStringAsync(deadline.Token);
                 // VizieR returns headers starting with "RAJ2000" or "_RAJ2000"
                 if (!string.IsNullOrWhiteSpace(body) && body.Length > 10)
                 {
@@ -1423,14 +1439,30 @@ public static class GaiaCompService
                 SessionLogService.Write($"[GaiaComp] APASS {endpoint}: unexpected response");
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                unreachable = true;
+                timedOut = $"APASS gave no answer within {ApassDeadline.TotalSeconds:0} s";
+                SessionLogService.Write($"[GaiaComp] APASS {endpoint}: no answer within {ApassDeadline.TotalSeconds:0} s");
+                break;
+            }
             catch (Exception ex)
             {
+                // No status code: the server couldn't be reached (DNS, connect limit) or the client's own time limit
+                // passed. An HTTP error or an unexpected answer comes from a server that is up.
+                if (ex is HttpRequestException { StatusCode: null } or TaskCanceledException) unreachable = true;
                 SessionLogService.Write($"[GaiaComp] APASS {endpoint} failed: {ex.Message}");
             }
         }
 
+        ct.ThrowIfCancellationRequested();
         if (csv is null)
-            return ([], "APASS query failed on all VizieR mirrors");
+        {
+            string why = timedOut ?? "APASS query failed on all VizieR mirrors";
+            if (!unreachable) return ([], why);
+            _apassDownUntil = DateTime.UtcNow + ApassDownFor;
+            return ([], why + $"; skipped for the next {ApassDownFor.TotalMinutes:0} minutes");
+        }
 
         return ParseApassCsv(csv, colPair.MagCol, colPair.ErrCol);
     }

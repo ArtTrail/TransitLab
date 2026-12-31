@@ -67,6 +67,7 @@ static partial class PlateSolveTests
         await Run("Comp Star Details names a VSP comp by its AUID, also when Gaia can't be reached (#127)", VspCompNames);
         await Run("GSPC magnitudes come from the Gaia mirror first, DR4 then DR3, with ESA as the backup (#129, #130)", GspcFromMirror);
         await Run("A VSP comp without GSPC or APASS gets its own VSP magnitude before the G→V estimate (#131)", VspBeforeGtoV);
+        await Run("APASS is given up after a short wait when it can't be reached, and skipped for 5 minutes after (#132)", ApassGivesUpSooner);
         await Run("Stable EXOTIC isn't installed on a Python it can't run on (3.13 and later)", StableOnNewerPython);
     }
 
@@ -433,6 +434,7 @@ static partial class PlateSolveTests
             ((System.Collections.IDictionary)mirrorType.GetField("_sizes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
             ((System.Collections.IDictionary)mirrorType.GetField("Files", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
             typeof(GaiaCompService).GetField("_mirrorDownUntil", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, DateTime.MinValue);
+            typeof(GaiaCompService).GetField("_apassDownUntil", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, DateTime.MinValue);   // #132
         }
         try
         {
@@ -465,6 +467,118 @@ static partial class PlateSolveTests
             Check(log.Any(l => l.Contains("Magnitude sources: GSPC:1  APASS:2  G→V:1  VSP:3")), $"the log counts: {string.Join(" | ", log.Where(l => l.Contains("Magnitude sources")))}");
         }
         finally { cacheField.SetValue(null, savedCache); Reset(); }
+    });
+
+    // #132: an APASS server that can't be reached or doesn't answer is given up at ApassDeadline, and APASS is
+    // skipped for 5 minutes after a failure. Found as in a real Stone run: a frame, ESA's Gaia field answer, GSPC
+    // (mirror down, ESA answers) and APASS.
+    private static Task ApassGivesUpSooner() => UiThread.Run(async () =>
+    {
+        var (frame, chart) = VspField([(1500, false), (1500, false), (1500, false), (1500, false), (1500, false)]);
+        long Id(int i) => (562L << 49) + 302_000 + i;
+        var field = new StringBuilder("source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch,ipd_frac_multi_peak,ipd_gof_harmonic_amplitude,non_single_star,duplicated_source\n");
+        for (int i = 0; i < chart.Count; i++)
+            field.Append(FormattableString.Invariant($"{Id(i)},{chart[i]!["ra"]},{chart[i]!["dec"]},{10.5 + i * 0.2},0.8,1.0,2000,NOT_AVAILABLE,0,0,2016.0,0,0.01,0,False\n"));
+        const string noGspc = "source_id,v_jkc_mag,v_jkc_flux,v_jkc_flux_error\n";
+        string apass = "RAJ2000,DEJ2000,Bmag,e_Bmag,Vmag,e_Vmag,g'mag,e_g'mag,r'mag,e_r'mag,i'mag,e_i'mag\n" +
+                       $"{chart[1]!["ra"]},{chart[1]!["dec"]},,,13.25,0.04,,,,,,\n";
+
+        var cacheField = typeof(GaiaTapService).GetField("_cacheDir", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var savedCache = cacheField.GetValue(null);
+        var mirrorType = typeof(GspcMirrorService);
+        var downUntil = typeof(GaiaCompService).GetField("_apassDownUntil", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var deadlineField = typeof(GaiaCompService).GetField("ApassDeadline", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var savedDeadline = deadlineField.GetValue(null);
+        void NewSession()
+        {
+            cacheField.SetValue(null, NewFolder());
+            ((System.Collections.IDictionary)mirrorType.GetField("_sizes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
+            ((System.Collections.IDictionary)mirrorType.GetField("Files", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
+            typeof(GaiaCompService).GetField("_mirrorDownUntil", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, DateTime.MinValue);
+            downUntil.SetValue(null, DateTime.MinValue);
+        }
+        int apassAsked = 0;
+        // How APASS behaves: "hangs" (connects, never answers), "down" (can't be reached), "busy" (answers 503) or "up".
+        string apassIs = "up";
+        void Web()
+        {
+            CannedWeb.NoNetwork();   // the Gaia mirror among them: it can't be reached, so ESA answers GSPC
+            new CannedWeb(_ => null)
+            {
+                Halfway = null,
+                Posted = (url, body) => body.Contains("gaiadr3.gaia_source") ? field.ToString() : body.Contains("synthetic_photometry_gspc") ? noGspc : null,
+            }.InPlaceOf(typeof(GaiaTapService));
+            new CannedWeb(_ => null)
+            {
+                Halfway = null,
+                Late = true,
+                Hang = req => req.RequestUri!.Host.StartsWith("tapvizier") && Interlocked.Increment(ref apassAsked) > 0 && apassIs == "hangs",
+                Busy = (url, body) => body.Contains("II/336/apass9") && apassIs == "busy",
+                Posted = (url, body) => body.Contains("II/336/apass9") && apassIs == "up" ? apass : null,
+            }.InPlaceOf(typeof(GaiaCompService));
+        }
+        async Task<(GaiaCompService.CompResult R, List<string> Log, double Seconds)> Fetch(CancellationToken ct = default)
+        {
+            var log = new List<string>();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var r = await GaiaCompService.FetchAsync(frame, 31.0, 46.7, "CV", aavsoCode: null, useVsp: false, logProgress: new Lines(log), ct: ct);
+            return (r, log, watch.Elapsed.TotalSeconds);
+        }
+        string ApassLine(List<string> log) => log.FirstOrDefault(l => l.Contains("Result: APASS") || l.Contains("Result: 1 stars")) ?? "(no APASS result line)";
+        string? Source(GaiaCompService.CompResult r, int i) => r.Stars?.FirstOrDefault(s => s.GaiaId == Id(i).ToString())?.MagSource;
+        try
+        {
+            deadlineField.SetValue(null, TimeSpan.FromSeconds(2));
+
+            // A server that connects but never answers is given up at the deadline, and APASS is then skipped.
+            NewSession(); apassIs = "hangs"; apassAsked = 0; Web();
+            var (r, log, seconds) = await Fetch();
+            Check(seconds < 10 && ApassLine(log).EndsWith("APASS gave no answer within 2 s; skipped for the next 5 minutes") && r.Stars is { Count: > 0 },
+                  $"APASS hangs: {seconds:F0} s, \"{ApassLine(log)}\", {r.StatusMessage}");
+
+            // A Fetch Comps within 5 minutes doesn't ask APASS, and says so.
+            apassIs = "up"; apassAsked = 0;
+            (r, log, seconds) = await Fetch();
+            Check(apassAsked == 0 && ApassLine(log).Contains("APASS skipped: it failed less than 5 minutes ago") && Source(r, 1) == "G→V",
+                  $"within 5 minutes: asked {apassAsked}, \"{ApassLine(log)}\", star 1 {Source(r, 1)}");
+
+            // After 5 minutes it is asked again, and its magnitudes are used.
+            downUntil.SetValue(null, DateTime.UtcNow.AddSeconds(-1));
+            (r, log, seconds) = await Fetch();
+            Check(apassAsked == 1 && Source(r, 1) == "APASS" && Source(r, 0) == "G→V", $"after 5 minutes: asked {apassAsked}, \"{ApassLine(log)}\", star 1 {Source(r, 1)}");
+
+            // A server that can't be reached: failed, and skipped for 5 minutes too.
+            NewSession(); apassIs = "down"; Web();
+            (r, log, seconds) = await Fetch();
+            Check(ApassLine(log).EndsWith("APASS query failed on all VizieR mirrors; skipped for the next 5 minutes") &&
+                  (DateTime)downUntil.GetValue(null)! > DateTime.UtcNow.AddMinutes(4.9), $"APASS down: \"{ApassLine(log)}\"");
+
+            // A server that is up but answers with an error (503 busy) fails this once, and isn't skipped after.
+            NewSession(); apassIs = "busy"; Web();
+            (r, log, seconds) = await Fetch();
+            Check(ApassLine(log).EndsWith("APASS query failed on all VizieR mirrors") && (DateTime)downUntil.GetValue(null)! == DateTime.MinValue,
+                  $"APASS busy: \"{ApassLine(log)}\", down until {downUntil.GetValue(null)}");
+            apassIs = "up"; apassAsked = 0;
+            (r, log, seconds) = await Fetch();
+            Check(apassAsked == 1 && Source(r, 1) == "APASS", $"after a busy answer: asked {apassAsked}, \"{ApassLine(log)}\", star 1 {Source(r, 1)}");
+
+            // Cancelling while APASS hangs ends the search at once, and isn't taken as APASS failing.
+            NewSession(); apassIs = "hangs"; Web();
+            deadlineField.SetValue(null, TimeSpan.FromSeconds(30));
+            using (var cancel = new CancellationTokenSource())
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                var search = Fetch(cancel.Token);
+                while (!search.IsCompleted && apassAsked == 0 && watch.Elapsed.TotalSeconds < 10) await Task.Delay(20);
+                await Task.Delay(200);
+                cancel.Cancel();
+                Exception? ended = null;
+                try { await search.WaitAsync(TimeSpan.FromSeconds(5)); } catch (Exception ex) { ended = ex; }
+                Check(ended is OperationCanceledException && (DateTime)downUntil.GetValue(null)! == DateTime.MinValue,
+                      $"cancelled during APASS: {ended?.GetType().Name ?? "it finished"}, down until {downUntil.GetValue(null)}");
+            }
+        }
+        finally { cacheField.SetValue(null, savedCache); deadlineField.SetValue(null, savedDeadline); NewSession(); }
     });
 
     private sealed class Lines(List<string> lines) : IProgress<string>
