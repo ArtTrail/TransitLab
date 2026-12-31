@@ -52,6 +52,7 @@
                                TextWrapping="Wrap"
                                MaxWidth="560"/>
                 </RadioButton>
+                <TextBlock Classes="hint" Margin="26,0,0,0" Text="Experimental"/>
                 <RadioButton IsChecked="{Binding UseAstap}">
                     <TextBlock Text="ASTAP  (local, fast, no internet required)"
                                TextWrapping="Wrap"
