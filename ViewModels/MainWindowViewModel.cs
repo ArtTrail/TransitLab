@@ -884,10 +884,36 @@ public partial class MainWindowViewModel : ViewModelBase
             "ASTAP"     => "Solver: ASTAP",
             "NextAstro" => "Solver: NextAstro",
             "StarFix"   => "Solver: StarFix",
+            StarFixOnlineService.Key => "Solver: " + StarFixOnlineService.Label,
             _           => "Solver: Astrometry.net",
         } + (PlateSolveService.EffectiveFallback(config) is { } fb ? $"  (fallback: {PlateSolveService.SolverLabel(fb)})" : "");
 
         if (save) ConfigService.Save(_cfg);
+    }
+
+    /// <summary>
+    /// Issue #133: asks the StarFix Online Solver for access for this installation and keeps the token.
+    /// The installation ID is made the first time and kept, so asking again replaces a lost token.
+    /// </summary>
+    public async Task<StarFixOnlineService.Registration> RequestStarFixOnlineAccessAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_cfg.StarFixOnlineInstallId))
+        {
+            _cfg.StarFixOnlineInstallId = Guid.NewGuid().ToString("N");
+            ConfigService.Save(_cfg);
+        }
+        var r = await StarFixOnlineService.RegisterAsync(_cfg.StarFixOnlineInstallId);
+        if (r.Ok)
+        {
+            _cfg.StarFixOnlineToken      = r.Token;
+            _cfg.StarFixOnlineDailyQuota = r.DailyQuota;
+            ConfigService.Save(_cfg);
+            StarFixOnlineService.Token      = r.Token;
+            StarFixOnlineService.DailyQuota = r.DailyQuota;
+            SessionLogService.Write($"[PlateSolve/{StarFixOnlineService.Label}] Access granted for this installation ({r.DailyQuota} solves a day).");
+        }
+        else SessionLogService.Write($"[PlateSolve/{StarFixOnlineService.Label}] Access request refused: {r.Message}");
+        return r;
     }
 
     /// <summary>Exposes current solver config for the Plate Solve Setup dialog.</summary>
@@ -1103,6 +1129,8 @@ public partial class MainWindowViewModel : ViewModelBase
         Observation.ExoticExePath = cfg.ExoticExePath;
 
         // Plate solver config
+        StarFixOnlineService.Token      = cfg.StarFixOnlineToken ?? "";
+        StarFixOnlineService.DailyQuota = cfg.StarFixOnlineDailyQuota;
         ApplyPlateSolverSettings(cfg.PlateSolver, cfg.AstapExePath, cfg.AstapCatalogDir, cfg.AstapSearchRadius, cfg.AstapDownsample, cfg.AstapSolveAllFrames, cfg.StarFixExePath, cfg.PlateSolverFallback, save: false);
 
         // Directories

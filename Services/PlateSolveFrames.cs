@@ -14,26 +14,38 @@ namespace TransitLab.Services;
 public static partial class PlateSolveService
 {
     /// <summary>The solvers that can be a fallback: the two local ones and, since the online services
-    /// are sometimes down, the two online ones too.</summary>
-    public static readonly string[] FallbackSolvers = ["ASTAP", "StarFix", "NextAstro", "AstrometryNet"];
+    /// are sometimes down, the three online ones too.</summary>
+    public static readonly string[] FallbackSolvers = ["ASTAP", "StarFix", StarFixOnlineService.Key, "NextAstro", "AstrometryNet"];
 
-    public static bool IsOnlineSolver(string? solver) => solver is not ("ASTAP" or "StarFix");
+    /// <summary>True for the solvers that run through EXOTIC's Python: Astrometry.net and NextAstro.
+    /// ASTAP, StarFix and StarFix Online (#133) run on their own.</summary>
+    public static bool GoesThroughExotic(string? solver) => solver is not ("ASTAP" or "StarFix" or StarFixOnlineService.Key);
 
     /// <summary>A solver's name as the user sees it: "Astrometry.net" for the key "AstrometryNet".</summary>
-    public static string SolverLabel(string key) => key == "AstrometryNet" ? "Astrometry.net" : key;
+    public static string SolverLabel(string key) => key switch
+    {
+        "AstrometryNet"          => "Astrometry.net",
+        StarFixOnlineService.Key => StarFixOnlineService.Label,
+        _                        => key,
+    };
 
     /// <summary>The key of a solver's name as the user sees it.</summary>
-    public static string SolverKey(string label) => label == "Astrometry.net" ? "AstrometryNet" : label;
+    public static string SolverKey(string label) => label switch
+    {
+        "Astrometry.net"           => "AstrometryNet",
+        StarFixOnlineService.Label => StarFixOnlineService.Key,
+        _                          => label,
+    };
 
     /// <summary>
-    /// True when a plate solve with this config needs EXOTIC's Python: only the online solvers
-    /// (Astrometry.net, NextAstro) go through EXOTIC; ASTAP and StarFix run on their own.
+    /// True when a plate solve with this config needs EXOTIC's Python: only Astrometry.net and
+    /// NextAstro go through EXOTIC; ASTAP, StarFix and StarFix Online run on their own.
     /// </summary>
-    public static bool NeedsExotic(SolverConfig? config) => IsOnlineSolver(config?.Solver ?? "AstrometryNet");
+    public static bool NeedsExotic(SolverConfig? config) => GoesThroughExotic(config?.Solver ?? "AstrometryNet");
 
     /// <summary>True when only the fallback goes through EXOTIC. EXOTIC is then looked for, but a solve
     /// can start without it: the fallback is given up, and the active solver still runs.</summary>
-    public static bool FallbackNeedsExotic(SolverConfig? config) => !NeedsExotic(config) && EffectiveFallback(config) is { } fb && IsOnlineSolver(fb);
+    public static bool FallbackNeedsExotic(SolverConfig? config) => !NeedsExotic(config) && EffectiveFallback(config) is { } fb && GoesThroughExotic(fb);
 
     /// <summary>The fallback to use, or null: "None", unknown, or the same as the active solver.</summary>
     public static string? EffectiveFallback(SolverConfig? config)
@@ -45,7 +57,7 @@ public static partial class PlateSolveService
     /// <summary>One solver, used frame by frame.</summary>
     public interface IFrameSolver : IAsyncDisposable
     {
-        /// <summary>Display name, also the session-log tag: "ASTAP", "StarFix", "Astrometry.net", "NextAstro".</summary>
+        /// <summary>Display name, also the session-log tag: "ASTAP", "StarFix", "StarFix Online", "Astrometry.net", "NextAstro".</summary>
         string Name { get; }
         bool IsOnline { get; }
         /// <summary>Called once before the first frame of a run, with the most frames it may get.</summary>
@@ -62,7 +74,12 @@ public static partial class PlateSolveService
 
     /// <summary>What to do when an online service fails and no fallback is set.</summary>
     public static string OtherSolversAdvice(string failedSolver) =>
-        $"Choose another solver in Tools → Plate Solve Setup ({(failedSolver == "NextAstro" ? "Astrometry.net" : "NextAstro with the EXOTIC pre-release")}, ASTAP or StarFix), or set one as the fallback solver.";
+        "Choose another solver in Tools → Plate Solve Setup (" + failedSolver switch
+        {
+            "NextAstro"                => $"Astrometry.net, {StarFixOnlineService.Label}, ASTAP or StarFix",
+            StarFixOnlineService.Label => "StarFix, ASTAP or Astrometry.net",
+            _                          => $"NextAstro with the EXOTIC pre-release, {StarFixOnlineService.Label}, ASTAP or StarFix",
+        } + "), or set one as the fallback solver.";
 
     /// <summary>
     /// Solves <paramref name="files"/> in order with <paramref name="main"/>; a frame it fails is
@@ -217,6 +234,7 @@ public static partial class PlateSolveService
         {
             "ASTAP"   => new AstapFrameSolver(config),
             "StarFix" => new StarFixFrameSolver(config),
+            StarFixOnlineService.Key => new StarFixOnlineFrameSolver(config),
             _         => new OnlineFrameSolver(config with { Solver = solver }, saveDir, pythonExe ?? ""),
         };
 

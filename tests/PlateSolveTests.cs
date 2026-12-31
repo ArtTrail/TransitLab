@@ -87,6 +87,7 @@ static partial class PlateSolveTests
         await Run("A later step of a service that fails is the frame's failure, and is named (#94)", LaterStepFails);
         await Run("ASTAP with Astrometry.net as the fallback (#94)", OnlineFallbackForAstap);
         await Run("Plate Solve Setup offers the online solvers as fallbacks (#94)", OnlineFallbackChoices);
+        await StarFixOnlineAsync();
         await Run("When StarFix ends between two frames, the run goes on one process per frame", StarFixEndsBetweenFrames);
         await Run("When StarFix crashes while writing, the next process gets the whole frame", StarFixCrashes);
         await Run("Other text on StarFix's output isn't taken for an answer", StarFixNoise);

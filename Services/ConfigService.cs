@@ -242,14 +242,19 @@ public class AppConfig
     public int MaxCompStars { get; set; } = 10;
 
     // Plate solver settings
-    public string PlateSolver       { get; set; } = "AstrometryNet";  // "AstrometryNet" | "ASTAP" | "NextAstro" | "StarFix"
+    public string PlateSolver       { get; set; } = "AstrometryNet";  // "AstrometryNet" | "ASTAP" | "NextAstro" | "StarFix" | "StarFixOnline"
     public string AstapExePath      { get; set; } = "";
     public string AstapCatalogDir   { get; set; } = "";  // blank = same dir as exe
     public int    AstapSearchRadius { get; set; } = 60;   // arcminutes
     public int    AstapDownsample    { get; set; } = 0;
     public bool   AstapSolveAllFrames { get; set; } = false;
     public string StarFixExePath     { get; set; } = "";  // StarFix install root (contains StarFix.exe + PySolver\solve\solve.exe)
-    public string PlateSolverFallback { get; set; } = "None";  // issue #94: "None" | "ASTAP" | "StarFix"
+    public string PlateSolverFallback { get; set; } = "None";  // issue #94: "None" | "ASTAP" | "StarFix" | "StarFixOnline" | "NextAstro" | "AstrometryNet"
+    // Issue #133: StarFix Online access — an anonymous installation ID made once, and the token the
+    // service gave for it. Never written to the session log.
+    public string StarFixOnlineInstallId  { get; set; } = "";
+    public string StarFixOnlineToken      { get; set; } = "";
+    public int    StarFixOnlineDailyQuota { get; set; } = 0;
 
     // Last-used UI values (restored on next launch)
     public LastUi                LastUi          { get; set; } = new();

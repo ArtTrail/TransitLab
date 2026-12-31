@@ -47,6 +47,11 @@
                             Content="github.com/ArtTrail/StarFix (latest release)"
                             Command="{Binding OpenStarFixWebsiteCommand}"/>
                 </StackPanel>
+                <RadioButton IsChecked="{Binding UseStarFixOnline}">
+                    <TextBlock Text="StarFix Online  (online, first-party — nothing to install; sends only a list of the stars found)"
+                               TextWrapping="Wrap"
+                               MaxWidth="560"/>
+                </RadioButton>
                 <RadioButton IsChecked="{Binding UseAstap}">
                     <TextBlock Text="ASTAP  (local, fast, no internet required)"
                                TextWrapping="Wrap"
@@ -153,6 +158,30 @@
                 </StackPanel>
             </Border>
 
+            <!-- ── StarFix Online settings (#133; visible when it is the active or fallback solver) ── -->
+            <Border IsVisible="{Binding ShowStarFixOnlineSettings}"
+                    BorderBrush="{StaticResource BrushSep}"
+                    BorderThickness="1"
+                    CornerRadius="2"
+                    Padding="10,8,10,10">
+                <StackPanel Spacing="6">
+                    <TextBlock Classes="h2" Text="StarFix Online Settings"/>
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
+                               Text="TransitLab finds the stars in each frame itself and sends only their positions and brightness (a few kilobytes, no image) to the StarFix Online Solver, which matches them against its Gaia DR3 catalog and sends back the plate solution. Access is per installation, anonymous, with a daily number of solves."/>
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Classes="primary"
+                                Content="{Binding RequestAccessLabel}"
+                                Command="{Binding RequestAccessCommand}"
+                                IsEnabled="{Binding !IsRequestingAccess}"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding StarFixOnlineStatus}"
+                               Classes="hint"
+                               Foreground="{Binding StarFixOnlineStatus, Converter={StaticResource StatusBrushConverter}}"
+                               TextWrapping="Wrap"
+                               IsVisible="{Binding StarFixOnlineStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                </StackPanel>
+            </Border>
+
             <!-- ── ASTAP settings (visible when ASTAP is the active or fallback solver) ── -->
             <Border IsVisible="{Binding ShowAstapSettings}"
                     BorderBrush="{StaticResource BrushSep}"
@@ -248,7 +277,7 @@
                 </StackPanel>
             </Border>
 
-            <!-- ── Search radius — used by ASTAP and StarFix (active or fallback) ──── -->
+            <!-- ── Search radius — used by ASTAP, StarFix and StarFix Online (active or fallback) ──── -->
             <Border IsVisible="{Binding ShowSearchRadius}"
                     BorderBrush="{StaticResource BrushSep}"
                     BorderThickness="1"
@@ -266,7 +295,7 @@
                                        FormatString="0"/>
                     </Grid>
                     <TextBlock Classes="hint" TextWrapping="Wrap"
-                               Text="Used by ASTAP and StarFix: how far from the frame's header position (or the Target RA/Dec) to search, 10ʹ–600ʹ. Typical values: 30–60ʹ when the header position is good, 120–300ʹ when it is rough."/>
+                               Text="Used by ASTAP, StarFix and StarFix Online: how far from the frame's header position (or the Target RA/Dec) to search, 10ʹ–600ʹ (StarFix Online searches at most 120ʹ). Typical values: 30–60ʹ when the header position is good, 120–300ʹ when it is rough."/>
                 </StackPanel>
             </Border>
 

@@ -21,6 +21,7 @@ public static class WhatsNewData
             "Fits a 1366×768 screen",
             "Reads compressed .fz frames",
             "StarFix: faster, more accurate plate solves (requires StarFix 2.0.0)",
+            "StarFix Online: plate solving with nothing to install",
             "Help → Support: email and a link to the Exoplanet Watch Slack",
             "Fallback plate solver: if one solver fails, the other tries",
             "Automatic update check for the EXOTIC 4.3.2 pre-release (dev)",

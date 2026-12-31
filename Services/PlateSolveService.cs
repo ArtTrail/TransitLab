@@ -27,7 +27,7 @@ public static partial class PlateSolveService
 
     /// <summary>Solver selection and ASTAP parameters.</summary>
     public record SolverConfig(
-        string Solver,           // "AstrometryNet" | "ASTAP" | "NextAstro" | "StarFix"
+        string Solver,           // "AstrometryNet" | "ASTAP" | "NextAstro" | "StarFix" | "StarFixOnline"
         string AstapExePath,
         string CatalogDir       = "",    // blank = same dir as exe
         int    SearchRadius     = 60,    // arcminutes (converted to degrees when calling ASTAP)
@@ -37,7 +37,7 @@ public static partial class PlateSolveService
         double? Ra              = null,  // decimal degrees — hint for every solver (ASTAP: when the frame's header has no position)
         double? Dec             = null,  // decimal degrees
         string StarFixExePath   = "",    // StarFix install root
-        string FallbackSolver   = "None"); // issue #94: "None" | "ASTAP" | "StarFix" | "NextAstro" | "AstrometryNet" — tried on a frame the main solver fails
+        string FallbackSolver   = "None"); // issue #94: "None" | "ASTAP" | "StarFix" | "StarFixOnline" | "NextAstro" | "AstrometryNet" — tried on a frame the main solver fails
 
     // Inline Python script — called by the conda Python that has EXOTIC installed.
     // Shared by both online solvers (AstrometryNet's PlateSolution and NextAstro's
@@ -207,12 +207,12 @@ else:
         var config   = solverConfig ?? new SolverConfig("AstrometryNet", "");
         var fbName   = EffectiveFallback(config);
 
-        // Python is needed only for the online solvers (Astrometry.net, NextAstro), which run
+        // Python is needed only for Astrometry.net and NextAstro, which run
         // through EXOTIC. Derive python.exe from exotic.exe's location (conda: <env>\Scripts\
         // exotic.exe → <env>\python.exe; venv: both in Scripts), falling back to FindPythonAsync
         // for --user pip installs.
         string? pythonExe = null;
-        if (IsOnlineSolver(config.Solver) || fbName is not null && IsOnlineSolver(fbName))
+        if (GoesThroughExotic(config.Solver) || fbName is not null && GoesThroughExotic(fbName))
         {
             pythonExe = NormalizePythonExe(pythonExePath)
                      ?? ExoticRuntimeService.DerivePythonExe(exoticExePath)
@@ -220,8 +220,8 @@ else:
         }
 
         await using var main     = CreateFrameSolver(config.Solver, config, saveDir, pythonExe);
-        // An online fallback for ASTAP or StarFix is skipped when no Python for EXOTIC is found.
-        if (fbName is not null && IsOnlineSolver(fbName) && !IsOnlineSolver(config.Solver) && pythonExe is null)
+        // A fallback that goes through EXOTIC is skipped when no Python for EXOTIC is found.
+        if (fbName is not null && GoesThroughExotic(fbName) && !GoesThroughExotic(config.Solver) && pythonExe is null)
         {
             SessionLogService.Write($"[PlateSolve] The fallback solver, {SolverLabel(fbName)}, is skipped: it needs EXOTIC, and no Python was found.");
             fbName = null;

@@ -16,6 +16,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [ObservableProperty] private bool _useAstap         = false;
     [ObservableProperty] private bool _useNextAstro      = false;
     [ObservableProperty] private bool _useStarFix        = false;
+    [ObservableProperty] private bool _useStarFixOnline  = false;   // #133
 
     // NextAstroPlateSolution only exists in EXOTIC 4.3.2 and later, development builds included
     // ("4.3.2.dev<N>+g<hash>.d<date>"). Defaults to false (grayed out) until
@@ -58,6 +59,45 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     [ObservableProperty] private bool   _isStarFixDownloading   = false;
     [ObservableProperty] private double _starFixDownloadProgress = 0;
 
+    // ── StarFix Online (#133) ─────────────────────────────────────────────────
+    [ObservableProperty] private string _starFixOnlineStatus = "";
+    [ObservableProperty] private bool   _isRequestingAccess  = false;
+    /// <summary>Registers this installation and saves the token (wired by MainWindow.axaml.cs).</summary>
+    public Func<Task<StarFixOnlineService.Registration>>? RequestAccessFunc { get; set; }
+
+    public bool ShowStarFixOnlineSettings => UseStarFixOnline || SelectedFallback == StarFixOnlineService.Label;
+    public string RequestAccessLabel => StarFixOnlineService.IsRegistered ? "Request new access key" : "Request solver access";
+
+    /// <summary>Whether this installation has access, its daily quota, and what the last solve said is left.</summary>
+    public void RefreshStarFixOnlineStatus()
+    {
+        StarFixOnlineStatus = !StarFixOnlineService.IsRegistered
+            ? "Not registered yet: click Request solver access. It is free and anonymous (no name or email)."
+            : "✓  Access granted" +
+              (StarFixOnlineService.DailyQuota > 0 ? $" — {StarFixOnlineService.DailyQuota} solves a day" : "") +
+              (StarFixOnlineService.QuotaRemaining is int q ? $", {q} left today (as of the last solve)" : "") + ".";
+        OnPropertyChanged(nameof(RequestAccessLabel));
+    }
+
+    [RelayCommand]
+    private async Task RequestAccessAsync()
+    {
+        if (RequestAccessFunc is null || IsRequestingAccess) return;
+        IsRequestingAccess = true;
+        StarFixOnlineStatus = "⟳  Requesting access…";
+        try
+        {
+            var r = await RequestAccessFunc();
+            if (r.Ok) RefreshStarFixOnlineStatus();
+            else StarFixOnlineStatus = "✗  " + r.Message;
+        }
+        catch (Exception ex)
+        {
+            StarFixOnlineStatus = $"✗  The request failed ({ex.Message.TrimEnd('.')}).";
+        }
+        finally { IsRequestingAccess = false; }
+    }
+
     // ── Status ────────────────────────────────────────────────────────────────
     [ObservableProperty] private string _testStatus     = "";
     [ObservableProperty] private string _catalogStatus  = "";
@@ -84,13 +124,15 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
 
     public bool ShowAstapSettings   => UseAstap   || SelectedFallback == "ASTAP";
     public bool ShowStarFixSettings => UseStarFix || SelectedFallback == "StarFix";
-    /// <summary>Search radius is used by ASTAP and StarFix (active or fallback), not the online solvers.</summary>
-    public bool ShowSearchRadius    => ShowAstapSettings || ShowStarFixSettings;
+    /// <summary>Search radius is used by ASTAP, StarFix and StarFix Online (active or fallback), not by
+    /// Astrometry.net or NextAstro.</summary>
+    public bool ShowSearchRadius    => ShowAstapSettings || ShowStarFixSettings || ShowStarFixOnlineSettings;
 
     partial void OnSelectedFallbackChanged(string value)
     {
         OnPropertyChanged(nameof(ShowAstapSettings));
         OnPropertyChanged(nameof(ShowStarFixSettings));
+        OnPropertyChanged(nameof(ShowStarFixOnlineSettings));
         OnPropertyChanged(nameof(ShowSearchRadius));
         // The user picked something, and "None" is a choice too.
         if (!_rebuildingFallbackChoices && !string.IsNullOrEmpty(value)) _savedFallback = value;
@@ -98,7 +140,8 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         if (value == "StarFix") RefreshStarFixDetection();
     }
 
-    private string ActiveSolverKey => UseAstap ? "ASTAP" : UseNextAstro ? "NextAstro" : UseStarFix ? "StarFix" : "AstrometryNet";
+    private string ActiveSolverKey => UseAstap ? "ASTAP" : UseNextAstro ? "NextAstro" : UseStarFix ? "StarFix"
+                                    : UseStarFixOnline ? StarFixOnlineService.Key : "AstrometryNet";
 
     /// <summary>Rebuilds the fallback list for the current active solver and install state.</summary>
     public void RefreshFallbackChoices()
@@ -117,6 +160,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             else missing.Add("ASTAP");
         }
         // The online services, for the nights one of them is down (#94). NextAstro is in EXOTIC 4.3.2 and later only.
+        if (ActiveSolverKey != StarFixOnlineService.Key) choices.Add(StarFixOnlineService.Label);
         if (ActiveSolverKey != "NextAstro" && IsNextAstroSupported) choices.Add("NextAstro");
         if (ActiveSolverKey != "AstrometryNet") choices.Add(PlateSolveService.SolverLabel("AstrometryNet"));
         var rebuilding = _rebuildingFallbackChoices;
@@ -128,13 +172,27 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             : $"{string.Join(" and ", missing)} can be the fallback once {(missing.Count == 1 ? "it is" : "they are")} set up: select {(missing.Count == 1 ? "it" : "each")} as the active solver once to install or locate {(missing.Count == 1 ? "it" : "them")}.";
         OnPropertyChanged(nameof(ShowAstapSettings));
         OnPropertyChanged(nameof(ShowStarFixSettings));
+        OnPropertyChanged(nameof(ShowStarFixOnlineSettings));
         OnPropertyChanged(nameof(ShowSearchRadius));
     }
 
     // ── Radio button change handlers ──────────────────────────────────────────
     partial void OnUseAstapChanged(bool value)
     {
-        if (value) { UseAstrometryNet = false; UseNextAstro = false; UseStarFix = false; }
+        if (value) { UseAstrometryNet = false; UseNextAstro = false; UseStarFix = false; UseStarFixOnline = false; }
+        RefreshFallbackChoices();
+    }
+
+    partial void OnUseStarFixOnlineChanged(bool value)
+    {
+        if (value)
+        {
+            UseAstap = false;
+            UseAstrometryNet = false;
+            UseNextAstro = false;
+            UseStarFix = false;
+            RefreshStarFixOnlineStatus();
+        }
         RefreshFallbackChoices();
     }
 
@@ -145,6 +203,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             UseAstap = false;
             UseNextAstro = false;
             UseStarFix = false;
+            UseStarFixOnline = false;
             CheckOnlineSolveAllWarning();
         }
         RefreshFallbackChoices();
@@ -157,6 +216,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             UseAstap = false;
             UseAstrometryNet = false;
             UseStarFix = false;
+            UseStarFixOnline = false;
             CheckOnlineSolveAllWarning();
         }
         RefreshFallbackChoices();
@@ -169,6 +229,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
             UseAstap = false;
             UseAstrometryNet = false;
             UseNextAstro = false;
+            UseStarFixOnline = false;
             RefreshStarFixDetection();
         }
         RefreshFallbackChoices();
@@ -184,7 +245,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     // of the two settings changed to cause it.
     private void CheckOnlineSolveAllWarning()
     {
-        if (!SolveAllFrames || UseAstap || UseStarFix || ShowInfoFunc is null) return;
+        if (!SolveAllFrames || UseAstap || UseStarFix || UseStarFixOnline || ShowInfoFunc is null) return;
         var solverName = UseNextAstro ? "NextAstro" : "Astrometry.net";
         _ = ShowInfoFunc("Solving All Frames May Take a While",
             $"{solverName} solves each frame with its own network round-trip to a hosted service, " +
@@ -466,7 +527,8 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         UseAstap         = solver == "ASTAP";
         UseNextAstro     = solver == "NextAstro";
         UseStarFix       = solver == "StarFix" && StarFixSupported;   // no StarFix build for this computer — fall back below
-        UseAstrometryNet = !UseAstap && !UseNextAstro && !UseStarFix;
+        UseStarFixOnline = solver == StarFixOnlineService.Key;
+        UseAstrometryNet = !UseAstap && !UseNextAstro && !UseStarFix && !UseStarFixOnline;
         AstapExePath     = astapPath;
         AstapCatalogDir  = catalogDir;
         SearchRadius     = searchRadius;
@@ -474,6 +536,7 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         SolveAllFrames   = solveAllFrames;
         RefreshCatalogStatus();
         if (UseStarFix && IsStarFixInstalled) StarFixStatus = "✓  StarFix found";
+        RefreshStarFixOnlineStatus();
         SelectedFallback = fallbackSolver;
         RefreshFallbackChoices();
     }

@@ -79,7 +79,7 @@ class NextAstroPlateSolution:
         var frames = Frames("f1");
         var r = await SolveWith(python, frames[0], Config("AstrometryNet", all: false));
         Check(!r.Success && r.Message.Contains("nova.astrometry.net didn't answer (its Login step failed after several tries)"), $"the result is \"{r.Message}\"");
-        Check(r.Message.Contains("Choose another solver in Tools → Plate Solve Setup (NextAstro with the EXOTIC pre-release, ASTAP or StarFix)"), $"no other solver is named: \"{r.Message}\"");
+        Check(r.Message.Contains("Choose another solver in Tools → Plate Solve Setup (NextAstro with the EXOTIC pre-release, StarFix Online, ASTAP or StarFix)"), $"no other solver is named: \"{r.Message}\"");
         Check(!r.Message.Contains("returned no file"), $"the reason is hidden: \"{r.Message}\"");
     }
 
@@ -105,7 +105,7 @@ class NextAstroPlateSolution:
         var r = await SolveWith(python, frames[0], Config("NextAstro"));
         Check(!r.Success && calls("nextastro") == 2, $"NextAstro {calls("nextastro")} times: \"{r.Message}\"");
         Check(LoggedSince(from).Any(l => l.Contains("NextAstro gave no solution: its Upload step failed after several tries")), "the step isn't in the session log");
-        Check(r.Message.Contains("Choose another solver in Tools → Plate Solve Setup (Astrometry.net, ASTAP or StarFix)"), $"no other solver is named: \"{r.Message}\"");
+        Check(r.Message.Contains("Choose another solver in Tools → Plate Solve Setup (Astrometry.net, StarFix Online, ASTAP or StarFix)"), $"no other solver is named: \"{r.Message}\"");
     }
 
     // A local solver with an online fallback: EXOTIC's Python is found for the fallback alone.

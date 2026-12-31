@@ -594,6 +594,7 @@ public partial class MainWindow : Window
         setupVm.SaveCallback           = (s, p, c, r, d, a, sf, fb) => vm.ApplyPlateSolverSettings(s, p, c, r, d, a, sf, fb);
         setupVm.CloseCallback          = () => win?.Close();
         setupVm.ShowInfoFunc           = ShowInfoAsync;
+        setupVm.RequestAccessFunc      = vm.RequestStarFixOnlineAccessAsync;
 
         win = new Window
         {
