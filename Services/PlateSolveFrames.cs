@@ -47,12 +47,19 @@ public static partial class PlateSolveService
     /// can start without it: the fallback is given up, and the active solver still runs.</summary>
     public static bool FallbackNeedsExotic(SolverConfig? config) => !NeedsExotic(config) && EffectiveFallback(config) is { } fb && GoesThroughExotic(fb);
 
-    /// <summary>The fallback to use, or null: "None", unknown, or the same as the active solver.</summary>
+    /// <summary>The fallback to use, or null: "None", unknown, the same as the active solver, or StarFix Online
+    /// in a run that solves all frames (#134: it is the fallback for a first-frame solve only).</summary>
     public static string? EffectiveFallback(SolverConfig? config)
     {
         var fb = config?.FallbackSolver;
-        return fb is not null && FallbackSolvers.Contains(fb) && fb != config!.Solver ? fb : null;
+        return fb is not null && FallbackSolvers.Contains(fb) && fb != config!.Solver
+               && !(fb == StarFixOnlineService.Key && SolvesAllFrames(config)) ? fb : null;
     }
+
+    /// <summary>True when a run solves every frame: "Solve ALL images" is ticked and the active solver isn't
+    /// StarFix Online, which solves the first frame only (#134).</summary>
+    public static bool SolvesAllFrames(SolverConfig? config) =>
+        config is { SolveAllFrames: true } && config.Solver != StarFixOnlineService.Key;
 
     /// <summary>One solver, used frame by frame.</summary>
     public interface IFrameSolver : IAsyncDisposable

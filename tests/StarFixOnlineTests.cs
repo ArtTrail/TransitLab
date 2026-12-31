@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Net;
+using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
 using TransitLab.Services;
@@ -22,6 +23,8 @@ static partial class PlateSolveTests
         await Run("Request solver access keeps one installation ID and the token, and logs neither (#133)", StarFixOnlineRegister);
         await Run("An answer of an unexpected shape is a failure with a message, not an exception (#133)", StarFixOnlineOddAnswers);
         await Run("Plate Solve Setup offers StarFix Online as the active and the fallback solver, without EXOTIC (#133)", StarFixOnlineSetup);
+        await Run("StarFix Online solves the first frame only, even with Solve ALL images ticked (#134)", StarFixOnlineFirstFrameOnly);
+        await Run("StarFix Online is the fallback for first-frame solves only, never in a run that solves all frames (#134)", StarFixOnlineNoAllFramesFallback);
     }
 
     private const string TestToken = "sfx_00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
@@ -94,6 +97,18 @@ static partial class PlateSolveTests
 
     private static PlateSolveService.SolverConfig OnlineConfig(bool all = true) =>
         new(StarFixOnlineService.Key, "", SearchRadius: 60, SolveAllFrames: all);
+
+    /// <summary>A run of every frame in the folder with StarFix Online. Runs give it the first frame only (#134),
+    /// so this drives the frame loop itself, which still seeds frames and gives the service up when it must.</summary>
+    private static async Task<PlateSolveService.Result> SolveOnlineRun(string first)
+    {
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Static;
+        var t = typeof(PlateSolveService);
+        await using var solver = (PlateSolveService.IFrameSolver)t.GetMethod("CreateFrameSolver", flags)!
+            .Invoke(null, [StarFixOnlineService.Key, OnlineConfig(), Path.GetDirectoryName(first)!, null])!;
+        return await (Task<PlateSolveService.Result>)t.GetMethod("SolveAllFramesAsync", flags)!
+            .Invoke(null, [first, solver, null, null, CancellationToken.None, null])!;
+    }
 
     // ── The star finder ───────────────────────────────────────────────────────
 
@@ -193,7 +208,7 @@ static partial class PlateSolveTests
             _ => (HttpStatusCode.OK, SolvedReply(129.3, rotation: 33)),
         };
 
-        var r = await Solve(frames[0], OnlineConfig());
+        var r = await SolveOnlineRun(frames[0]);
 
         Check(r.Success && r.Message.StartsWith("All 3 frames solved"), r.Message);
         Check(web.Calls.Count == 4, $"{web.Calls.Count} requests instead of 4");
@@ -233,7 +248,7 @@ static partial class PlateSolveTests
         StarFixOnlineService.Token = TestToken;
         var frames = StarFieldFrames(3);
         var log = LogPosition();
-        var r = await Solve(frames[0], OnlineConfig());
+        var r = await SolveOnlineRun(frames[0]);
         Check(r.Success && r.Message.StartsWith("2 solved, 1 failed"), r.Message);
         Check(SolvedBy(frames[0]) is null && SolvedBy(frames[1]) == 129.4, "the wrong frames were solved");
         Check(LoggedSince(log).Any(l => l.Contains("f1.fits") && l.Contains("busy")), "the busy frame's line doesn't say so");
@@ -287,22 +302,22 @@ static partial class PlateSolveTests
         var web = new OnlineStandIn { Unreachable = true };
         StarFixOnlineService.Token = TestToken;
         var frames = StarFieldFrames(4);
-        var r = await Solve(frames[0], OnlineConfig());
+        var r = await SolveOnlineRun(frames[0]);
         Check(!r.Success && web.Calls.Count == 1, $"{web.Calls.Count} requests for 4 frames: {r.Message}");
         Check(r.Message.Contains("StarFix Online can't be used") && r.Message.Contains("couldn't be reached"), r.Message);
 
         // A busy service is asked again on the next frame.
         web = new OnlineStandIn { Reply = (_, _) => ((HttpStatusCode)503, """{"ok":false,"error":"busy"}""") };
-        r = await Solve(StarFieldFrames(3)[0], OnlineConfig());
+        r = await SolveOnlineRun(StarFieldFrames(3)[0]);
         Check(web.Calls.Count == 3, $"busy: {web.Calls.Count} requests for 3 frames");
 
         // A server error may be the frame's: the next frames are still sent, until five in a row have failed so.
         web = new OnlineStandIn { Reply = (n, _) => n == 1 ? (HttpStatusCode.InternalServerError, """{"ok":false,"error":"server error"}""") : (HttpStatusCode.OK, SolvedReply(129.6)) };
         frames = StarFieldFrames(3);
-        r = await Solve(frames[0], OnlineConfig());
+        r = await SolveOnlineRun(frames[0]);
         Check(r.Success && web.Calls.Count == 3 && SolvedBy(frames[1]) == 129.6 && SolvedBy(frames[2]) == 129.6, $"one server error: {web.Calls.Count} requests, {r.Message}");
         web = new OnlineStandIn { Reply = (_, _) => (HttpStatusCode.BadGateway, """{"ok":false,"error":"solver unavailable, try again later"}""") };
-        r = await Solve(StarFieldFrames(8)[0], OnlineConfig());
+        r = await SolveOnlineRun(StarFieldFrames(8)[0]);
         Check(!r.Success && web.Calls.Count == 5 && r.Message.Contains("StarFix Online can't be used"), $"server errors on every frame: {web.Calls.Count} requests, {r.Message}");
     }
 
@@ -386,5 +401,48 @@ static partial class PlateSolveTests
         vm.RefreshStarFixOnlineStatus();
         Check(vm.StarFixOnlineStatus.StartsWith("✓") && vm.StarFixOnlineStatus.Contains("3000 solves a day"), vm.StarFixOnlineStatus);
         return Task.CompletedTask;
+    }
+
+    private static async Task StarFixOnlineFirstFrameOnly()
+    {
+        var web = new OnlineStandIn { Reply = (_, _) => (HttpStatusCode.OK, SolvedReply(129.7)) };
+        StarFixOnlineService.Token = TestToken;
+        var frames = StarFieldFrames(3);
+        var log = LogPosition();
+        var r = await Solve(frames[0], OnlineConfig(all: true));
+        Check(r.Success && web.Calls.Count == 1, $"{web.Calls.Count} requests for 3 frames: {r.Message}");
+        Check(SolvedBy(frames[0]) == 129.7 && SolvedBy(frames[1]) is null && SolvedBy(frames[2]) is null, "frames after the first were solved");
+        Check(LoggedSince(log).Any(l => l.Contains("solves the first frame only")), "the log doesn't say why only the first frame was solved");
+        Check(!PlateSolveService.SolvesAllFrames(OnlineConfig(all: true)) && PlateSolveService.SolvesAllFrames(Config("StarFix", all: true)),
+              "SolvesAllFrames");
+
+        var vm = new PlateSolveSetupViewModel { UseStarFix = true, SolveAllFrames = true };
+        vm.SelectedFallback = StarFixOnlineService.Label;
+        Check(vm.StarFixOnlineFallbackNote.Contains("first-frame solves only"), $"setup note with Solve ALL: \"{vm.StarFixOnlineFallbackNote}\"");
+        vm.SolveAllFrames = false;
+        Check(vm.StarFixOnlineFallbackNote == "", $"setup note without Solve ALL: \"{vm.StarFixOnlineFallbackNote}\"");
+    }
+
+    private static async Task StarFixOnlineNoAllFramesFallback()
+    {
+        // ASTAP that isn't there fails every frame; StarFix Online is the fallback.
+        var missingAstap = Path.Combine(Path.GetTempPath(), "no-such-astap", "astap.exe");
+        PlateSolveService.SolverConfig Astap(bool all) =>
+            new("ASTAP", missingAstap, SearchRadius: 60, SolveAllFrames: all, FallbackSolver: StarFixOnlineService.Key);
+        StarFixOnlineService.Token = TestToken;
+
+        var web = new OnlineStandIn { Reply = (_, _) => (HttpStatusCode.OK, SolvedReply(129.8)) };
+        var frames = StarFieldFrames(3);
+        var log = LogPosition();
+        var r = await Solve(frames[0], Astap(all: true));
+        Check(web.Calls.Count == 0 && frames.All(f => SolvedBy(f) is null), $"all frames: {web.Calls.Count} requests, {r.Message}");
+        Check(LoggedSince(log).Any(l => l.Contains("isn't used as the fallback when all frames are solved")), "the log doesn't say why the fallback wasn't used");
+        Check(PlateSolveService.EffectiveFallback(Astap(all: true)) is null, "EffectiveFallback with Solve ALL");
+
+        web = new OnlineStandIn { Reply = (_, _) => (HttpStatusCode.OK, SolvedReply(129.8)) };
+        frames = StarFieldFrames(3);
+        r = await Solve(frames[0], Astap(all: false));
+        Check(r.Success && web.Calls.Count == 1 && SolvedBy(frames[0]) == 129.8, $"first frame: {web.Calls.Count} requests, {r.Message}");
+        Check(PlateSolveService.EffectiveFallback(Astap(all: false)) == StarFixOnlineService.Key, "EffectiveFallback without Solve ALL");
     }
 }

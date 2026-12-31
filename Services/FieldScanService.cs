@@ -223,8 +223,8 @@ public static class FieldScanService
         if (firstHdr is null) return Result.Fail("Could not read any FITS header in the lights folder.");
         if (noWcs > framesFound / 2)
             return Result.Fail($"{noWcs} of {framesFound} frames have no plate solution. Field Scan places every star from each frame's own " +
-                "plate solution, so every frame must be solved: open the Plate Solve setup, tick \"Solve ALL images\", " +
-                "then click Plate Solve on the Parameters tab.");
+                "plate solution, so every frame must be solved: open the Plate Solve setup, choose a solver other than StarFix Online (which solves " +
+                "the first frame only), tick \"Solve ALL images\", then click Plate Solve on the Parameters tab.");
         if (frames.Count < 20)
             return Result.Fail($"Only {frames.Count} frames have both a plate solution and a readable observation time (DATE-OBS). Field Scan needs at least 20.");
         frames.Sort((a, b) => a.Jd.CompareTo(b.Jd));

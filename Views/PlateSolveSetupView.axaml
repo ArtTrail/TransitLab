@@ -101,6 +101,10 @@
                            TextWrapping="Wrap" MaxWidth="560"
                            IsVisible="{Binding FallbackNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                            Text="{Binding FallbackNote}"/>
+                <TextBlock Classes="hint" Margin="4,0,0,0"
+                           TextWrapping="Wrap" MaxWidth="560"
+                           IsVisible="{Binding StarFixOnlineFallbackNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                           Text="{Binding StarFixOnlineFallbackNote}"/>
             </StackPanel>
 
             <!-- ── StarFix settings (visible when StarFix is the active or fallback solver) ── -->
@@ -308,7 +312,11 @@
                 <StackPanel Spacing="6">
                     <TextBlock Classes="h2" Text="Solve scope"/>
                     <CheckBox Content="Solve ALL images in the FITS folder (not just the first one)"
-                              IsChecked="{Binding SolveAllFrames}"/>
+                              IsChecked="{Binding SolveAllFrames}"
+                              IsEnabled="{Binding !UseStarFixOnline}"/>
+                    <TextBlock Classes="hint" TextWrapping="Wrap"
+                               IsVisible="{Binding UseStarFixOnline}"
+                               Text="StarFix Online solves the first frame only."/>
                     <TextBlock Classes="hint" TextWrapping="Wrap"
                                Text="When checked, clicking Plate Solve runs the selected solver on every FITS file in your FITS directory. Useful when WCS coordinates are needed on all frames. When unchecked (default), only the first non-excluded image is solved. With Astrometry.net or NextAstro, each frame is a separate network round-trip, so a full directory can take noticeably longer than ASTAP's instant local solve."/>
                 </StackPanel>

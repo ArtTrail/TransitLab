@@ -206,6 +206,10 @@ else:
 
         var config   = solverConfig ?? new SolverConfig("AstrometryNet", "");
         var fbName   = EffectiveFallback(config);
+        if (config.SolveAllFrames && config.Solver == StarFixOnlineService.Key)
+            SessionLogService.Write($"[PlateSolve] {StarFixOnlineService.Label} solves the first frame only; \"Solve ALL images\" doesn't apply to it.");
+        else if (SolvesAllFrames(config) && config.FallbackSolver == StarFixOnlineService.Key)
+            SessionLogService.Write($"[PlateSolve] {StarFixOnlineService.Label} isn't used as the fallback when all frames are solved.");
 
         // Python is needed only for Astrometry.net and NextAstro, which run
         // through EXOTIC. Derive python.exe from exotic.exe's location (conda: <env>\Scripts\
@@ -228,7 +232,7 @@ else:
         }
         await using var fallback = fbName is null ? null : CreateFrameSolver(fbName, config, saveDir, pythonExe);
 
-        return config.SolveAllFrames
+        return SolvesAllFrames(config)
             ? await SolveAllFramesAsync(fitsPath, main, fallback, progress, ct, excludedSet)
             : await SolveOneFrameAsync(fitsPath, main, fallback, progress, ct);
     }

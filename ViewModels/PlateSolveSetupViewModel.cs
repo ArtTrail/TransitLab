@@ -128,8 +128,15 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
     /// Astrometry.net or NextAstro.</summary>
     public bool ShowSearchRadius    => ShowAstapSettings || ShowStarFixSettings || ShowStarFixOnlineSettings;
 
+    /// <summary>#134: StarFix Online is the fallback for first-frame solves only.</summary>
+    public string StarFixOnlineFallbackNote =>
+        SolveAllFrames && SelectedFallback == StarFixOnlineService.Label
+            ? "StarFix Online is the fallback for first-frame solves only: while Solve ALL images is checked, it isn't used."
+            : "";
+
     partial void OnSelectedFallbackChanged(string value)
     {
+        OnPropertyChanged(nameof(StarFixOnlineFallbackNote));
         OnPropertyChanged(nameof(ShowAstapSettings));
         OnPropertyChanged(nameof(ShowStarFixSettings));
         OnPropertyChanged(nameof(ShowStarFixOnlineSettings));
@@ -235,7 +242,11 @@ public partial class PlateSolveSetupViewModel : ViewModelBase
         RefreshFallbackChoices();
     }
 
-    partial void OnSolveAllFramesChanged(bool value) => CheckOnlineSolveAllWarning();
+    partial void OnSolveAllFramesChanged(bool value)
+    {
+        OnPropertyChanged(nameof(StarFixOnlineFallbackNote));
+        CheckOnlineSolveAllWarning();
+    }
 
     partial void OnIsNextAstroSupportedChanged(bool value) => RefreshFallbackChoices();
 

@@ -29,7 +29,7 @@ public partial class FieldScanView : UserControl
         "Field Scan looks for other transit-like dips among the stars in your field, using the same night's frames, after EXOTIC has made your target's light curve.\n\n" +
         "Before you scan\n" +
         "• Run EXOTIC on your target first (Results tab). Scan Field is greyed out until its light curve exists.\n" +
-        "• Every frame needs its own plate solution: in the Plate Solve setup tick \"Solve ALL images\", then click Plate Solve on the Parameters tab.\n" +
+        "• Every frame needs its own plate solution: in the Plate Solve setup choose a solver other than StarFix Online (which solves the first frame only), tick \"Solve ALL images\", then click Plate Solve on the Parameters tab.\n" +
         "• Calibration: Field Scan uses the master frames EXOTIC wrote during your run (MasterDark / MasterFlat / MasterBias.fits; the pre-release EXOTIC writes these, the Stable 4.3.1 build does not). Frames that are already calibrated (a _CAL file name, or calibration keywords in the header) are used as they are. If another program calibrated them without leaving a trace, tick \"Frames are already calibrated\". Field Scan never builds master frames itself.\n" +
         "• Frames you excluded on the Image Analysis tab are left out.\n\n" +
         "What it does\n" +
