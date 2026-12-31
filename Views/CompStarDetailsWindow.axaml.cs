@@ -51,8 +51,8 @@ public partial class CompStarDetailsWindow : Window
             "Source — where the magnitude came from:\n" +
             "  • GSPC — Gaia synthetic photometry (~0.01 mag accuracy); DR4, or DR3 for stars DR4 lacks\n" +
             "  • APASS — APASS DR9 catalog (~0.03 mag accuracy)\n" +
-            "  • G→V — Gaia G-band → V polynomial, Evans et al. 2018\n" +
-            "  • VSP — AAVSO Variable Star Plotter catalog magnitude\n\n" +
+            "  • VSP — AAVSO Variable Star Plotter catalog magnitude (used before G→V for a VSP comp)\n" +
+            "  • G→V — Gaia G-band → V polynomial, Evans et al. 2018 (an estimate)\n\n" +
 
             "FWHM — full-width at half-maximum of the star's PSF in pixels. Good comp stars should be round and close in FWHM to the target.\n\n" +
 

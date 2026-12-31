@@ -165,8 +165,8 @@ public partial class EquipmentTargetView : UserControl
             "The Stone pipeline assigns the best available magnitude to each comp star using this priority chain:\n" +
             "  1. GSPC   — Gaia synthetic photometry (~0.01 mag accuracy)\n" +
             "  2. APASS  — APASS DR9 catalog (~0.03 mag accuracy)\n" +
-            "  3. G→V    — Gaia G-band polynomial, Evans et al. 2018\n" +
-            "  4. VSP    — AAVSO catalog magnitude (fallback)\n\n" +
+            "  3. VSP    — a VSP comp's own AAVSO magnitude, in your filter's band\n" +
+            "  4. G→V    — Gaia G-band polynomial, Evans et al. 2018 (an estimate, always V)\n\n" +
 
             "── PSF Validation (Stone methods only) ────────\n\n" +
 

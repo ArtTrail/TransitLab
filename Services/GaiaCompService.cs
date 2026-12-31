@@ -27,7 +27,7 @@ namespace TransitLab.Services;
 ///   9.  Spatial deduplication; split into selected (top N, configurable 1–25) + backfill pool
 ///   10. Query Gaia GSPC synthetic photometry for filter-matched magnitudes
 ///   11. PSF measurement + validation loop (each replacement is measured; failures leave the pool)
-///   12. Assign filter-matched magnitudes via preference chain (GSPC → APASS → G→V → VSP)
+///   12. Assign filter-matched magnitudes via preference chain (GSPC → APASS → VSP → G→V)
 ///   13. Return up to 10 pixel coordinate pairs with per-star detail
 /// </summary>
 public static class GaiaCompService
@@ -186,7 +186,7 @@ public static class GaiaCompService
         // Final assigned magnitude (set by AssignMagnitudes)
         public double? FinalMag         { get; set; }
         public double? FinalMagErr      { get; set; }
-        public string? FinalMagSource   { get; set; }  // "GSPC" | "APASS" | "G→V" | "VSP"
+        public string? FinalMagSource   { get; set; }  // "GSPC" | "APASS" | "VSP" | "G→V"
 
         // PSF measurement (set by PsfService.Measure)
         public double? FwhmPx           { get; set; }
@@ -1624,7 +1624,9 @@ public static class GaiaCompService
 
     /// <summary>
     /// Assign filter-matched magnitudes to all candidates in-place.
-    /// Priority: GSPC synthetic photometry → APASS DR9 → G→V polynomial → VSP catalog.
+    /// Priority: GSPC synthetic photometry → APASS DR9 → VSP catalog → G→V polynomial.
+    /// A VSP comp's own VSP magnitude (AAVSO's measured photometry in the selected band) comes before the G→V
+    /// estimate (#131): a VSP comp matched to a Gaia star has Gaia's G and BP−RP, so G→V would otherwise win.
     /// </summary>
     private static void AssignMagnitudes(
         IEnumerable<GaiaCandidate>                 candidates,
@@ -1667,7 +1669,16 @@ public static class GaiaCompService
                 }
             }
 
-            // Priority 3: Hardcoded G→V polynomial (Evans et al. 2018)
+            // Priority 3: VSP catalog magnitude (AAVSO photometry of this star, in the selected band)
+            if (c.VspMag.HasValue)
+            {
+                c.FinalMag       = c.VspMag;
+                c.FinalMagErr    = null;
+                c.FinalMagSource = "VSP";
+                continue;
+            }
+
+            // Priority 4: Hardcoded G→V polynomial (Evans et al. 2018)
             // Applied regardless of filter as a broad fallback; labelled "G→V" so user knows
             if (c.GMag.HasValue && c.BpRp.HasValue)
             {
@@ -1676,15 +1687,6 @@ public static class GaiaCompService
                 c.FinalMag       = c.GMag.Value + vMinG;
                 c.FinalMagErr    = null;
                 c.FinalMagSource = "G→V";
-                continue;
-            }
-
-            // Priority 4: VSP catalog magnitude
-            if (c.VspMag.HasValue)
-            {
-                c.FinalMag       = c.VspMag;
-                c.FinalMagErr    = null;
-                c.FinalMagSource = "VSP";
             }
         }
     }

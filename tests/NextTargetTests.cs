@@ -66,6 +66,7 @@ static partial class PlateSolveTests
         await Run("AAVSO VSP comps that are saturated are dropped as too bright, not as undetected (#120)", SaturatedVspComps);
         await Run("Comp Star Details names a VSP comp by its AUID, also when Gaia can't be reached (#127)", VspCompNames);
         await Run("GSPC magnitudes come from the Gaia mirror first, DR4 then DR3, with ESA as the backup (#129, #130)", GspcFromMirror);
+        await Run("A VSP comp without GSPC or APASS gets its own VSP magnitude before the G→V estimate (#131)", VspBeforeGtoV);
         await Run("Stable EXOTIC isn't installed on a Python it can't run on (3.13 and later)", StableOnNewerPython);
     }
 
@@ -402,6 +403,68 @@ static partial class PlateSolveTests
             NewSession(8_000_000);
         }
         finally { cacheField.SetValue(null, savedCache); }
+    });
+
+    // #131: a VSP comp with no GSPC or APASS magnitude gets its own VSP magnitude, not the G→V estimate (a VSP comp
+    // matched to a Gaia star has Gaia's G and BP−RP, so G→V used to win). Found as in a real VSP + Stone run: a frame,
+    // the VSP chart, ESA's Gaia field answer, the GSPC lookup (mirror down, ESA answers) and APASS.
+    private static Task VspBeforeGtoV() => UiThread.Run(async () =>
+    {
+        var (frame, chart) = VspField([(1500, false), (1500, false), (1500, false), (1500, false), (1500, false), (1500, false), (1500, false)]);
+        // Stars 0-4 are on the VSP chart (V 9, 10, 11, 12, 13); stars 5 and 6 are Gaia stars only.
+        var vspChart = new JsonArray([.. chart.Take(5).Select(n => n!.DeepClone())]);
+        long Id(int i) => (562L << 49) + 301_000 + i;
+        var field = new StringBuilder("source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch,ipd_frac_multi_peak,ipd_gof_harmonic_amplitude,non_single_star,duplicated_source\n");
+        for (int i = 0; i < chart.Count; i++)
+            field.Append(FormattableString.Invariant($"{Id(i)},{chart[i]!["ra"]},{chart[i]!["dec"]},{10.5 + i * 0.2},0.8,1.0,2000,NOT_AVAILABLE,0,0,2016.0,0,0.01,0,False\n"));
+        // GSPC: star 0 only (DR4). APASS: star 1 (a VSP comp) and star 5 (a Gaia star). Stars 2-4 (VSP) and 6 (Gaia)
+        // have neither.
+        string esaDr4 = $"source_id,v_jkc_mag,v_jkc_flux,v_jkc_flux_error\n{Id(0)},12.5,1000,10\n";
+        const string esaDr3 = "source_id,v_jkc_mag,v_jkc_flux,v_jkc_flux_error\n";
+        string apass = "RAJ2000,DEJ2000,Bmag,e_Bmag,Vmag,e_Vmag,g'mag,e_g'mag,r'mag,e_r'mag,i'mag,e_i'mag\n" +
+                       $"{chart[1]!["ra"]},{chart[1]!["dec"]},,,13.25,0.04,,,,,,\n{chart[5]!["ra"]},{chart[5]!["dec"]},,,13.75,0.04,,,,,,\n";
+
+        var cacheField = typeof(GaiaTapService).GetField("_cacheDir", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var savedCache = cacheField.GetValue(null);
+        cacheField.SetValue(null, NewFolder());
+        var mirrorType = typeof(GspcMirrorService);
+        void Reset()
+        {
+            ((System.Collections.IDictionary)mirrorType.GetField("_sizes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
+            ((System.Collections.IDictionary)mirrorType.GetField("Files", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!).Clear();
+            typeof(GaiaCompService).GetField("_mirrorDownUntil", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, DateTime.MinValue);
+        }
+        try
+        {
+            Reset();
+            CannedWeb.NoNetwork();   // the Gaia mirror among them: it can't be reached, so ESA answers GSPC
+            new CannedWeb(_ => null)
+            {
+                Halfway = null,
+                Posted = (url, body) => body.Contains("gaiadr3.gaia_source") ? field.ToString()
+                                      : body.Contains("gaiadr4.synthetic_photometry_gspc") ? esaDr4
+                                      : body.Contains("gaiadr3.synthetic_photometry_gspc") ? esaDr3 : null,
+            }.InPlaceOf(typeof(GaiaTapService));
+            new CannedWeb(url => url.Contains("/vsp/api/chart/") ? new JsonObject { ["photometry"] = vspChart }.ToJsonString() : null)
+            {
+                Halfway = null,
+                Posted = (url, body) => body.Contains("II/336/apass9") ? apass : null,
+            }.InPlaceOf(typeof(GaiaCompService));
+
+            var log = new List<string>();
+            var r = await GaiaCompService.FetchAsync(frame, 31.0, 46.7, "CV", aavsoCode: null, useVsp: true, logProgress: new Lines(log));
+            GaiaCompService.CompStarInfo? Star(int i) => r.Stars?.FirstOrDefault(s => s.GaiaId == Id(i).ToString());
+            string Sources() => string.Join(", ", Enumerable.Range(0, 7).Select(i => $"{i}:{Star(i)?.CatalogSource}/{Star(i)?.MagSource}={Star(i)?.Mag}"));
+            Check(Enumerable.Range(0, 7).All(i => Star(i) is not null), $"all seven are comps: {r.StatusMessage} | {Sources()}");
+            Check(Star(0) is { CatalogSource: "VSP", MagSource: "GSPC", Mag: 12.5 }, $"a VSP comp with GSPC keeps GSPC: {Sources()}");
+            Check(Star(1) is { CatalogSource: "VSP", MagSource: "APASS", Mag: 13.25 }, $"a VSP comp with APASS keeps APASS: {Sources()}");
+            Check(new[] { 2, 3, 4 }.All(i => Star(i) is { CatalogSource: "VSP", MagSource: "VSP" } s && s.Mag == 9 + i),
+                  $"VSP comps with neither get their VSP magnitude: {Sources()}");
+            Check(Star(5) is { MagSource: "APASS", Mag: 13.75 } && Star(6) is { MagSource: "G→V" } s6 && Math.Abs(s6.Mag!.Value - (11.7 - 0.0176 + 0.00686 * 0.8 + 0.1732 * 0.64)) < 1e-6,
+                  $"Gaia stars without GSPC or APASS still get G→V: {Sources()}");
+            Check(log.Any(l => l.Contains("Magnitude sources: GSPC:1  APASS:2  G→V:1  VSP:3")), $"the log counts: {string.Join(" | ", log.Where(l => l.Contains("Magnitude sources")))}");
+        }
+        finally { cacheField.SetValue(null, savedCache); Reset(); }
     });
 
     private sealed class Lines(List<string> lines) : IProgress<string>
