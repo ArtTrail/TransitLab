@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TransitLab.ViewModels"
+             xmlns:controls="using:TransitLab.Views.Controls"
+             x:Class="TransitLab.Views.Controls.FieldScanDetailView"
+             x:DataType="vm:FieldScanViewModel">
+
+    <!-- The selected star's title, detail line and light curves (issue #138): shown on the Field Scan
+         tab and, as a second instance, in the pop-out window. -->
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="8,0,0,0" VerticalAlignment="Top">
+                <Button x:Name="PopOutButton" Classes="toolbar" Content="⤢ Pop Out" Click="OnPopOutClick"
+                        ToolTip.Tip="Open the light curve in its own resizable window"/>
+                <Button x:Name="PreviousButton" Classes="toolbar" Content="◀ Previous" Click="OnPreviousClick"
+                        IsVisible="False" IsEnabled="{Binding HasResult}"
+                        ToolTip.Tip="The star above in the table (Left arrow key)"/>
+                <Button x:Name="NextButton" Classes="toolbar" Content="Next ▶" Click="OnNextClick"
+                        IsVisible="False" IsEnabled="{Binding HasResult}"
+                        ToolTip.Tip="The star below in the table (Right arrow key)"/>
+            </StackPanel>
+            <TextBlock Classes="h2" Text="{Binding SelectedTitle}" TextTrimming="CharacterEllipsis"
+                       ToolTip.Tip="{Binding SelectedTitle}"/>
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="hint" Text="{Binding SelectedDetail}" TextWrapping="Wrap" Margin="0,0,0,4"/>
+        <TabControl SelectedIndex="{Binding DetailTab}" Padding="0" Margin="0">
+            <TabItem Header="This night" FontSize="13">
+                <controls:FieldScanPlotControl x:Name="Plot" MinHeight="70" ClipToBounds="True"/>
+            </TabItem>
+            <TabItem Header="ZTF archive" FontSize="13">
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,4,0,4">
+                        <Button Classes="toolbar" Content="Get ZTF Light Curve" Command="{Binding GetZtfCommand}"
+                                ToolTip.Tip="Download this star's light curve from the Zwicky Transient Facility (2018 onward, sky north of about −30°, stars fainter than about mag 12.5). The answer usually takes 1–3 minutes and is saved for 30 days."/>
+                        <Button Classes="toolbar" Content="Cancel" Command="{Binding CancelZtfCommand}" IsVisible="{Binding IsZtfLoading}"/>
+                        <TextBlock Classes="hint" Text="{Binding ZtfStatus}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding ZtfStatus}"/>
+                    </StackPanel>
+                    <controls:ZtfPlotControl x:Name="ZtfPlot" MinHeight="70" ClipToBounds="True"/>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>

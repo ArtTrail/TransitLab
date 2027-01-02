@@ -2638,3 +2638,4 @@ PixelPromptTests.Run();
 UserGuideTests.Run();
 SmallScreenTests.Run();
 PlaySpeedTests.Run();
+FieldScanPopOutTests.Run();   // last: it starts Avalonia's headless platform

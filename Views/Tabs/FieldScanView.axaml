@@ -61,7 +61,6 @@
             <DataGrid x:Name="CandidateGrid" Grid.Row="0"
                       x:CompileBindings="False"
                       ItemsSource="{Binding Rows}"
-                      SelectedItem="{Binding Selected}"
                       AutoGenerateColumns="False"
                       CanUserReorderColumns="False" CanUserResizeColumns="True" CanUserSortColumns="True"
                       IsReadOnly="True" SelectionMode="Single"
@@ -96,28 +95,7 @@
             <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="{StaticResource BrushSep}"/>
 
             <Grid Grid.Row="2" ColumnDefinitions="*,Auto" Margin="0,4,0,0">
-                <DockPanel Grid.Column="0">
-                    <TextBlock DockPanel.Dock="Top" Classes="h2" Text="{Binding SelectedTitle}" TextTrimming="CharacterEllipsis"
-                               ToolTip.Tip="{Binding SelectedTitle}"/>
-                    <TextBlock DockPanel.Dock="Top" Classes="hint" Text="{Binding SelectedDetail}" TextWrapping="Wrap" Margin="0,0,0,4"/>
-                    <TabControl SelectedIndex="{Binding DetailTab}" Padding="0" Margin="0">
-                        <TabItem Header="This night" FontSize="13">
-                            <controls:FieldScanPlotControl x:Name="Plot" MinHeight="70" ClipToBounds="True"/>
-                        </TabItem>
-                        <TabItem Header="ZTF archive" FontSize="13">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" Margin="0,4,0,4">
-                                    <Button Classes="toolbar" Content="Get ZTF Light Curve" Command="{Binding GetZtfCommand}"
-                                            ToolTip.Tip="Download this star's light curve from the Zwicky Transient Facility (2018 onward, sky north of about −30°, stars fainter than about mag 12.5). The answer usually takes 1–3 minutes and is saved for 30 days."/>
-                                    <Button Classes="toolbar" Content="Cancel" Command="{Binding CancelZtfCommand}" IsVisible="{Binding IsZtfLoading}"/>
-                                    <TextBlock Classes="hint" Text="{Binding ZtfStatus}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                               ToolTip.Tip="{Binding ZtfStatus}"/>
-                                </StackPanel>
-                                <controls:ZtfPlotControl x:Name="ZtfPlot" MinHeight="70" ClipToBounds="True"/>
-                            </DockPanel>
-                        </TabItem>
-                    </TabControl>
-                </DockPanel>
+                <controls:FieldScanDetailView x:Name="Detail" Grid.Column="0"/>
 
                 <DockPanel Grid.Column="1" Margin="10,0,0,0" Width="250" IsVisible="{Binding HasSelection}">
                     <WrapPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,6,0,0">
